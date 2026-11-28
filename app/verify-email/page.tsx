@@ -90,7 +90,7 @@ export default function VerifyEmailPage() {
             {destination ? (
               <a href={destination} className="flex min-h-12 w-full items-center justify-center rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d]">Resume ChatGPT connection →</a>
             ) : (
-              <Link href={dashboardHref} className="flex min-h-12 w-full items-center justify-center rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d]">Open developer dashboard →</Link>
+              <a href={dashboardHref} className="flex min-h-12 w-full items-center justify-center rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d]">Open developer dashboard →</a>
             )}
             <p className="text-center text-xs leading-5 text-slate-500">Your dashboard contains your workspace ID, API keys, key usage and revocation controls.</p>
             <Link href="/" className="flex min-h-11 w-full items-center justify-center rounded-xl border border-white/10 px-5 py-3 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white">Return to Lex homepage</Link>
@@ -99,7 +99,7 @@ export default function VerifyEmailPage() {
 
         {status === 'error' && (
           <div className="mt-7 space-y-3">
-            <Link href={dashboardHref} className="flex min-h-12 w-full items-center justify-center rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d]">Go to dashboard / sign in →</Link>
+            <a href={dashboardHref} className="flex min-h-12 w-full items-center justify-center rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d]">Go to dashboard / sign in →</a>
             <Link href="/" className="flex min-h-11 w-full items-center justify-center rounded-xl border border-white/10 px-5 py-3 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white">Return to Lex homepage</Link>
           </div>
         )}
