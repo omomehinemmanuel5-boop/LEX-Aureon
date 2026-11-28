@@ -50,7 +50,7 @@ export async function GET(req: Request) {
       plan: k.plan, runs_used: k.runs_used, runs_limit: k.runs_limit,
       created_at: k.created_at, last_used_at: k.last_used_at, expires_at: k.expires_at,
     }));
-    return NextResponse.json({ ok: true, keys: masked, total: masked.length });
+    return NextResponse.json({ ok: true, tenant_id: user.tenantId, workspace_name: user.companyName, keys: masked, total: masked.length });
   } catch (e) {
     return NextResponse.json({ error: String(e).slice(0, 200) }, { status: 500 });
   }
