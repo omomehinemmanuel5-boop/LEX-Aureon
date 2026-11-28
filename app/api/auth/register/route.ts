@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { registerAccount, checkAccountRateLimit, clientRateLimitKey } from '@/lib/auth_accounts';
 import { getClientIp } from '@/lib/rate_limit';
-import { isTrustedApprovalOrigin } from '@/lib/security/approval_origin';
+import { isTrustedLexAccountApiOrigin } from '@/lib/security/approval_origin';
 
 export const runtime = 'nodejs';
 
