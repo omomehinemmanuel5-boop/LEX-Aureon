@@ -29,8 +29,8 @@ export default function VerifyEmailPage() {
       const result = await response.json() as { error?: string; continuationUrl?: string | null };
       if (!response.ok) throw new Error(result.error ?? 'Verification failed.');
       setStatus('done');
-      const destination = result.continuationUrl || '/approvals';
-      setMessage(result.continuationUrl ? 'Your email is verified. Returning to your ChatGPT connection…' : 'Your email is verified. Opening your account workspace…');
+      const destination = result.continuationUrl || '/keys';
+      setMessage(result.continuationUrl ? 'Your email is verified. Returning to your ChatGPT connection…' : 'Your email is verified. Opening API key management…');
       window.setTimeout(() => window.location.assign(destination), 700);
     } catch (error) {
       setStatus('error');
@@ -45,6 +45,7 @@ export default function VerifyEmailPage() {
         <p className="mt-3 text-sm text-slate-300" role={status === 'error' ? 'alert' : 'status'}>{message}</p>
         {status === 'ready' && <button disabled={!token} onClick={verify} className="mt-6 rounded-lg bg-blue-600 px-5 py-3 font-medium text-white disabled:opacity-50">Verify email</button>}
         {status === 'loading' && <p className="mt-6 text-sm text-slate-400">Verifying…</p>}
+        {status === 'done' && !continuation && <Link className="mt-6 inline-block rounded-lg bg-blue-600 px-5 py-3 font-medium text-white" href="/keys">Continue to API keys</Link>}
         {status === 'error' && <Link className="mt-6 inline-block text-sm text-blue-300 underline" href="/">Return to Lex Aureon</Link>}
       </section>
     </main>
