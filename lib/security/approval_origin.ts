@@ -87,7 +87,7 @@ export function isTrustedLexAccountApiOrigin(req: Request): boolean {
     if (requestUrl.protocol !== 'https:') return false;
     const hostname = requestUrl.hostname.toLowerCase();
     const allowedHost = OFFICIAL_LEX_ORIGINS.has(requestUrl.origin)
-      || /^lexaureonfrontendx-[a-z0-9-]+-emmanuel-s-projects-3e873a13\\.vercel\\.app$/.test(hostname);
+      || /^lexaureonfrontendx-[a-z0-9-]+-emmanuel-s-projects-3e873a13\.vercel\.app$/.test(hostname);
     if (!allowedHost) return false;
     return req.headers.get('origin') === requestUrl.origin;
   } catch {
