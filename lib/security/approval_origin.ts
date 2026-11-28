@@ -55,7 +55,7 @@ export function isTrustedOAuthFormPost(req: Request): boolean {
     requestOrigin = requestUrl.origin;
     const hostname = requestUrl.hostname.toLowerCase();
     const allowedHost = OFFICIAL_LEX_ORIGINS.has(requestOrigin)
-      || /^lexaureonfrontendx-[a-z0-9-]+-emmanuel-s-projects-3e873a13\\.vercel\\.app$/.test(hostname);
+      || /^lexaureonfrontendx-[a-z0-9-]+-emmanuel-s-projects-3e873a13\.vercel\.app$/.test(hostname);
     if (!allowedHost) return false;
   } catch {
     return false;
