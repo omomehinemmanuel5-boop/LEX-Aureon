@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin } from './approval_origin';
+import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAuthFormPost } from './approval_origin';
 
 describe('approval origin validation', () => {
   it.each(['https://lexaureon.com', 'https://www.lexaureon.com'])('accepts official Origin %s', origin => {
@@ -50,6 +50,56 @@ describe('approval origin validation', () => {
         'sec-fetch-dest': 'document', 'content-type': 'application/x-www-form-urlencoded',
       },
     });
+    expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
+  });
+});
+
+
+describe('OAuth form origin validation', () => {
+  const preview = 'https://lexaureonfrontendx-3du8zl771-emmanuel-s-projects-3e873a13.vercel.app';
+
+  it('accepts an exact same-origin OAuth form POST from a Lex Vercel preview', () => {
+    const req = new Request(preview + '/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: preview, 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(true);
+  });
+
+  it('accepts the official Lex origin', () => {
+    const req = new Request('https://www.lexaureon.com/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: 'https://www.lexaureon.com', 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(true);
+  });
+
+  it.each([
+    'https://evil.example',
+    'https://lexaureonfrontendx-evil.vercel.app',
+    'http://lexaureonfrontendx-3du8zl771-emmanuel-s-projects-3e873a13.vercel.app',
+  ])('rejects untrusted or non-HTTPS OAuth origins: %s', origin => {
+    const req = new Request(preview + '/oauth/authorize', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(false);
+  });
+
+  it('rejects a cross-origin request even if its Origin is otherwise an approved Lex origin', () => {
+    const req = new Request(preview + '/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: 'https://www.lexaureon.com', 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(false);
+  });
+
+  it('does not expand approval or account-management origin trust to preview deployments', () => {
+    const req = new Request(preview + '/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: preview, 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedApprovalOrigin(req)).toBe(false);
     expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
   });
 });
