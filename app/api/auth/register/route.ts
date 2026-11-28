@@ -13,7 +13,7 @@ const Schema = z.object({
 });
 
 export async function POST(req: Request) {
-  if (!isTrustedApprovalOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
+  if (!isTrustedLexAccountApiOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
   let body: unknown;
   try { body = await req.json(); } catch { return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 }); }
   const parsed = Schema.safeParse(body);
