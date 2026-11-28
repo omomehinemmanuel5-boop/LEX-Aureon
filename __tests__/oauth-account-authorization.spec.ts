@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   createAccountSessionCookie: vi.fn(),
   registerAccount: vi.fn(),
   getClientIp: vi.fn(),
-  isTrustedSameOriginFormPost: vi.fn(),
+  isTrustedOAuthFormPost: vi.fn(),
   createAuthorizationCodeForAccount: vi.fn(),
   isRegisteredRedirectUri: vi.fn(),
 }));
@@ -29,7 +29,7 @@ vi.mock('@/lib/auth_accounts', () => ({
   registerAccount: mocks.registerAccount,
 }));
 vi.mock('@/lib/rate_limit', () => ({ getClientIp: mocks.getClientIp }));
-vi.mock('@/lib/security/approval_origin', () => ({ isTrustedSameOriginFormPost: mocks.isTrustedSameOriginFormPost }));
+vi.mock('@/lib/security/approval_origin', () => ({ isTrustedOAuthFormPost: mocks.isTrustedOAuthFormPost }));
 
 import { GET, POST } from '@/app/oauth/authorize/route';
 
@@ -61,7 +61,7 @@ function postRequest(fields: URLSearchParams) {
 describe('ChatGPT OAuth account authorization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.isTrustedSameOriginFormPost.mockReturnValue(true);
+    mocks.isTrustedOAuthFormPost.mockReturnValue(true);
     mocks.isRegisteredRedirectUri.mockResolvedValue(true);
     mocks.accountFromCookie.mockResolvedValue(null);
     mocks.checkAccountRateLimit.mockResolvedValue(true);
