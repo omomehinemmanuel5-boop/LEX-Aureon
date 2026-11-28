@@ -3,6 +3,38 @@ const OFFICIAL_LEX_ORIGINS = new Set([
   'https://www.lexaureon.com',
 ]);
 
+function configuredDeploymentOrigins(): Set<string> {
+  const candidates = [
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : undefined,
+    ...(process.env.LEX_ALLOWED_PREVIEW_ORIGINS?.split(',') ?? []),
+  ];
+  const origins = new Set<string>();
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const url = new URL(candidate.includes('://') ? candidate.trim() : `https://${candidate.trim()}`);
+      if (url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash) {
+        origins.add(url.origin);
+      }
+    } catch {
+      // Ignore malformed deployment configuration and fail closed.
+    }
+  }
+  return origins;
+}
+
+function isAllowedLexDeploymentOrigin(origin: string): boolean {
+  if (OFFICIAL_LEX_ORIGINS.has(origin) || configuredDeploymentOrigins().has(origin)) return true;
+  try {
+    const hostname = new URL(origin).hostname.toLowerCase();
+    return /^lexaureonfrontendx-[a-z0-9-]+-emmanuel-s-projects-3e873a13\.vercel\.app$/.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
 function isOfficialOrigin(value: string): boolean {
   try {
     const parsed = new URL(value);
@@ -53,9 +85,7 @@ export function isTrustedOAuthFormPost(req: Request): boolean {
     const requestUrl = new URL(req.url);
     if (requestUrl.protocol !== 'https:') return false;
     requestOrigin = requestUrl.origin;
-    const hostname = requestUrl.hostname.toLowerCase();
-    const allowedHost = OFFICIAL_LEX_ORIGINS.has(requestOrigin)
-      || /^lexaureonfrontendx-[a-z0-9-]+-emmanuel-s-projects-3e873a13\.vercel\.app$/.test(hostname);
+    const allowedHost = isAllowedLexDeploymentOrigin(requestOrigin);
     if (!allowedHost) return false;
   } catch {
     return false;
@@ -85,9 +115,7 @@ export function isTrustedLexAccountApiOrigin(req: Request): boolean {
   try {
     const requestUrl = new URL(req.url);
     if (requestUrl.protocol !== 'https:') return false;
-    const hostname = requestUrl.hostname.toLowerCase();
-    const allowedHost = OFFICIAL_LEX_ORIGINS.has(requestUrl.origin)
-      || /^lexaureonfrontendx-[a-z0-9-]+-emmanuel-s-projects-3e873a13\.vercel\.app$/.test(hostname);
+    const allowedHost = isAllowedLexDeploymentOrigin(requestUrl.origin);
     if (!allowedHost) return false;
     return req.headers.get('origin') === requestUrl.origin;
   } catch {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAuthFormPost, isTrustedLexAccountApiOrigin } from './approval_origin';
 
 describe('approval origin validation', () => {
@@ -122,6 +122,17 @@ describe('Lex account API origin validation', () => {
       headers: { origin: 'https://www.lexaureon.com', 'content-type': 'application/json' },
     });
     expect(isTrustedLexAccountApiOrigin(req)).toBe(true);
+  });
+
+  it('accepts the exact runtime Vercel deployment origin even when its hostname is not covered by the legacy pattern', () => {
+    vi.stubEnv('VERCEL_URL', 'lexaureon-preview.example.vercel.app');
+    const preview = 'https://lexaureon-preview.example.vercel.app';
+    const req = new Request(preview + '/api/auth/register', {
+      method: 'POST',
+      headers: { origin: preview, 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexAccountApiOrigin(req)).toBe(true);
+    vi.unstubAllEnvs();
   });
 
   it.each([
