@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { clearAccountSessionCookie } from '@/lib/auth_accounts';
-import { isTrustedApprovalOrigin } from '@/lib/security/approval_origin';
+import { isTrustedLexAccountApiOrigin } from '@/lib/security/approval_origin';
 
 export async function POST(req: Request) {
   if (!isTrustedApprovalOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
