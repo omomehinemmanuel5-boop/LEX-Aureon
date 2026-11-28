@@ -70,3 +70,27 @@ export function isTrustedOAuthFormPost(req: Request): boolean {
     && req.headers.get('sec-fetch-dest') === 'document'
     && contentType === 'application/x-www-form-urlencoded';
 }
+
+
+/**
+ * First-party account JSON APIs may be exercised on a Lex-owned Vercel preview.
+ * Require HTTPS, an exact same-origin Origin header, and JSON POST semantics.
+ * This helper is for account login/register/logout only; never use it for
+ * approvals, OAuth consent, or privileged operations.
+ */
+export function isTrustedLexAccountApiOrigin(req: Request): boolean {
+  if (req.method !== 'POST') return false;
+  const contentType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (contentType !== 'application/json') return false;
+  try {
+    const requestUrl = new URL(req.url);
+    if (requestUrl.protocol !== 'https:') return false;
+    const hostname = requestUrl.hostname.toLowerCase();
+    const allowedHost = OFFICIAL_LEX_ORIGINS.has(requestUrl.origin)
+      || /^lexaureonfrontendx-[a-z0-9-]+-emmanuel-s-projects-3e873a13\\.vercel\\.app$/.test(hostname);
+    if (!allowedHost) return false;
+    return req.headers.get('origin') === requestUrl.origin;
+  } catch {
+    return false;
+  }
+}
