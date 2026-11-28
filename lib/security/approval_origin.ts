@@ -39,3 +39,34 @@ export function isTrustedSameOriginFormPost(req: Request): boolean {
 export function isTrustedApprovalDecisionOrigin(req: Request): boolean {
   return isTrustedSameOriginFormPost(req);
 }
+
+/**
+ * OAuth authorization forms may be served from a Vercel preview deployment.
+ * Permit only an exact same-origin POST to the Lex production origin or the
+ * Lex-owned Vercel project deployment hostname. This exception is deliberately
+ * not used by account administration, email verification, or approval routes.
+ */
+export function isTrustedOAuthFormPost(req: Request): boolean {
+  if (req.method !== 'POST') return false;
+  let requestOrigin: string;
+  try {
+    const requestUrl = new URL(req.url);
+    if (requestUrl.protocol !== 'https:') return false;
+    requestOrigin = requestUrl.origin;
+    const hostname = requestUrl.hostname.toLowerCase();
+    const allowedHost = OFFICIAL_LEX_ORIGINS.has(requestOrigin)
+      || /^lexaureonfrontendx-[a-z0-9-]+-emmanuel-s-projects-3e873a13\\.vercel\\.app$/.test(hostname);
+    if (!allowedHost) return false;
+  } catch {
+    return false;
+  }
+
+  const suppliedOrigin = req.headers.get('origin');
+  if (suppliedOrigin !== null) return suppliedOrigin === requestOrigin;
+
+  const contentType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  return req.headers.get('sec-fetch-site') === 'same-origin'
+    && req.headers.get('sec-fetch-mode') === 'navigate'
+    && req.headers.get('sec-fetch-dest') === 'document'
+    && contentType === 'application/x-www-form-urlencoded';
+}
