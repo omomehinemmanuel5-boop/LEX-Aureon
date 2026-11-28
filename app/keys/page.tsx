@@ -204,7 +204,17 @@ export default function KeysPage() {
             </section>
 
             <section className="grid gap-4 md:grid-cols-2">
-              <div className={panel + ' p-5'}><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Quick start</p><h2 className="mt-2 font-semibold text-white">Make your first request</h2><p className="mt-1 text-sm leading-5 text-slate-400">Send your API key in the request header. Lex resolves the workspace from the credential.</p><pre className="mt-4 overflow-x-auto rounded-xl border border-white/[0.07] bg-[#090b11] p-4 text-[11px] leading-6 text-emerald-200"><code>{'curl -X POST https://lexaureon.com/api/lex/govern \\\n  -H "x-lex-api-key: lex_sk_YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d \\'{"prompt":"Review this action","session_id":"my-app"}\\''}</code></pre></div>
+              <div className={panel + ' p-5'}>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Quick start</p>
+                <h2 className="mt-2 font-semibold text-white">Make your first request</h2>
+                <p className="mt-1 text-sm leading-5 text-slate-400">Send your API key in the request header. Lex resolves the workspace from the credential.</p>
+                <pre className="mt-4 overflow-x-auto rounded-xl border border-white/[0.07] bg-[#090b11] p-4 text-[11px] leading-6 text-emerald-200"><code>{[
+                  'curl -X POST https://lexaureon.com/api/lex/govern \\',
+                  '  -H "x-lex-api-key: lex_sk_YOUR_KEY" \\',
+                  '  -H "Content-Type: application/json" \\',
+                  '  -d \'{"prompt":"Review this action","session_id":"my-app"}\'',
+                ].join('\n')}</code></pre>
+              </div>
               <div className={panel + ' p-5'}><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Credential safety</p><h2 className="mt-2 font-semibold text-white">Keep your workspace secure</h2><ul className="mt-3 space-y-3 text-sm leading-5 text-slate-400"><li className="flex gap-2"><span className="text-emerald-300">✓</span><span>Store secrets in server-side environment variables, never in browser code.</span></li><li className="flex gap-2"><span className="text-emerald-300">✓</span><span>Use a separate key for each app or environment.</span></li><li className="flex gap-2"><span className="text-emerald-300">✓</span><span>Revoke exposed or unused credentials immediately.</span></li></ul><p className="mt-4 border-t border-white/[0.07] pt-3 text-xs leading-5 text-slate-500">Tenant IDs identify workspaces; API keys authenticate requests. Never treat a tenant ID as a secret or as proof of access.</p></div>
             </section>
           </>
