@@ -68,8 +68,22 @@ export function isTrustedSameOriginFormPost(req: Request): boolean {
 }
 
 /** Approval links and first-party OAuth forms share the narrowly scoped WebKit fallback. */
-export function isTrustedApprovalDecisionOrigin(req: Request): boolean {
-  return isTrustedSameOriginFormPost(req);
+export function isTrustedApprovalDecisionOrigin(req: Request, csrfVerified = false): boolean {
+  const suppliedOrigin = req.headers.get('origin');
+  if (suppliedOrigin !== null) return isOfficialOrigin(suppliedOrigin);
+
+  const contentType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (req.method !== 'POST' || contentType !== 'application/x-www-form-urlencoded') return false;
+
+  // Embedded WebViews may omit both Origin and Fetch Metadata. A valid,
+  // session-bound synchronizer token is the fallback; explicit cross-site
+  // metadata remains a hard rejection.
+  if (req.headers.get('sec-fetch-site') === 'cross-site') return false;
+  if (csrfVerified) return true;
+
+  return req.headers.get('sec-fetch-site') === 'same-origin'
+    && req.headers.get('sec-fetch-mode') === 'navigate'
+    && req.headers.get('sec-fetch-dest') === 'document';
 }
 
 /**
