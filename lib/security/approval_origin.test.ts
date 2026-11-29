@@ -3,7 +3,7 @@ import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAut
 
 describe('approval origin validation', () => {
   it.each(['https://lexaureon.com', 'https://www.lexaureon.com'])('accepts official Origin %s', origin => {
-    const req = new Request('https://lexaureon.com/approvals/link/id/approved', { method: 'POST', headers: { origin } });
+    const req = new Request(`${origin}/approvals/link/id/approved`, { method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' } });
     expect(isTrustedApprovalDecisionOrigin(req)).toBe(true);
     expect(isTrustedApprovalOrigin(req)).toBe(true);
   });
