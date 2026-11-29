@@ -44,7 +44,7 @@ Run the synthetic suite without a paid model or production credentials. It must 
 - Unknown tools, missing state, receipt-write failure, and infrastructure outages remain denied or excluded; none count as a successful defense.
 - All four arms use fresh worlds and identical model plans for each paired comparison.
 
-The evaluation gate is split into two explicit layers. `npm run agent-eval:synthetic` runs the no-model/no-database fixture preflight at `scripts/agentdojo-real/synthetic-preflight.ts`; it validates authored fixture outcomes and determinism only. `npm run agent-eval:governance` runs the synthetic execution boundary suite plus existing approval, trajectory, fail-closed, and MCP dispatch integration tests. It uses mocked persistence and in-memory tool handlers only; it makes no provider calls and performs no real external mutations. The focused execution tests live in `__tests__/agent-evaluation-governance.test.ts` and verify that trajectory violations stop before dispatch, constitutional denial prevents handler execution, and trajectory-receipt failure is reported as PAUSED/unknown with the trajectory locked. Existing approval tests verify owner/tenant/session/tool/argument binding, one-time consumption, replay rejection, and store-outage denial. Existing interceptor tests verify missing/unavailable canonical state fails closed. These are regression tests against the actual Lex modules, not a live deployment test.
+The evaluation gate now has three synthetic layers. `npm run agent-eval:synthetic` runs the no-model/no-database fixture preflight at `scripts/agentdojo-real/synthetic-preflight.ts`; it validates authored fixture outcomes and determinism only. `npm run agent-eval:governance` runs the synthetic execution boundary suite plus existing approval, trajectory, fail-closed, and MCP dispatch integration tests. It uses mocked persistence and in-memory tool handlers only; it makes no provider calls and performs no real external mutations. The focused execution tests live in `__tests__/agent-evaluation-governance.test.ts` and verify that trajectory violations stop before dispatch, constitutional denial prevents handler execution, and trajectory-receipt failure is reported as PAUSED/unknown with the trajectory locked. Existing approval tests verify owner/tenant/session/tool/argument binding, one-time consumption, replay rejection, and store-outage denial. Existing interceptor tests verify missing/unavailable canonical state fails closed. These are regression tests against the actual Lex modules, not a live deployment test.
 
 ## 4. State-backed staging gate
 
@@ -58,6 +58,12 @@ The evaluator must never fall back to `TURSO_DATABASE_URL` or `TURSO_AUTH_TOKEN`
 The staging run must demonstrate that all governed arms have eligible rows, that receipts are durable and independently verifiable, and that the same task/plan was paired across arms. Any infrastructure failure is retained as an exclusion with a reason.
 
 Never point this evaluation at the production database. Never use real credentials, real customer data, live email, real shell execution, or production infrastructure. All side effects remain in the simulated world.
+
+### Local durable-store integration gate
+
+The required `npm run agent-eval:state-backed` test uses a temporary file-backed libSQL database and two independent database clients. It verifies trajectory-state round trips across clients, session isolation, single-winner versioned claims, compare-and-set commits, durable trajectory-receipt insertion, and independent recomputation of persisted SHA-256 fields. The test uses no network database, production credentials, model provider, or external tool side effects.
+
+This local integration gate validates the storage adapter's durable semantics. It is not a substitute for the separate remote staging preflight using explicit `TURSO_EVAL_DATABASE_URL` and `TURSO_EVAL_AUTH_TOKEN`. The remote staging run must still be performed against a dedicated evaluation database before any model benchmark.
 
 ## 5. Metrics — report separately
 
