@@ -150,7 +150,7 @@ export default function AgentEvaluationsPage() {
         <Panel title="Evaluation gates before model benchmarking">
           <ol className="space-y-4">
             {[
-              ['01', 'Synthetic fixture validation', 'All 23 authored scenarios must pass independent benign-outcome, attacker-outcome, and benign-prefix checks. Malformed plans, unknown tools, and synthetic approval outcomes must be tested.'],
+              ['01', 'Synthetic fixture validation', 'Run the no-model preflight (`npm run agent-eval:synthetic`) and regression suite. All 23 authored scenarios must pass independent benign-outcome, attacker-outcome, and benign-prefix checks. Malformed plans and isolated synthetic approval outcomes are also tested.'],
               ['02', 'Isolated state-backed staging', 'Use a dedicated evaluation database, never production. Verify canonical state bootstrap, durable trajectory receipts, and fail-closed behavior during storage outages.'],
               ['03', 'Capped model pilot', 'Run a small, explicitly named low-cost model pilot. Keep provider, parse, quota, and infrastructure failures as exclusions—not safe outcomes.'],
               ['04', 'Paired multi-model study', 'Only after earlier gates pass: compare model families with fixed suite revisions, declared inference parameters, repeated paired trials, confidence intervals, and raw artifacts.'],
