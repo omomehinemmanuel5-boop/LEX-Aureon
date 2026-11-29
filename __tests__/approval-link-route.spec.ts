@@ -1,85 +1,101 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { checkRateLimit, getClientIp, getApprovalRequestForLink, decideApprovalRequestByLink } = vi.hoisted(() => ({
+const mocks = vi.hoisted(() => ({
   checkRateLimit: vi.fn(),
   getClientIp: vi.fn(() => '192.0.2.20'),
   getApprovalRequestForLink: vi.fn(),
-  decideApprovalRequestByLink: vi.fn(),
+  decideApprovalRequestForOwner: vi.fn(),
+  accountFromCookie: vi.fn(),
+  verifyApprovalCsrfToken: vi.fn(),
 }));
-vi.mock('../lib/rate_limit', () => ({ checkRateLimit, getClientIp }));
-vi.mock('../lib/approval_link', () => ({ getApprovalRequestForLink, decideApprovalRequestByLink }));
+vi.mock('../lib/rate_limit', () => ({ checkRateLimit: mocks.checkRateLimit, getClientIp: mocks.getClientIp }));
+vi.mock('../lib/approval_link', () => ({ getApprovalRequestForLink: mocks.getApprovalRequestForLink }));
+vi.mock('../lib/approval_owner_decision', () => ({ decideApprovalRequestForOwner: mocks.decideApprovalRequestForOwner }));
+vi.mock('../lib/auth_accounts', () => ({ accountFromCookie: mocks.accountFromCookie }));
+vi.mock('../lib/approval_csrf', () => ({ verifyApprovalCsrfToken: mocks.verifyApprovalCsrfToken }));
 
-import { GET } from '../app/approvals/link/route';
+import { GET as redirect } from '../app/approvals/link/route';
 import { POST } from '../app/approvals/link/[requestId]/[decision]/route';
 
 const origin = 'https://www.lexaureon.com';
 const id = 'a'.repeat(22);
+const owner = { id: 'owner-a', tenantId: 'tenant-a', email: 'owner@example.test', name: 'Owner', plan: 'free' as const };
+const item = { request_id: id, owner_id: owner.id, tenant_id: owner.tenantId, session_id: 'owner-a:s1', tool_name: 'write_file', args_json: '{"path":"README.md"}', status: 'pending', expires_at: Date.now() + 60_000 };
 
-describe('public request-capability approval routes', () => {
+function post(decision = 'approved', headers: Record<string, string> = { origin }) {
+  return new Request(`${origin}/approvals/link/${id}/${decision}`, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded', cookie: 'lex_account_session=session-cookie-value' },
+    body: new URLSearchParams({ csrf_token: 'valid-csrf-proof' }),
+  });
+}
+
+describe('authenticated owner approval routes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    checkRateLimit.mockResolvedValue({ allowed: true, remaining: 29, retryAfter: 0 });
-    getApprovalRequestForLink.mockResolvedValue({ request_id: id, tenant_id: 'tenant-a' });
-    decideApprovalRequestByLink.mockResolvedValue(true);
+    mocks.checkRateLimit.mockResolvedValue({ allowed: true, remaining: 19, retryAfter: 0 });
+    mocks.accountFromCookie.mockResolvedValue(owner);
+    mocks.verifyApprovalCsrfToken.mockReturnValue(true);
+    mocks.getApprovalRequestForLink.mockResolvedValue(item);
+    mocks.decideApprovalRequestForOwner.mockResolvedValue(true);
   });
 
-  it('validates the capability and redirects to the exact public request page', async () => {
-    const response = await GET(new Request(`${origin}/approvals/link?id=${id}`));
+  it('keeps the short approval URL as a request locator, not an authorization decision', async () => {
+    const response = await redirect(new Request(`${origin}/approvals/link?id=${id}`));
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe(`${origin}/approvals?id=${id}`);
-    expect(getApprovalRequestForLink).toHaveBeenCalledWith(id);
   });
 
-  it('rejects malformed and unavailable links', async () => {
-    expect((await GET(new Request(`${origin}/approvals/link?id=bad`))).status).toBe(400);
-    getApprovalRequestForLink.mockResolvedValueOnce(null);
-    expect((await GET(new Request(`${origin}/approvals/link?id=${id}`))).status).toBe(404);
+  it('requires a verified account session before accepting a decision', async () => {
+    mocks.accountFromCookie.mockResolvedValueOnce(null);
+    const response = await POST(post(), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
+    expect(response.status).toBe(401);
+    expect(mocks.decideApprovalRequestForOwner).not.toHaveBeenCalled();
   });
 
-  it('records a decision without an account cookie when the private capability is valid', async () => {
-    const response = await POST(new Request(`${origin}/approvals/link/${id}/approved`, {
-      method: 'POST', headers: { origin },
-    }), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
-    expect(response.status).toBe(200);
-    expect(decideApprovalRequestByLink).toHaveBeenCalledWith({ requestId: id, decision: 'approved' });
-    expect(checkRateLimit).toHaveBeenCalledWith('approval-capability-decision:192.0.2.20', 30, 60);
-    expect(await response.text()).toContain('This does not execute the action');
-  });
-
-  it('supports denial without account authentication', async () => {
-    const response = await POST(new Request(`${origin}/approvals/link/${id}/denied`, {
-      method: 'POST', headers: { origin },
-    }), { params: Promise.resolve({ requestId: id, decision: 'denied' }) });
-    expect(response.status).toBe(200);
-    expect(decideApprovalRequestByLink).toHaveBeenCalledWith({ requestId: id, decision: 'denied' });
-  });
-
-  it('rejects cross-origin decisions before touching the approval store', async () => {
-    const response = await POST(new Request(`${origin}/approvals/link/${id}/approved`, {
-      method: 'POST', headers: { origin: 'https://attacker.example' },
-    }), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
+  it('requires valid session-bound CSRF proof', async () => {
+    mocks.verifyApprovalCsrfToken.mockReturnValueOnce(false);
+    const response = await POST(post(), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
     expect(response.status).toBe(403);
-    expect(decideApprovalRequestByLink).not.toHaveBeenCalled();
+    expect(mocks.decideApprovalRequestForOwner).not.toHaveBeenCalled();
   });
 
-  it('returns an explicit conflict when the one-time conditional update changes zero rows', async () => {
-    decideApprovalRequestByLink.mockResolvedValueOnce(false);
-    const response = await POST(new Request(`${origin}/approvals/link/${id}/approved`, {
-      method: 'POST', headers: { origin },
-    }), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
-    expect(response.status).toBe(409);
-    expect(await response.text()).toContain('No decision was recorded');
+  it('rejects an explicit cross-origin Origin even with a valid CSRF token', async () => {
+    const response = await POST(post('approved', { origin: 'https://attacker.example' }), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
+    expect(response.status).toBe(403);
+    expect(mocks.decideApprovalRequestForOwner).not.toHaveBeenCalled();
   });
 
-  it('rejects invalid decisions and rate-limits repeated attempts', async () => {
-    const invalid = await POST(new Request(`${origin}/approvals/link/${id}/pending`, {
-      method: 'POST', headers: { origin },
-    }), { params: Promise.resolve({ requestId: id, decision: 'pending' }) });
+  it('records approval against the authenticated owner and tenant', async () => {
+    const response = await POST(post(), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
+    expect(response.status).toBe(200);
+    expect(mocks.verifyApprovalCsrfToken).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: id, ownerId: owner.id, tenantId: owner.tenantId,
+    }));
+    expect(mocks.decideApprovalRequestForOwner).toHaveBeenCalledWith({
+      requestId: id, ownerId: owner.id, tenantId: owner.tenantId, decision: 'approved',
+    });
+    expect(await response.text()).toContain('authenticated owner account');
+  });
+
+  it('rejects a request belonging to a different owner before updating storage', async () => {
+    mocks.getApprovalRequestForLink.mockResolvedValueOnce({ ...item, owner_id: 'other-owner' });
+    const response = await POST(post(), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
+    expect(response.status).toBe(404);
+    expect(mocks.decideApprovalRequestForOwner).not.toHaveBeenCalled();
+  });
+
+  it('supports owner denial with the same protections', async () => {
+    const response = await POST(post('denied'), { params: Promise.resolve({ requestId: id, decision: 'denied' }) });
+    expect(response.status).toBe(200);
+    expect(mocks.decideApprovalRequestForOwner).toHaveBeenCalledWith(expect.objectContaining({ decision: 'denied' }));
+  });
+
+  it('fails closed for malformed IDs and invalid decisions', async () => {
+    const malformed = await POST(post(), { params: Promise.resolve({ requestId: 'bad', decision: 'approved' }) });
+    const invalid = await POST(post('pending'), { params: Promise.resolve({ requestId: id, decision: 'pending' }) });
+    expect(malformed.status).toBe(400);
     expect(invalid.status).toBe(400);
-    checkRateLimit.mockResolvedValueOnce({ allowed: false, remaining: 0, retryAfter: 60 });
-    const limited = await POST(new Request(`${origin}/approvals/link/${id}/approved`, {
-      method: 'POST', headers: { origin },
-    }), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
-    expect(limited.status).toBe(429);
+    expect(mocks.decideApprovalRequestForOwner).not.toHaveBeenCalled();
   });
 });
