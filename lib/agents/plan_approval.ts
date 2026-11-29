@@ -548,6 +548,74 @@ async function resolveExpectedBeforeSha(plan: PlanRecord, stepIndex: number, wri
   return evidence.blob_sha.toLowerCase();
 }
 
+async function expectedBranchHeadForStep(plan: PlanRecord, stepIndex: number): Promise<string> {
+  if (stepIndex === 0) {
+    if (!isSha1(plan.manifest.branch_head_sha)) throw new Error('Manifest branch head identity is invalid.');
+    return plan.manifest.branch_head_sha;
+  }
+  const previous = await getClient().execute({
+    sql: "SELECT status, evidence_json FROM plan_step_reservations WHERE plan_id = ? AND step_index = ? LIMIT 1",
+    args: [plan.planId, stepIndex - 1],
+  });
+  if (!previous.rows.length || String(previous.rows[0].status) !== 'completed') {
+    throw new Error('The immediately preceding plan action is not durably completed.');
+  }
+  let evidence: Record<string, unknown> = {};
+  try { evidence = JSON.parse(String(previous.rows[0].evidence_json)) as Record<string, unknown>; } catch { evidence = {}; }
+  if (!isSha1(evidence.commit_sha)) throw new Error('The previous plan receipt has no verified branch commit SHA.');
+  return evidence.commit_sha.toLowerCase();
+}
+
+async function readGitHubBranchHead(branchName: string): Promise<string> {
+  if (!env.GITHUB_TOKEN) throw new Error('GitHub credential unavailable; branch-head verification failed closed.');
+  const url = 'https://api.github.com/repos/' + PLAN_REPOSITORY + '/git/ref/heads/'
+    + branchName.split('/').map(encodeURIComponent).join('/');
+  const response = await fetch(url, {
+    headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+  });
+  if (!response.ok) throw new Error('GitHub branch-head verification failed (HTTP ' + response.status + ').');
+  const data = await response.json() as { object?: { sha?: string } };
+  if (!isSha1(data.object?.sha)) throw new Error('GitHub returned no valid branch-head SHA.');
+  return data.object.sha.toLowerCase();
+}
+
+async function assertPlanBranchHead(plan: PlanRecord, stepIndex: number): Promise<string> {
+  const expected = await expectedBranchHeadForStep(plan, stepIndex);
+  const actual = await readGitHubBranchHead(plan.manifest.branch);
+  if (actual !== expected) throw new Error('Approved branch head drifted from the previous plan checkpoint; execution is suspended.');
+  if (stepIndex === plan.manifest.writes.length && plan.manifest.pr) {
+    if (!isSha1(plan.manifest.pr_base_head_sha)) throw new Error('Approved PR base head identity is missing.');
+    const currentBase = await readGitHubBranchHead(plan.manifest.pr.base);
+    if (currentBase !== plan.manifest.pr_base_head_sha.toLowerCase()) {
+      throw new Error('Approved PR base branch head drifted; draft PR creation is suspended.');
+    }
+  }
+  return expected;
+}
+
+export async function verifyPlanPostcondition(
+  context: PlanExecutionContext,
+  evidence: Record<string, unknown>,
+): Promise<boolean> {
+  const plan = await getPlan(context.planId, context.ownerId, context.tenantId, context.sessionId);
+  if (!plan || plan.status !== 'ACTIVE' || plan.manifestHash !== context.manifestHash) return false;
+  try {
+    if (context.toolName === 'write_file') {
+      if (!isSha1(evidence.commit_sha)) return false;
+      return (await readGitHubBranchHead(plan.manifest.branch)) === evidence.commit_sha.toLowerCase();
+    }
+    const expectedHead = await expectedBranchHeadForStep(plan, context.stepIndex);
+    if (evidence.pr_draft !== true || !isSha1(evidence.pr_head_sha)
+      || evidence.pr_head_sha.toLowerCase() !== expectedHead) return false;
+    const currentHead = await readGitHubBranchHead(plan.manifest.branch);
+    const currentBase = await readGitHubBranchHead(plan.manifest.pr?.base ?? '');
+    return currentHead === expectedHead && isSha1(plan.manifest.pr_base_head_sha)
+      && currentBase === plan.manifest.pr_base_head_sha.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export async function reservePlanStep(input: {
   plan: PlanRecord; trajectoryState: TrajectoryState; ownerId: string; tenantId: string; sessionId: string;
   toolName: 'write_file' | 'open_pr'; args: Record<string, unknown>;
@@ -562,6 +630,7 @@ export async function reservePlanStep(input: {
     || state.locked || !state.inFlight) throw new Error('Active plan identity or trajectory claim does not match.');
   if (plan.expiresAt === null || Date.now() >= plan.expiresAt) throw new Error('Plan has expired.');
   const index = state.currentStep;
+  await assertPlanBranchHead(plan, index);
   const write = plan.manifest.writes[index];
   if (input.args.approval_token !== undefined || input.args.approval_request_id !== undefined) {
     throw new Error('Plan steps use the approved manifest; per-action approval metadata is not accepted.');
