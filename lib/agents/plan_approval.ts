@@ -431,7 +431,7 @@ export async function finalizePlanStep(input: {
     }
     if (input.context.toolName === 'open_pr'
       && (typeof input.evidence.pr_number !== 'number' || !Number.isInteger(input.evidence.pr_number)
-        || typeof input.evidence.pr_url !== 'string' || !isSha1(input.evidence.pr_head_sha))) {
+        || typeof input.evidence.pr_url !== 'string' || input.evidence.pr_draft !== true || !isSha1(input.evidence.pr_head_sha))) {
       throw new Error('A completed plan PR step requires confirmed PR number and URL evidence.');
     }
   }
