@@ -3,7 +3,7 @@ import { getApprovalRequestForLink } from '@/lib/approval_link';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** The unguessable request ID is a short-lived capability for one request only. */
+/** The private request ID locates one approval; owner authentication is required on the review page. */
 export async function GET(req: Request): Promise<Response> {
   const requestId = new URL(req.url).searchParams.get('id') ?? '';
   if (!/^[A-Za-z0-9_-]{22}$/.test(requestId)) {

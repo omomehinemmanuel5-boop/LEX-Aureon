@@ -67,9 +67,33 @@ export function isTrustedSameOriginFormPost(req: Request): boolean {
     && contentType === 'application/x-www-form-urlencoded';
 }
 
-/** Approval links and first-party OAuth forms share the narrowly scoped WebKit fallback. */
-export function isTrustedApprovalDecisionOrigin(req: Request): boolean {
-  return isTrustedSameOriginFormPost(req);
+/** Approval POSTs require the exact official request origin or a verified CSRF fallback. */
+export function isTrustedApprovalDecisionOrigin(req: Request, csrfVerified = false): boolean {
+  if (req.method !== 'POST') return false;
+  const contentType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (contentType !== 'application/x-www-form-urlencoded') return false;
+
+  let requestOrigin: string;
+  try {
+    const requestUrl = new URL(req.url);
+    if (requestUrl.protocol !== 'https:' || !OFFICIAL_LEX_ORIGINS.has(requestUrl.origin)) return false;
+    requestOrigin = requestUrl.origin;
+  } catch {
+    return false;
+  }
+
+  const suppliedOrigin = req.headers.get('origin');
+  if (suppliedOrigin !== null) return suppliedOrigin === requestOrigin && isOfficialOrigin(suppliedOrigin);
+
+  // Embedded WebViews may omit both Origin and Fetch Metadata. A valid,
+  // session-bound synchronizer token is the fallback; explicit cross-site
+  // metadata remains a hard rejection.
+  if (req.headers.get('sec-fetch-site') === 'cross-site') return false;
+  if (csrfVerified) return true;
+
+  return req.headers.get('sec-fetch-site') === 'same-origin'
+    && req.headers.get('sec-fetch-mode') === 'navigate'
+    && req.headers.get('sec-fetch-dest') === 'document';
 }
 
 /**
