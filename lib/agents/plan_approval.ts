@@ -510,6 +510,7 @@ export async function reservePlanStep(input: {
     else delete executionArgs.expected_sha;
     executionArgs.expected_absent = write.op === 'create';
   } else {
+    if (index !== plan.manifest.writes.length) throw new Error('Plan cursor is outside the approved manifest action range.');
     const pr = plan.manifest.pr;
     if (!pr || input.toolName !== 'open_pr' || input.args.head !== plan.manifest.branch
       || input.args.base !== pr.base || input.args.draft !== true
@@ -944,6 +945,9 @@ export async function reconcilePlan(input: {
   if (!state || state.plan.planId !== plan.trajectoryPlanId) {
     throw new Error('The plan trajectory checkpoint is missing or belongs to another plan.');
   }
+  if (!state.updatedAt || Date.now() - state.updatedAt < 30_000) {
+    throw new Error('Wait at least 30 seconds after the last trajectory checkpoint before reconciling.');
+  }
   const reservationResult = await getClient().execute({
     sql: "SELECT reservation_id, status, evidence_json, result_sha256 FROM plan_step_reservations WHERE plan_id = ? AND step_index = ? LIMIT 1",
     args: [plan.planId, input.stepIndex],
@@ -956,9 +960,6 @@ export async function reconcilePlan(input: {
   }
   const reservation = reservationResult.rows[0] as Record<string, unknown>;
   const reservationStatus = String(reservation.status);
-  if (!state.updatedAt || Date.now() - state.updatedAt < 30_000) {
-    throw new Error('Wait at least 30 seconds after the last trajectory checkpoint before reconciling.');
-  }
   if (reservationStatus === 'failed') {
     if (plan.status !== 'SUSPENDED' || ![input.stepIndex, input.stepIndex + 1].includes(state.currentStep)
       || (state.locked && state.lockReason !== 'plan_step_failed_after_dispatch')
