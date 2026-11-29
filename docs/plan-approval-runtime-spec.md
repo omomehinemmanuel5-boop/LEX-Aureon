@@ -171,3 +171,35 @@ The runtime implementation requires a separate, explicit review of the narrowly 
 Do not modify recovery thresholds, canonical recovery calculations, `lib/mcp_oauth.ts`, membership, rate limits, existing approval semantics, or trajectory policy. Any required change to a protected module must be separately enumerated and reviewed before implementation. Do not merge automatically, change production environment variables, or run a production migration as part of the implementation PR.
 
 The first implementation PR must be built from current `main`, remain on a feature branch, and stop for operator review. PR #269 remains a test reference only and must not be merged as-is.
+
+
+## 9. Additional source-audit blocker: denial classification and GitHub preconditions
+
+A further inspection of current `main` found two implementation gaps that must be closed before plan execution can safely rely on the existing trajectory and write adapters.
+
+### 9.1 Authorization denial currently advances the trajectory cursor
+
+`trajectory_executor.ts` passes `execution.approved` into `reconcileTrajectoryOutcome`. The current `trajectory_governance.ts` implementation increments `currentStep` and appends the action to `completed` even when `outcome.success` is false; it then locks the trajectory. This means a pre-dispatch authorization denial can mutate the cursor, contrary to the required invariant that authorization denials do not advance trajectory state.
+
+The runtime work must not paper over this in the plan coordinator. Before plan integration, introduce an explicit outcome classification that distinguishes at least:
+- pre-dispatch authorization/policy denial: preserve `currentStep`, completed actions, and recovery trajectory; record a non-state-moving denial receipt;
+- action dispatched and kernel/content refusal returned: count the dispatched action in trajectory according to the existing policy, but grant no recovery credit;
+- successful dispatched action: reconcile as a completed action;
+- unknown external side-effect outcome: lock/suspend and reconcile; never advance optimistically.
+
+Add regression tests proving that approval-required, approval-rejected, capability-denied, interceptor-denied, policy-denied, and cancellation-before-dispatch outcomes do not change the trajectory cursor or completed list. Keep content refusal semantics separate and test them explicitly. This narrowly scoped trajectory behavior correction must be reviewed as its own change before plan runtime integration.
+
+### 9.2 Existing GitHub writer does not enforce the manifest's expected prior file state
+
+The current `commitToGitHub` reads the target path and uses the returned blob SHA for the subsequent Contents API PUT. However, it does not compare that SHA with the plan manifest's expected prior blob SHA. If the path changes after the coordinator's preflight check but before this internal read, the writer can accept the new SHA and overwrite the changed file. It also treats every non-OK read response as though the file were absent rather than distinguishing a genuine 404 from authorization, rate-limit, or server errors.
+
+The plan adapter must therefore provide a typed, expected-state-aware internal write contract:
+- create requires a confirmed 404 for the exact target ref; every other non-OK response aborts;
+- replace requires the live blob SHA to equal the manifest's expected prior blob SHA;
+- the write must use that exact expected SHA as its Contents API precondition, so a concurrent same-path update fails rather than being silently overwritten;
+- the result must return the full commit SHA and resulting blob SHA as structured data, while preserving the existing public tool response format;
+- an ambiguous network/response outcome is treated as unknown and reconciled before retry.
+
+Tests must simulate path mutation between coordinator preflight and writer dispatch, non-404 read failures, GitHub 409/422 conflicts, and a successful commit whose response is lost. None may cause an unapproved overwrite or blind duplicate write.
+
+These are prerequisites, not permission to weaken or bypass the existing constitutional executor. The trajectory correction and expected-state-aware writer change must be separately visible in the implementation PR and reviewed against the protected-module boundaries above.
