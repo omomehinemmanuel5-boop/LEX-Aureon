@@ -1850,7 +1850,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'draft_plan',
-    description: 'Create a durable draft of a bounded Tier 1 write plan (up to 20 ordered writes across at most 10 files). This does not execute writes or grant authority. Every path, branch, expected prior blob state, resulting content hash, and commit-message hash is bound into an immutable manifest. For a later replace of a path already written earlier in the same plan, set expected_before_sha to previous_step; runtime derives the exact SHA-1 from that earlier completed receipt. Request operator approval for activate_plan only after reviewing the returned plan_id and manifest_hash.',
+    description: 'Create a durable draft of a bounded Tier 1 write plan (up to 20 ordered writes across at most 10 files). This does not execute writes or grant authority. Every path, branch, expected prior blob state, resulting content hash, commit-message hash, and initial branch/base commit identity is bound into an immutable manifest. The runtime verifies branch-head continuity before and after every step so unapproved commits cannot enter the plan. For a later replace of a path already written earlier in the same plan, set expected_before_sha to previous_step; runtime derives the exact SHA-1 from that earlier completed receipt. Request operator approval for activate_plan only after reviewing the returned plan_id and manifest_hash.',
     parameters: {
       type: 'object',
       properties: {
