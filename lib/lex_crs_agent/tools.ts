@@ -1603,6 +1603,9 @@ export const TOOL_REGISTRY: Record<string, (args: Record<string, unknown>, signa
   },
   log_decision:              (a) => log_decision(a as { decision: string; reasoning: string; evidence?: string; commit_sha?: string; component: string }),
   narrate_origin:            (a) => narrate_origin(a as { component?: string }),
+  draft_plan:               async () => 'Error: draft_plan requires authenticated MCP route context.',
+  activate_plan:            async () => 'Error: activate_plan requires authenticated MCP route context.',
+  get_plan_status:          async () => 'Error: get_plan_status requires authenticated MCP route context.',
   declare_trajectory_plan:   (a) => declare_trajectory_plan(a as Parameters<typeof declare_trajectory_plan>[0]),
   get_trajectory_status:     (a) => get_trajectory_status(a as { session_id?: string }),
   clear_trajectory_plan:     (a) => clear_trajectory_plan(a as { session_id?: string }),
@@ -1826,6 +1829,61 @@ export const TOOL_DEFINITIONS = [
         component: { type: 'string', description: 'Optional. Scope to one subsystem, e.g. "tool_crs" or "audit". Omit for the full recent history across all components.' },
       },
     },
+  },
+  {
+    name: 'draft_plan',
+    description: 'Create a durable draft of a bounded Tier 1 write plan. This does not execute writes or grant authority. Every path, branch, expected prior blob state, resulting content hash, and commit-message hash is bound into an immutable manifest. Request operator approval for activate_plan only after reviewing the returned plan_id and manifest_hash.',
+    parameters: {
+      type: 'object',
+      properties: {
+        branch: { type: 'string', description: 'Existing non-main fix/* or govern/* branch.' },
+        base: { type: 'string', description: 'Existing base branch from which the target branch was prepared; main is allowed here.' },
+        writes: {
+          type: 'array', minItems: 1, maxItems: 20,
+          items: {
+            type: 'object',
+            properties: {
+              index: { type: 'integer' },
+              path: { type: 'string', description: 'Only docs/** and __tests__/** paths are permitted.' },
+              op: { type: 'string', enum: ['create', 'replace'] },
+              expected_before_sha: { anyOf: [{ type: 'string' }, { type: 'null' }], description: 'Null for create; exact 40-character Git blob SHA-1 for replace.' },
+              result_sha256: { type: 'string', description: 'SHA-256 of the exact UTF-8 file content to be submitted later.' },
+              message_sha256: { type: 'string', description: 'SHA-256 of the exact commit message to be submitted later.' },
+            },
+            required: ['index', 'path', 'op', 'expected_before_sha', 'result_sha256', 'message_sha256'],
+          },
+        },
+        pr: {
+          type: 'object',
+          description: 'Optional final action. Must be a draft PR to a non-main fix/* or govern/* base.',
+          properties: {
+            draft: { type: 'boolean', enum: [true] },
+            base: { type: 'string' },
+            title_sha256: { type: 'string' },
+            body_sha256: { type: 'string' },
+          },
+          required: ['draft', 'base', 'title_sha256', 'body_sha256'],
+        },
+      },
+      required: ['branch', 'base', 'writes'],
+    },
+  },
+  {
+    name: 'activate_plan',
+    description: 'Activate a previously drafted plan after its exact manifest has been approved by an operator. Call request_approval with tool_name=activate_plan and arguments containing plan_id and manifest_hash, open the returned approval link, then call this tool with the same values and approval_request_id. Activation creates a trajectory whose currentStep is the only execution cursor.',
+    parameters: {
+      type: 'object',
+      properties: {
+        plan_id: { type: 'string' },
+        manifest_hash: { type: 'string' },
+      },
+      required: ['plan_id', 'manifest_hash'],
+    },
+  },
+  {
+    name: 'get_plan_status',
+    description: 'Read the authenticated owner’s plan status, immutable manifest identity, expiry, trajectory linkage, and per-step evidence. Does not mutate the plan.',
+    parameters: { type: 'object', properties: { plan_id: { type: 'string' } }, required: ['plan_id'] },
   },
   {
     name: 'declare_trajectory_plan',
