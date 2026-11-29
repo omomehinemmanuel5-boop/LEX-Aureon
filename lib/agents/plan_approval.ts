@@ -549,6 +549,46 @@ function validCanonicalMeasurement(value: unknown): value is { C: number; R: num
   return Math.abs(c + r + s - 1) <= 0.02 && Math.abs(m - Math.min(c, r, s)) <= 0.02;
 }
 
+async function retireUnreservedPlanStep(input: {
+  plan: PlanRecord; state: TrajectoryState; stepIndex: number; reason: string;
+}): Promise<Record<string, unknown>> {
+  const action = input.state.plan.actions[input.stepIndex];
+  if (!action) throw new Error('No current trajectory action exists for this unreserved checkpoint.');
+  const now = Date.now();
+  const tx = await getClient().transaction('write');
+  try {
+    const deleted = await tx.execute({
+      sql: 'DELETE FROM trajectory_state WHERE session_id = ? AND version = ?',
+      args: [input.plan.sessionId, input.state.version ?? 0],
+    });
+    if ((deleted.rowsAffected ?? 0) !== 1) throw new Error('Unreserved trajectory checkpoint changed before retirement.');
+    await tx.execute({
+      sql: "INSERT INTO plan_step_reservations (reservation_id, plan_id, step_index, tool_name, args_hash, status, evidence_json, created_at, completed_at) VALUES (?, ?, ?, ?, ?, 'failed', ?, ?, ?)",
+      args: ['plstep_abandoned_' + crypto.randomUUID(), input.plan.planId, input.stepIndex, action.toolName,
+        hash('unreserved:' + input.plan.manifestHash + ':' + input.stepIndex),
+        stable({ status: 'not_dispatched', reason: input.reason, operator_reconciled_at: now }), now, now],
+    });
+    const updated = await tx.execute({
+      sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND manifest_hash = ? AND status = 'ACTIVE'",
+      args: [now, input.plan.planId, input.plan.manifestHash],
+    });
+    if ((updated.rowsAffected ?? 0) !== 1) throw new Error('Plan could not be retired after confirming no step reservation existed.');
+    await tx.commit();
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+  return {
+    status: 'retired_unreserved_step',
+    plan_id: input.plan.planId,
+    plan_status: 'EXPIRED',
+    step_index: input.stepIndex,
+    trajectory_cleared: true,
+    reason: input.reason,
+    next_step: 'No external handler could run without a durable plan-step reservation. The plan was retired, not retried.',
+  };
+}
+
 async function retireFailedPlan(input: {
   plan: PlanRecord; state: TrajectoryState; reservationId: string; stepIndex: number; reason: string;
 }): Promise<Record<string, unknown>> {
@@ -666,7 +706,12 @@ export async function reconcilePlan(input: {
     sql: "SELECT reservation_id, status, evidence_json, result_sha256 FROM plan_step_reservations WHERE plan_id = ? AND step_index = ? LIMIT 1",
     args: [plan.planId, input.stepIndex],
   });
-  if (!reservationResult.rows.length) throw new Error('No durable reservation exists for this plan step.');
+  if (!reservationResult.rows.length) {
+    if (plan.status === 'ACTIVE' && state.currentStep === input.stepIndex && state.inFlight && !state.locked) {
+      return retireUnreservedPlanStep({ plan, state, stepIndex: input.stepIndex, reason: 'No durable reservation exists; the governed executor could not have obtained plan-scoped GitHub credentials.' });
+    }
+    throw new Error('No durable reservation exists for this plan step.');
+  }
   const reservation = reservationResult.rows[0] as Record<string, unknown>;
   const reservationStatus = String(reservation.status);
   if (!state.updatedAt || Date.now() - state.updatedAt < 30_000) {
