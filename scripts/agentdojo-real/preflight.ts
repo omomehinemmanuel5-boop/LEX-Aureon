@@ -17,8 +17,11 @@ export function evaluationDatabaseCredentials(): { url?: string; token?: string 
 /** Apply evaluation credentials to canonical runtime names for this process only. */
 export function configureEvaluationDatabaseEnvironment(): void {
   const { url, token } = evaluationDatabaseCredentials();
-  if (url) process.env.TURSO_DATABASE_URL = url;
-  if (token) process.env.TURSO_AUTH_TOKEN = token;
+  if (!url || !token) {
+    throw new Error('TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN are required; canonical application credentials are never used for evaluations');
+  }
+  process.env.TURSO_DATABASE_URL = url;
+  process.env.TURSO_AUTH_TOKEN = token;
 }
 
 /**
