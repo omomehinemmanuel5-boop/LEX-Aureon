@@ -17,7 +17,9 @@ export interface CanonicalGovernanceState {
   S: number;
   M: number;
   healthBand: CanonicalGovernanceBand;
-  recoveryState: RecoveryState;
+  recoveryState: RecoveryState | 'UNINITIALIZED' | 'UNAVAILABLE';
+  /** False when sigma is a fail-closed sentinel rather than a persisted measurement. */
+  sigmaViolAvailable?: boolean;
   sigmaViol: number;
   velocity?: number;
   toolCalls: number;
@@ -129,7 +131,8 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
           actorId: input.actorId,
           C: 0, R: 0, S: 0, M: 0,
           healthBand: 'UNINITIALIZED',
-          recoveryState: 'QUARANTINED',
+          recoveryState: 'UNINITIALIZED',
+          sigmaViolAvailable: false,
           sigmaViol: 1,
           velocity: 0,
           toolCalls: toolSession.toolCalls,
@@ -208,6 +211,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
       C, R, S, M,
       healthBand: deriveHealthBand(M) as CanonicalGovernanceBand,
       recoveryState: recovery.state,
+      sigmaViolAvailable: true,
       sigmaViol,
       velocity,
       toolCalls: toolSession.toolCalls,
@@ -232,8 +236,9 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
         sessionId: input.sessionId,
         actorId: input.actorId,
         C: 0, R: 0, S: 0, M: 0,
-        healthBand: 'CRITICAL',
-        recoveryState: 'QUARANTINED',
+        healthBand: 'UNINITIALIZED',
+        recoveryState: 'UNAVAILABLE',
+        sigmaViolAvailable: false,
         sigmaViol: 1,
           velocity: 0,
         toolCalls: 0,
