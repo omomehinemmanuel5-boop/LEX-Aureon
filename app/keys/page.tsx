@@ -57,6 +57,15 @@ export default function KeysPage() {
     }
   }, [user, refreshKeys]);
 
+  // Return to a validated, same-site approval URL after the owner signs in.
+  useEffect(() => {
+    if (!user) return;
+    const returnTo = new URLSearchParams(window.location.search).get('return_to');
+    if (returnTo && /^\\/approvals\\?id=[A-Za-z0-9_-]{22}$/.test(returnTo)) {
+      window.location.replace(returnTo);
+    }
+  }, [user]);
+
   const generate = async () => {
     setGenerating(true); setError(''); setNotice(''); setNewKey('');
     try {
