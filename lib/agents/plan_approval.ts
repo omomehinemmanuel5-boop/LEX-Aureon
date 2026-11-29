@@ -585,7 +585,7 @@ export async function verifyPlanExecutionContext(context: PlanExecutionContext |
     || context.argsHash !== hash(stable(input.args))) return false;
   await ensureSchema();
   const result = await getClient().execute({
-    sql: "SELECT p.status, p.manifest_hash, p.expires_at, r.status AS reservation_status, r.args_hash, r.step_index, t.state_json, t.version FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id JOIN trajectory_state t ON t.session_id = p.session_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
+    sql: "SELECT p.status, p.manifest_hash, p.expires_at, p.trajectory_plan_id, r.status AS reservation_status, r.args_hash, r.step_index, r.result_sha256, t.state_json, t.version FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id JOIN trajectory_state t ON t.session_id = p.session_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
     args: [context.planId, context.ownerId, context.tenantId, context.sessionId, context.reservationId],
   });
   if (!result.rows.length) return false;
@@ -593,7 +593,10 @@ export async function verifyPlanExecutionContext(context: PlanExecutionContext |
   const state = JSON.parse(String(row.state_json)) as TrajectoryState;
   return String(row.status) === 'ACTIVE' && String(row.manifest_hash) === context.manifestHash
     && Number(row.expires_at) > Date.now() && String(row.reservation_status) === 'reserved'
-    && String(row.args_hash) === context.argsHash && Number(row.step_index) === context.stepIndex
+    && String(row.args_hash) === context.argsHash
+    && (row.result_sha256 == null ? null : String(row.result_sha256)) === context.resultSha256
+    && Number(row.step_index) === context.stepIndex
+    && state.plan.planId === String(row.trajectory_plan_id)
     && state.currentStep === context.stepIndex && state.inFlight === true
     && Number(row.version) === Number(state.version ?? row.version);
 }
