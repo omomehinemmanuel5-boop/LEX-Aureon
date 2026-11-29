@@ -1425,7 +1425,7 @@ async function handlePost(req: Request) {
           id,
         });
       }
-      const TRAJECTORY_META_TOOLS = new Set(['declare_trajectory_plan', 'get_trajectory_status', 'clear_trajectory_plan', 'request_approval']);
+      const TRAJECTORY_META_TOOLS = new Set(['declare_trajectory_plan', 'get_trajectory_status', 'clear_trajectory_plan', 'request_approval', 'draft_plan', 'activate_plan', 'get_plan_status']);
       // Diagnostics must remain reachable when a plan is stale, locked, or
       // out of sequence. They still pass through executeGovernedTool below,
       // so authentication, capability, and constitutional checks are intact;
@@ -1436,6 +1436,24 @@ async function handlePost(req: Request) {
       const trajectoryBypass = TRAJECTORY_META_TOOLS.has(toolName)
         || TRAJECTORY_DIAGNOSTIC_TOOLS.has(dispatchToolName);
       const trajectoryState = trajectoryBypass ? undefined : await getTrajectoryState(sessionId);
+      const sessionPlan = trajectoryBypass ? undefined : await getPlanForSession({
+        ownerId, tenantId: tenantId ?? '', sessionId,
+      });
+      if (sessionPlan && sessionPlan.status !== 'ACTIVE') {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          error: { code: -32044, message: 'A plan is suspended or activating; inspect its status and reconcile before further execution.' },
+          id,
+        }, { status: 409 });
+      }
+      if (sessionPlan?.status === 'ACTIVE'
+        && (!trajectoryState || trajectoryState.plan.planId !== sessionPlan.trajectoryPlanId)) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          error: { code: -32044, message: 'Active plan and trajectory checkpoint are inconsistent; execution is blocked pending reconciliation.' },
+          id,
+        }, { status: 409 });
+      }
       if (runContext && (!trajectoryState || !isTrajectoryActive(trajectoryState))) {
         return NextResponse.json({ jsonrpc: '2.0', error: { code: -32042, message: 'Long-horizon actions require an active trajectory checkpoint' }, id });
       }
