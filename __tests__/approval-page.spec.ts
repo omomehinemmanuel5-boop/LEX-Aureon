@@ -60,14 +60,14 @@ describe('authenticated owner approval page', () => {
     expect(html).toContain('Approve this exact action');
     expect(html).toContain('name="csrf_token"');
     expect(html).toContain('signed-session-csrf-token');
-    expect(html).toContain('authenticated owner session is required');
+    expect(html).toContain('Your verified Lex owner session is required.');
     expect(html).toContain('[REDACTED]');
     expect(html).not.toContain('must-not-render');
     expect(response.headers.get('cache-control')).toContain('no-store');
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');
   });
 
-  it('does not disclose a request to a different tenant or owner', async () => {
+  it('does not disclose a request to a different tenant', async () => {
     mocks.getApprovalRequestForLink.mockResolvedValueOnce({
       request_id: id, owner_id: 'other-tenant-api-key', tenant_id: 'tenant-b',
       session_id: 's', tool_name: 'write_file', args_json: '{}',
