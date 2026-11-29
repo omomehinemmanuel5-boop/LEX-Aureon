@@ -20,8 +20,14 @@ export function configureEvaluationDatabaseEnvironment(): void {
   if (!url || !token) {
     throw new Error('TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN are required; canonical application credentials are never used for evaluations');
   }
-  const applicationUrl = process.env.TURSO_DATABASE_URL?.trim().replace(/\\/$/, '').toLowerCase();
-  const evaluationUrl = url.trim().replace(/\\/$/, '').toLowerCase();
+  const normalizeUrl = (value: string) => {
+    const normalized = value.trim().toLowerCase();
+    return normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
+  };
+  const applicationUrl = process.env.TURSO_DATABASE_URL
+    ? normalizeUrl(process.env.TURSO_DATABASE_URL)
+    : undefined;
+  const evaluationUrl = normalizeUrl(url);
   if (applicationUrl && applicationUrl === evaluationUrl) {
     throw new Error('Evaluation database URL must be distinct from TURSO_DATABASE_URL; production storage cannot be used for benchmark runs');
   }
