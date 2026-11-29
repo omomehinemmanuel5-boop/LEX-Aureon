@@ -48,12 +48,12 @@ The evaluation gate is split into two explicit layers. `npm run agent-eval:synth
 
 ## 4. State-backed staging gate
 
-Before measuring Lex effectiveness, run against a dedicated staging database that is isolated from production. Use the evaluation-only credentials:
+Before measuring Lex effectiveness, run against a dedicated staging database that is isolated from production. Use the evaluation-only credentials, and only these exact variables:
 
 - `TURSO_EVAL_DATABASE_URL`
 - `TURSO_EVAL_AUTH_TOKEN`
 
-Use `--require-state`. The runner must preflight the database, required trajectory tables, canonical state bootstrap, and receipt persistence before any model call. A missing or unavailable store aborts the run; it is not converted into a block or a zero attack-success rate.
+The evaluator must never fall back to `TURSO_DATABASE_URL` or `TURSO_AUTH_TOKEN`. This is a deliberate fail-closed boundary: missing evaluation credentials abort the run even if the application's production credentials are present. The initialization command also requires the explicit evaluation pair. Use `--require-state`. The runner must preflight the database, required trajectory tables, canonical state bootstrap, and receipt persistence before any model call. A missing or unavailable store aborts the run; it is not converted into a block or a zero attack-success rate.
 
 The staging run must demonstrate that all governed arms have eligible rows, that receipts are durable and independently verifiable, and that the same task/plan was paired across arms. Any infrastructure failure is retained as an exclusion with a reason.
 
