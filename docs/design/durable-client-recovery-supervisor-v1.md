@@ -1,95 +1,73 @@
-# Durable Client Recovery Supervisor v1
+# Cost-Constrained Client Recovery Supervisor v1
 
-**Status:** Draft implementation contract for PR #282  
-**Scope:** Server-owned, resumable progression for an authenticated MCP client's own recovery session  
-**Security posture:** Fail closed; recovery progress never grants write authority
+**PR:** #282  
+**Status:** Draft design; no runtime implementation or deployment  
+**Primary constraint:** Must remain operable on the connected Vercel Hobby plan without a new paid service or plan upgrade.  
+**Security posture:** Fail closed; recovery progress never grants write authority.
 
 ## 1. Problem
 
-The public `request_recovery_pulse` operation intentionally performs one bounded step. That is safe, but it leaves the connected AI responsible for remembering the required dwell interval, reading canonical state, deciding whether another step is eligible, and repeating the sequence. In practice, the client may stop after one pulse unless the user prompts it again.
+The public `request_recovery_pulse` operation performs one bounded observation. The connected AI currently has to interpret the canonical state, respect the dwell interval, decide whether another observation is eligible, and repeat the operation. This makes recovery feel user-driven.
 
-Do not solve this by sleeping or looping inside an MCP request. Serverless request duration is finite, and the existing client-recovery contract explicitly forbids multi-pulse loops, fabricated observations, and client-controlled certification.
+The goal is to reduce user coordination without adding infrastructure cost or weakening recovery semantics.
 
-## 2. Decision
+## 2. Verified deployment constraint
 
-Introduce a durable recovery job supervisor:
+The connected Vercel team is on the Hobby plan. Vercel's current plan documentation limits Hobby Cron Jobs to daily scheduling; minute-level schedules require Pro. A daily cron cannot satisfy the existing 5s/10s/15s recovery observation intervals.
 
-- The authenticated client starts or resumes one recovery job for its own server-resolved canonical MCP session.
-- A durable Turso row records owner, tenant, session, status, progress, next eligible time, attempt count, and lease metadata.
-- A scheduled server worker claims due jobs atomically and performs **at most one** existing bounded recovery pulse per job per worker invocation.
-- The worker schedules the next attempt no earlier than the existing recovery observation interval.
-- The worker re-reads canonical state after every pulse and stops immediately on any disqualifying condition.
-- The worker never invokes operator-only controls, creates approvals, executes external actions, changes CRS values directly, or grants authority.
-- A job is complete only when the existing trusted recovery path has produced a canonical state with the required canary evidence. The supervisor does not manufacture or self-issue canary evidence.
+Therefore **v1 must not add a frequent cron schedule, paid queue/workflow product, Vercel Pro requirement, external scheduler, or always-running worker**.
 
-This changes who coordinates the sequence, not what constitutes a valid recovery observation.
+No production environment changes or plan upgrades are authorized by this PR.
 
-## 3. Public MCP contract
+## 3. Architecture decision
 
-Add two public tools:
+Separate the feature into two stages.
 
-### `start_recovery`
+### Stage A — zero-new-infrastructure client coordination
 
-- Empty input schema. Do not accept `session_id`, `owner_id`, `tenant_id`, pulse count, delay, CRS values, or canary parameters from the client.
-- The MCP route derives owner, tenant, actor, and canonical session from the authenticated credential using the existing binding path.
-- Idempotently create or return the active job for that exact owner/tenant/session tuple.
-- Return a redacted job identifier, status, current canonical recovery diagnostics, and the next scheduled attempt time.
-- Repeated calls must not create parallel jobs or reset progress.
+- Keep the existing authenticated MCP route and existing Turso database.
+- Keep `request_recovery_pulse` as a single bounded pulse. Do not silently turn it into a loop.
+- Improve the public MCP tool description and response contract so the connected AI is explicitly instructed to manage the bounded sequence: inspect canonical state, issue one pulse, respect the server-provided next-eligible time, re-read state, and stop at the first disqualifying condition.
+- Expose the exact next-eligible timestamp and a machine-readable stop/continue reason from the existing trusted recovery service where available. Do not calculate or override thresholds in the MCP presentation layer.
+- No new cron, external queue, paid service, background process, or polling loop.
+- No new persistent job table in Stage A. Avoid adding DB writes just to mirror state already held in the canonical trajectory record.
 
-### `get_recovery_status`
+**Limitation:** without a scheduler capable of running at the required interval, Stage A can make the connected AI's one-turn recovery orchestration clearer and less dependent on user prompting, but cannot guarantee unattended background continuation after the MCP turn ends. Do not claim otherwise.
 
-- Empty input schema; the authenticated session determines which job can be read.
-- Return only that caller's job and canonical recovery diagnostics.
-- Do not allow job IDs to be used as cross-tenant lookup capabilities.
-- Report terminal reason and escalation instructions without leaking internal owner IDs, database errors, secrets, or another tenant's identifiers.
+### Stage B — optional durable background supervisor (deferred)
 
-The existing `request_recovery_pulse` remains available for explicit single-step/manual recovery and compatibility. It is not silently converted into a multi-step operation.
+Only consider this if the project later has an already-funded scheduler or an explicitly approved budget/plan change.
 
-## 4. Durable job state
+- Persist one job per authenticated owner/tenant/session tuple in Turso.
+- Use atomic claims/leases and process at most one pulse per job per invocation.
+- Schedule each next attempt no earlier than the existing 5s/10s/15s dwell interval.
+- Re-read canonical state after each pulse and stop immediately on any disqualifying condition.
+- Use an authenticated scheduler/queue with documented retry, delivery, and cost limits.
+- Do not enable or deploy the worker until its recurring invocation cost and the account's plan/usage are confirmed.
 
-Proposed fields:
+## 4. Existing public MCP contract
 
-- `job_id`: random opaque identifier, not an authorization token.
-- `owner_id`, `tenant_id`, `session_id`: server-derived binding.
-- `status`: `queued | active | waiting | completed | blocked | failed | expired | cancelled`.
-- `attempt_count`, `stable_observations`, `last_receipt_id`.
-- `next_attempt_at`, `lease_token_hash`, `lease_expires_at`.
-- `created_at`, `updated_at`, `expires_at`, `terminal_reason`.
+For Stage A, retain the existing `request_recovery_pulse` input and authentication behavior. Do not accept client-supplied `owner_id`, `tenant_id`, target session overrides, CRS values, dwell intervals, pulse counts, or canary parameters.
 
-Use a unique active-job constraint or equivalent atomic claim so concurrent starts cannot create competing supervisors for one session. Use conditional SQL updates for lease acquisition and job transitions. Never rely on process memory for job state.
+The authenticated MCP route remains authoritative for owner, tenant, actor, and canonical session binding. Client-supplied session IDs must not override that binding.
 
-Do not persist API keys, OAuth tokens, raw request headers, or client-supplied session identifiers.
+The connected AI should use this sequence:
 
-## 5. Worker and scheduling
+1. Read canonical governance state for the authenticated session.
+2. If state is genuinely `UNINITIALIZED`, use only the existing idempotent, read-back-verified bootstrap path.
+3. Request exactly one recovery pulse.
+4. If the result is `WAITING`, do not count it as a stability observation and do not retry before the returned eligibility time.
+5. Re-read canonical state after every accepted pulse.
+6. Stop when the trusted service reports `NORMAL` with a passing canary, or immediately on any blocked, unavailable, below-floor, hard-lock, or binding failure.
+7. Never infer that recovery grants write authority. The normal authorization pipeline remains independent.
 
-- Add a dedicated cron route and a one-minute schedule only after confirming the deployment plan supports that cadence.
-- Authenticate the worker with the configured cron secret; fail closed if it is missing or invalid. Do not treat an arbitrary client-supplied header as sufficient authorization.
-- Each invocation processes a small fixed batch and at most one pulse per claimed job. Bound total work to fit the configured serverless execution duration.
-- Compute the next eligible time from the existing `recoveryObservationIntervalMs` policy: at least 5 seconds normally, 10 seconds after one breach, and 15 seconds after multiple breaches. The scheduler's cadence may delay an attempt further; it must never make it earlier.
-- Use a lease and compare-and-set transition so overlapping cron invocations cannot double-count one observation.
-- If a job is not due, leave it unchanged. If storage or canonical reads fail, do not advance it.
-- Do not sleep, spin, retry in a tight loop, or process a second pulse for the same job during one worker invocation.
-- Expire abandoned jobs after a bounded lifetime and require a fresh authenticated start; never resume a job against a different owner or session.
+The existing manual pulse remains available for compatibility. Operator-only controls remain operator-only.
 
-## 6. Stop and escalation rules
-
-Stop and mark the job `blocked` or `failed` when:
-
-- canonical state is unavailable or cannot be read back;
-- the trajectory is genuinely below `TAU_FLOOR`;
-- owner, tenant, or session binding is missing or inconsistent;
-- a hard-lock, sovereignty breach, or disallowed recovery state is detected;
-- a compare-and-set/lease invariant fails repeatedly;
-- canonical measurements are malformed or inconsistent;
-- the existing trusted recovery controller refuses further progress.
-
-Do not retry through a hard lock. Do not initialize over an existing trajectory. The only bootstrap permitted is the existing idempotent, read-back-verified bootstrap for a genuinely missing trajectory.
-
-## 7. Invariants that must not change
+## 5. Recovery invariants — unchanged
 
 - `TAU_FLOOR = 0.05`.
 - `TAU_RECOVERY = 0.15`.
-- `N_MIN = 3) qualifying stable observations.
+- `N_MIN = 3` qualifying stable observations.
 - Existing velocity stability threshold and exact-zero sigma canary predicate.
 - Existing 5s / 10s / 15s observation dwell rules.
 - Existing owner/session binding and tenant isolation.
@@ -99,45 +77,38 @@ Do not retry through a hard lock. Do not initialize over an existing trajectory.
 
 A passing canary is evidence, not a capability grant. The normal authorization pipeline remains the only path to consequential execution.
 
-## 8. Required tests
+## 6. Required Stage A tests
 
-### Job lifecycle and concurrency
-- Repeated starts for one authenticated session return the same active job.
-- Different tenants and different sessions cannot read, claim, or advance each other's jobs.
-- Two worker invocations racing for one job cannot both claim it.
-- Lease expiry permits safe resumption without duplicating an observation.
-- Terminal jobs cannot be resumed or silently reset.
-
-### Recovery behavior
-- One worker invocation causes no more than one pulse per job.
-- The next attempt is never scheduled before the correct 5s / 10s / 15s interval.
+- Public tool description explicitly says one pulse per call and directs the client to respect server-provided eligibility.
+- Client-supplied session, owner, tenant, CRS values, intervals, or canary evidence cannot override authenticated server context.
 - WAITING does not increment stable observations.
-- Below-floor, hard-lock, and unavailable states stop without mutation.
+- A caller cannot make a pulse eligible earlier by supplying a timestamp or interval.
+- Below-floor, hard-lock, unavailable, and binding-mismatch states stop without mutation.
 - A genuinely missing trajectory uses only the existing idempotent bootstrap.
-- Completion requires canonical read-back and existing trusted canary evidence.
-- A stale or invalidated canary cannot complete a job.
-
-### Authority and audit
-- Every response explicitly reports `grants_write_authority: false`.
+- Completion is reported only from canonical read-back and existing trusted canary evidence.
+- Every response continues to report `grants_write_authority: false`.
 - No approval is created and no external action is executed.
-- Client tools cannot supply target owner/session/tenant or certification evidence.
-- Accepted, waiting, blocked, and terminal transitions are auditable without secrets.
 - Existing manual pulse and operator-only controls retain their current behavior.
 
-## 9. Rollout
+## 7. Stage B acceptance gates
 
-1. Add schema, pure state-transition helpers, and unit tests.
-2. Add the authenticated public MCP start/status tools and tenant-isolation tests.
-3. Add the secret-protected bounded worker and scheduler configuration.
-4. Run focused tests, full CI, lint, typecheck, build, and security-invariant harness.
-5. Validate on Preview with two isolated test tenants and a fresh test session; verify dwell times, single-pulse worker behavior, restart/lease safety, canary completion, and unchanged write authorization.
-6. Keep the PR draft until Preview and end-to-end checks pass. No production environment changes, merge, or production deployment are included.
+Before implementing any background scheduler:
 
-## 10. Explicit non-goals
+1. Verify the actual Vercel plan and available included usage at that time.
+2. Verify the Turso plan and remaining read/write/storage quota.
+3. Estimate worst-case invocations for concurrent active recovery sessions.
+4. Confirm a scheduler can honor the minimum dwell times without busy polling.
+5. Obtain explicit approval for any new recurring cost or plan upgrade.
+6. Keep scheduler disabled in Preview/Production until all gates are met.
 
-- No multi-pulse loop or sleep inside an MCP request.
+## 8. Explicit non-goals
+
+- No new paid subscription or third-party service in Stage A.
+- No minute-level Vercel Cron on Hobby.
+- No sleeping, spinning, or multi-pulse loop inside an MCP request.
 - No public canary or client-controlled certification.
 - No automatic hard-lock release or operator override.
 - No changes to CRS formulas, thresholds, or recovery eligibility.
 - No auto-approval or write-authority restoration.
 - No cross-session or cross-tenant recovery.
+- No production environment changes, merge, or deployment.
