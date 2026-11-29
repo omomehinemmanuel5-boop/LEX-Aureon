@@ -325,8 +325,8 @@ export async function expirePlanActivation(input: {
   await ensureSchema();
   const now = Date.now();
   const result = await getClient().execute({
-    sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND activation_request_id = ? AND status = 'ACTIVATING'",
-    args: [now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.activationRequestId],
+    sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('AWAITING_APPROVAL','ACTIVATING') AND (approval_request_id = ? OR activation_request_id = ?)",
+    args: [now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.activationRequestId, input.activationRequestId],
   });
   return (result.rowsAffected ?? 0) === 1;
 }
