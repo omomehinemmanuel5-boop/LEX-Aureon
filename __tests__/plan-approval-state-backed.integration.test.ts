@@ -21,6 +21,7 @@ import {
   markPlanAwaitingApproval,
   reservePlanStep,
   reconcilePlan,
+  suspendPlan,
   verifyPlanActivationAuthorization,
   verifyPlanExecutionContext,
   type PlanWrite,
@@ -36,8 +37,10 @@ describe('bounded plan runtime — durable libSQL integration', () => {
   let clientA: Client;
   let clientB: Client;
   let directory: string;
+  const priorGitHubToken = process.env.GITHUB_TOKEN;
 
   beforeAll(async () => {
+    process.env.GITHUB_TOKEN = 'test-github-token';
     directory = await mkdtemp(join(tmpdir(), 'lex-plan-runtime-'));
     const databasePath = join(directory, 'plan-runtime.db');
     clientA = createClient({ url: \`file:\${databasePath}\` });
@@ -47,6 +50,8 @@ describe('bounded plan runtime — durable libSQL integration', () => {
   afterAll(async () => {
     await Promise.all([clientA.close(), clientB.close()]);
     await rm(directory, { recursive: true, force: true });
+    if (priorGitHubToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = priorGitHubToken;
   });
 
   it('binds operator approval, activates the linked trajectory, and finalizes an exact write once', async () => {
@@ -219,6 +224,103 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     expect(result.status).toBe('retired_unreserved_step');
     expect((await getPlan(draft.planId, ownerId, tenantId, sessionId))?.status).toBe('EXPIRED');
     expect(await getTrajectoryState(sessionId)).toBeUndefined();
+  });
+
+
+  it('reconciles an unknown GitHub write only after exact content and commit evidence', async () => {
+    const ownerId = 'plan-owner-reconcile';
+    const tenantId = 'plan-tenant';
+    const sessionId = 'plan-session-reconcile';
+    const content = 'exact already-committed content';
+    const write: PlanWrite = {
+      index: 0,
+      path: 'docs/plan-reconcile.md',
+      op: 'create',
+      expected_before_sha: null,
+      result_sha256: sha256(content),
+      message_sha256: sha256('reconcile commit'),
+    };
+    clients.current = clientA;
+    const draft = await createPlanDraft({
+      ownerId, tenantId, sessionId,
+      branch: 'fix/plan-reconcile',
+      base: 'main',
+      writes: [write],
+    });
+    await markPlanAwaitingApproval({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, approvalRequestId: 'approval-plan-reconcile',
+    });
+    await beginPlanActivation({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, activationRequestId: 'approval-plan-reconcile',
+    });
+    await activatePlan({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, activationRequestId: 'approval-plan-reconcile',
+    });
+    const claimed = await claimTrajectoryState(sessionId, 0);
+    const activePlan = await getPlan(draft.planId, ownerId, tenantId, sessionId);
+    await reservePlanStep({
+      plan: activePlan!, trajectoryState: claimed!,
+      ownerId, tenantId, sessionId, toolName: 'write_file',
+      args: {
+        path: write.path, branch: 'fix/plan-reconcile',
+        repo: 'omomehinemmanuel5-boop/LEX-Aureon',
+        content, message: 'reconcile commit', session_id: sessionId,
+      },
+      beforeMeasurement: { C: 0.4, R: 0.3, S: 0.3, M: 0.3 },
+    });
+    await suspendPlan({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      reason: 'external write outcome unknown',
+    });
+    const lockedState = {
+      ...claimed!,
+      inFlight: false,
+      locked: true,
+      lockReason: 'external_side_effect_outcome_unknown',
+      version: (claimed!.version ?? 0) + 1,
+      updatedAt: Date.now() - 31_000,
+    };
+    await clientA.execute({
+      sql: 'UPDATE trajectory_state SET state_json = ?, version = ?, updated_at = ? WHERE session_id = ? AND version = ?',
+      args: [JSON.stringify(lockedState), lockedState.version, lockedState.updatedAt, sessionId, claimed!.version],
+    });
+
+    const commitSha = 'c'.repeat(40);
+    const blobSha = 'b'.repeat(40);
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/contents/docs/plan-reconcile.md?ref=')) {
+        return new Response(JSON.stringify({
+          sha: blobSha,
+          encoding: 'base64',
+          content: Buffer.from(content, 'utf8').toString('base64'),
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.includes('/commits?path=')) {
+        return new Response(JSON.stringify([{ sha: commitSha }]), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.endsWith('/commits/' + commitSha)) {
+        return new Response(JSON.stringify({
+          files: [{ filename: write.path, sha: blobSha }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
+    }));
+
+    const result = await reconcilePlan({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      stepIndex: 0, confirmExecutionStopped: true, operatorAuthorized: true,
+      afterMeasurement: { C: 0.39, R: 0.31, S: 0.3, M: 0.3 },
+    });
+    vi.stubGlobal('fetch', originalFetch);
+    expect(result.status).toBe('reconciled');
+    expect(result.receipt_persisted).toBe(true);
+    expect((await getPlan(draft.planId, ownerId, tenantId, sessionId))?.status).toBe('COMPLETED');
+    expect(await getTrajectoryState(sessionId)).toMatchObject({ currentStep: 1, locked: false, inFlight: false });
   });
 
 });
