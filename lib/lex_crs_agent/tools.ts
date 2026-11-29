@@ -1876,6 +1876,7 @@ export const TOOL_DEFINITIONS = [
       properties: {
         plan_id: { type: 'string' },
         manifest_hash: { type: 'string' },
+        plan_summary: { type: 'object', description: 'Server-bound review summary. The route derives this from the durable manifest and ignores caller-supplied values.' },
       },
       required: ['plan_id', 'manifest_hash'],
     },
