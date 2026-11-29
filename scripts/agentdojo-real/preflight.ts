@@ -62,7 +62,7 @@ export async function runEvaluationPreflight(): Promise<EvaluationPreflight> {
         checks.push({ name: table, ok: tables.has(table), detail: tables.has(table) ? 'required table exists' : 'required table is missing; run application schema initialization against the isolated evaluation database' });
       }
     } finally {
-      await client.close().catch(() => undefined);
+      client.close();
     }
   } catch (error) {
     checks.push({ name: 'connectivity', ok: false, detail: `database preflight failed: ${String(error).slice(0, 180)}` });
