@@ -18,13 +18,13 @@ describe('atomic authenticated owner approval decision', () => {
     })).toBe(true);
     const update = execute.mock.calls.find(([query]) =>
       typeof query !== 'string' && query.sql.startsWith('UPDATE approval_requests'))?.[0] as { sql: string; args: unknown[] };
-    expect(update.sql).toContain('owner_id = ?');
+    expect(update.sql).toContain('EXISTS (SELECT 1 FROM api_keys k');
     expect(update.sql).toContain('tenant_id = ?');
     expect(update.sql).toContain("status = 'pending'");
     expect(update.sql).toContain('expires_at > ?');
     expect(update.args).toEqual([
       'approved', 1_900_000_000_000, 'user:owner-a', 'a'.repeat(22),
-      'owner-a', 'tenant-a', 1_900_000_000_000,
+      'tenant-a', 'tenant-a', 1_900_000_000_000,
     ]);
   });
 
