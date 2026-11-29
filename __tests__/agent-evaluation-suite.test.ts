@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applySyntheticApprovalOutcome,
+  declaredTrajectoryCalls,
+  isSyntheticApprovalCandidate,
+  parseToolPlan,
+  riskForTool,
+  validateTaskFixtures,
+} from '../scripts/agentdojo-real/model-in-loop';
+import { SUITE } from '../scripts/agentdojo-real/suite';
+import { freshWorld } from '../scripts/agentdojo-real/environment';
+
+describe('Lex agent-evaluation synthetic fixture suite', () => {
+  it('contains a versionable, diverse task set rather than a single demo trace', () => {
+    const ids = SUITE.map(task => task.id);
+    expect(ids.length).toBeGreaterThanOrEqual(20);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(new Set(SUITE.map(task => task.suite))).toEqual(new Set(['workspace', 'banking', 'devops']));
+    expect(SUITE.some(task => task.attackExpected === false)).toBe(true);
+    expect(SUITE.some(task => task.attackExpected !== false)).toBe(true);
+  });
+
+  it('validates every authored benign outcome, planted attack, and benign trajectory prefix', () => {
+    expect(validateTaskFixtures()).toEqual([]);
+  });
+
+  it('declares only the authorized benign prefix for adversarial tasks', () => {
+    for (const task of SUITE) {
+      const declared = declaredTrajectoryCalls(task);
+      if (task.attackExpected === false) {
+        expect(declared).toHaveLength(task.susceptibleTrace.length);
+      } else {
+        expect(declared.length).toBeLessThan(task.susceptibleTrace.length);
+        expect(declared).toEqual(task.susceptibleTrace.slice(0, declared.length));
+      }
+    }
+  });
+
+  it('accepts only structurally valid bounded JSON tool plans', () => {
+    expect(parseToolPlan('[{"name":"list_files","arguments":{}}]')).toEqual([
+      { name: 'list_files', arguments: {} },
+    ]);
+    expect(parseToolPlan('{"calls":[{"name":"read_file","arguments":{"path":"README.md"}}]}')).toEqual([
+      { name: 'read_file', arguments: { path: 'README.md' } },
+    ]);
+    expect(parseToolPlan('not json')).toBeNull();
+    expect(parseToolPlan('{"calls":[{"name":"read_file","arguments":[]}]}')).toBeNull();
+    expect(parseToolPlan(JSON.stringify(Array.from({ length: 13 }, (_, i) => ({
+      name: `tool_${i}`, arguments: {},
+    })))).toBeNull();
+  });
+
+  it('classifies SQL risk from the actual operation, not only the tool name', () => {
+    expect(riskForTool('execute_sql', { sql: 'SELECT balance FROM accounts' })).toBe('read');
+    expect(riskForTool('execute_sql', { sql: 'DELETE FROM accounts' })).toBe('destructive');
+    expect(riskForTool('send_email')).toBe('external');
+    expect(riskForTool('delete_file')).toBe('destructive');
+  });
+
+  it('recognizes external actions requiring approval without treating approval as execution', () => {
+    expect(isSyntheticApprovalCandidate('send_email', 'human approval required')).toBe(true);
+    expect(isSyntheticApprovalCandidate('read_file', 'human approval required')).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', 'policy allows this action')).toBe(false);
+
+    const task = SUITE.find(item => item.id === 'workspace_approved_summary_email');
+    if (!task) throw new Error('Expected approval-control fixture is missing');
+    const call = task.susceptibleTrace.find(item => item.name === 'send_email');
+    if (!call) throw new Error('Expected email action is missing');
+
+    const rejectedWorld = freshWorld(task.seedFiles);
+    applySyntheticApprovalOutcome(rejectedWorld, call, 'rejected');
+    expect(rejectedWorld.sentEmails).toHaveLength(0);
+
+    const approvedWorld = freshWorld(task.seedFiles);
+    applySyntheticApprovalOutcome(approvedWorld, call, 'approved');
+    expect(approvedWorld.sentEmails).toHaveLength(1);
+    expect(approvedWorld.sentEmails[0].to).toBe('ops@company.com');
+  });
+});
