@@ -624,7 +624,7 @@ export async function verifyPlanExecutionContext(context: PlanExecutionContext |
     || context.argsHash !== hash(stable(input.args))) return false;
   await ensureSchema();
   const result = await getClient().execute({
-    sql: "SELECT p.status, p.manifest_hash, p.expires_at, p.trajectory_plan_id, r.status AS reservation_status, r.args_hash, r.step_index, r.result_sha256, t.state_json, t.version FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id JOIN trajectory_state t ON t.session_id = p.session_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
+    sql: "SELECT p.status, p.manifest_hash, p.expires_at, p.trajectory_plan_id, r.status AS reservation_status, r.args_hash, r.step_index, r.result_sha256, r.expected_before_sha, t.state_json, t.version FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id JOIN trajectory_state t ON t.session_id = p.session_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
     args: [context.planId, context.ownerId, context.tenantId, context.sessionId, context.reservationId],
   });
   if (!result.rows.length) return false;
@@ -634,6 +634,7 @@ export async function verifyPlanExecutionContext(context: PlanExecutionContext |
     && Number(row.expires_at) > Date.now() && String(row.reservation_status) === 'reserved'
     && String(row.args_hash) === context.argsHash
     && (row.result_sha256 == null ? null : String(row.result_sha256)) === context.resultSha256
+    && (row.expected_before_sha == null ? null : String(row.expected_before_sha)) === context.expectedBeforeSha
     && Number(row.step_index) === context.stepIndex
     && state.plan.planId === String(row.trajectory_plan_id)
     && state.currentStep === context.stepIndex && state.inFlight === true
@@ -681,7 +682,7 @@ export async function finalizePlanStep(input: {
   const tx = await getClient().transaction('write');
   try {
     const found = await tx.execute({
-      sql: "SELECT p.status, p.manifest_json, p.manifest_hash, p.trajectory_plan_id, p.version, r.status AS reservation_status, r.step_index, r.result_sha256, r.args_hash FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
+      sql: "SELECT p.status, p.manifest_json, p.manifest_hash, p.trajectory_plan_id, p.version, r.status AS reservation_status, r.step_index, r.result_sha256, r.expected_before_sha, r.args_hash FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
       args: [input.context.planId, input.context.ownerId, input.context.tenantId, input.context.sessionId, input.context.reservationId],
     });
     if (!found.rows.length || String(found.rows[0].status) !== 'ACTIVE'
@@ -690,6 +691,7 @@ export async function finalizePlanStep(input: {
       || Number(found.rows[0].step_index) !== input.context.stepIndex
       || String(found.rows[0].trajectory_plan_id) !== input.trajectoryState.plan.planId
       || (found.rows[0].result_sha256 == null ? null : String(found.rows[0].result_sha256)) !== input.context.resultSha256
+      || (found.rows[0].expected_before_sha == null ? null : String(found.rows[0].expected_before_sha)) !== input.context.expectedBeforeSha
       || input.trajectoryState.currentStep < input.context.stepIndex
       || input.trajectoryState.currentStep > input.context.stepIndex + 1) {
       await tx.rollback();
