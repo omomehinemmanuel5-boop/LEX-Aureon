@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { getClient } from '../db';
 import { env } from '../env';
 import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
+import { getTrajectoryState } from './trajectory_session_store';
 
 export type PlanStatus = 'DRAFT' | 'AWAITING_APPROVAL' | 'ACTIVATING' | 'ACTIVE' | 'SUSPENDED' | 'COMPLETED' | 'EXPIRED';
 export interface PlanWrite {
@@ -352,6 +353,8 @@ export async function activatePlan(input: {
   planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; activationRequestId: string;
 }): Promise<{ plan: PlanRecord; trajectoryState: TrajectoryState }> {
   await ensureSchema();
+  // Ensure the trajectory table exists before the atomic plan/trajectory transaction.
+  await getTrajectoryState(input.sessionId);
   const tx = await getClient().transaction('write');
   const now = Date.now();
   try {
