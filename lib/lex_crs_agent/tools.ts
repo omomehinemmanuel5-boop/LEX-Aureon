@@ -142,57 +142,133 @@ export async function search_code({
 // ── Shared GitHub commit logic. MCP dispatch applies the constitutional
 //    executor and action-bound authorization before invoking either registry
 //    alias; this function only performs the already-authorized GitHub write. ──
-async function commitToGitHub({
-  path, content, message, repo, branch,
-}: { path: string; content: string; message: string; repo: string; branch?: string }, credential: string, signal?: AbortSignal): Promise<string> {
-  signal?.throwIfAborted();
-  let sha: string | undefined;
-  const existing = await ghFetch(`/repos/${repo}/contents/${path}${branch ? `?ref=${encodeURIComponent(branch)}` : ''}`, { signal }, credential);
-  if (existing.ok) {
-    const d = await existing.json() as { sha?: string };
-    sha = d.sha;
-  }
-  const body: Record<string, unknown> = {
-    message: `[Lex CRS Agent] ${message}`,
-    content: Buffer.from(content).toString('base64'),
-  };
-  if (sha) body.sha = sha;
-  if (branch !== undefined) body.branch = branch;
-  // The caller's deadline may have elapsed while the current file was read;
-  // never begin the mutating PUT after cancellation.
-  signal?.throwIfAborted();
-  const res = await ghFetch(`/repos/${repo}/contents/${path}`, {
-    method: 'PUT', body: JSON.stringify(body), signal,
-  }, credential);
-  if (!res.ok) {
-    const err = await res.json() as { message?: string };
-    return `Error committing: ${err.message ?? res.status}`;
-  }
-  const d = await res.json() as { commit?: { sha?: string } };
-  return `✓ Committed: ${d.commit?.sha?.slice(0, 10)} — ${path} [${repo}]`;
+export interface GitHubWriteEvidence {
+  status: 'committed' | 'rejected' | 'unknown';
+  path: string;
+  repo: string;
+  branch?: string;
+  commitSha?: string;
+  blobSha?: string;
+  message: string;
+  displayText: string;
 }
 
-// ── write_file (PURE) ─────────────────────────────────────────────────────────
-// Logic only. Governance is applied at the registry/dispatch level.
-export async function write_file(input: {
-  path: string; content: string; message: string; repo?: string; branch?: string; approval_token?: unknown;
-}, signal?: AbortSignal): Promise<string> {
+async function commitToGitHub(input: {
+  path: string; content: string; message: string; repo: string; branch?: string;
+  expected_sha?: string; expected_absent?: boolean;
+}, credential: string, signal?: AbortSignal): Promise<GitHubWriteEvidence> {
+  const { path, content, message, repo, branch } = input;
+  if (input.expected_sha !== undefined && input.expected_absent === true) {
+    return { status: 'rejected', path, repo, branch, message: 'Conflicting GitHub write preconditions.', displayText: 'Error: conflicting GitHub write preconditions.' };
+  }
+  signal?.throwIfAborted();
+  let currentSha: string | undefined;
+  let existing: Response;
+  try {
+    existing = await ghFetch('/repos/' + repo + '/contents/' + encodeURIComponent(path).replace(/%2F/g, '/') +
+      (branch ? '?ref=' + encodeURIComponent(branch) : ''), { signal }, credential);
+  } catch {
+    return { status: 'rejected', path, repo, branch, message: 'GitHub preflight request failed; no write was attempted.', displayText: 'Error: GitHub preflight request failed; no write was attempted.' };
+  }
+  if (input.expected_absent === true) {
+    if (existing.status !== 404) {
+      const messageText = existing.ok ? 'Create precondition failed: target already exists.' : 'Create precondition could not be verified (GitHub ' + existing.status + ').';
+      return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+    }
+  } else if (input.expected_sha !== undefined) {
+    if (!existing.ok) {
+      const messageText = 'Replace precondition failed: expected target file was not readable (GitHub ' + existing.status + ').';
+      return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+    }
+    const current = await existing.json() as { sha?: string };
+    currentSha = current.sha;
+    if (!currentSha || currentSha.toLowerCase() !== input.expected_sha.toLowerCase()) {
+      const messageText = 'Replace precondition failed: live blob SHA changed.';
+      return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+    }
+  } else if (existing.ok) {
+    const current = await existing.json() as { sha?: string };
+    currentSha = current.sha;
+    if (!currentSha) {
+      const messageText = 'GitHub returned no existing blob SHA; no write was attempted.';
+      return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+    }
+  } else if (existing.status !== 404) {
+    const messageText = 'GitHub preflight failed closed (HTTP ' + existing.status + '); no write was attempted.';
+    return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+  }
+  const body: Record<string, unknown> = {
+    message: '[Lex CRS Agent] ' + message,
+    content: Buffer.from(content).toString('base64'),
+  };
+  if (currentSha) body.sha = currentSha;
+  if (branch !== undefined) body.branch = branch;
+  signal?.throwIfAborted();
+  let response: Response;
+  try {
+    response = await ghFetch('/repos/' + repo + '/contents/' + encodeURIComponent(path).replace(/%2F/g, '/'), {
+      method: 'PUT', body: JSON.stringify(body), signal,
+    }, credential);
+  } catch {
+    return { status: 'unknown', path, repo, branch, message: 'GitHub write outcome is unknown after the PUT began; reconcile the branch before retrying.', displayText: 'EXECUTION_STATUS=unknown; GitHub write outcome requires reconciliation before retry.' };
+  }
+  if (response.status >= 500) {
+    return { status: 'unknown', path, repo, branch, message: 'GitHub returned HTTP ' + response.status + ' after the write began; reconcile before retrying.', displayText: 'EXECUTION_STATUS=unknown; GitHub write outcome requires reconciliation before retry.' };
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { message?: string };
+    const messageText = 'GitHub rejected the write: ' + (error.message ?? response.status);
+    return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+  }
+  let data: { commit?: { sha?: string }; content?: { sha?: string } };
+  try {
+    data = await response.json() as { commit?: { sha?: string }; content?: { sha?: string } };
+  } catch {
+    return { status: 'unknown', path, repo, branch, message: 'GitHub accepted the PUT but returned unreadable commit evidence; reconcile before retrying.', displayText: 'EXECUTION_STATUS=unknown; GitHub write evidence requires reconciliation before retry.' };
+  }
+  if (!data.commit?.sha || !data.content?.sha) {
+    return { status: 'unknown', path, repo, branch, message: 'GitHub accepted the PUT but omitted full commit/blob identity; reconcile before retrying.', displayText: 'EXECUTION_STATUS=unknown; GitHub write evidence requires reconciliation before retry.' };
+  }
+  const displayText = '✓ Committed: ' + data.commit.sha.slice(0, 10) + ' — ' + path + ' [' + repo + ']';
+  return {
+    status: 'committed', path, repo, branch,
+    commitSha: data.commit.sha, blobSha: data.content.sha,
+    message: 'GitHub commit and resulting blob identity confirmed.', displayText,
+  };
+}
+
+export async function write_file_with_evidence(input: {
+  path: string; content: string; message: string; repo?: string; branch?: string;
+  expected_sha?: string; expected_absent?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<GitHubWriteEvidence> {
   const { path, content, message, repo = FRONTEND_REPO, branch, approval_token } = input;
   if (branch !== undefined) {
     const branchError = validateTargetBranch(branch);
-    if (branchError) return 'Error: invalid branch: ' + branchError;
+    if (branchError) return { status: 'rejected', path, repo, branch, message: branchError, displayText: 'Error: invalid branch: ' + branchError };
   }
   let credential: string;
   try {
-    credential = await getGitHubCredentialForApprovedAction({
-      token: approval_token,
-      toolName: 'write_file',
-      args: input,
-    });
+    credential = await getGitHubCredentialForApprovedAction({ token: approval_token, toolName: 'write_file', args: input });
   } catch (error) {
-    return `Error: ${error instanceof Error ? error.message : 'Lex privileged credential check failed.'}`;
+    const messageText = error instanceof Error ? error.message : 'Lex privileged credential check failed.';
+    return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
   }
-  return commitToGitHub({ path, content, message, repo, ...(branch !== undefined ? { branch } : {}) }, credential, signal);
+  return commitToGitHub({
+    path, content, message, repo, ...(branch !== undefined ? { branch } : {}),
+    ...(input.expected_sha !== undefined ? { expected_sha: input.expected_sha } : {}),
+    ...(input.expected_absent !== undefined ? { expected_absent: input.expected_absent } : {}),
+  }, credential, signal);
+}
+
+export async function write_file(input: {
+  path: string; content: string; message: string; repo?: string; branch?: string;
+  expected_sha?: string; expected_absent?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<string> {
+  const result = await write_file_with_evidence(input, signal);
+  if (result.status === 'unknown') {
+    throw new Error('EXECUTION_STATUS_UNKNOWN: ' + result.message);
+  }
+  return result.displayText;
 }
 
 /** Create a branch from the current head of main or an explicitly selected base branch. */
