@@ -23,7 +23,8 @@ import { getZTraj, recordZTrajObservation } from '../kv';
 import { advanceRecoveryPlane, shouldAdvanceRecoveryPlane } from './recovery_runtime';
 import { approvalArgsHash, consumeApprovalRequest, releaseConsumedApprovalRequest } from '../approval_requests';
 import { consumeScopedGrant } from '../scoped_grants';
-import { withConsumedApproval } from './approval_execution_context';
+import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
+import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
 import type { ToolCallDecision } from './types';
 import { EXECUTOR_READ_TOOLS, NON_MUTATING_GOVERNANCE_TOOLS } from './tool_policy';
 import {
@@ -354,6 +355,7 @@ export async function executeGovernedToolStructured(
   environmentId = 'internal',
   ownerId = 'operator',
   tenantId: string | null = null,
+  planAuthorization?: PlanExecutionContext | PlanActivationContext,
 ): Promise<GovernedToolExecution> {
   // Internal grant metadata is injected only by the authenticated MCP route after a read-only match.
   // Strip it before hashing arguments, classification, or invoking any tool adapter.
@@ -501,6 +503,30 @@ export async function executeGovernedToolStructured(
     };
   }
 
+  const planAuthorizationValid = planAuthorization?.kind === 'plan_step'
+    ? await verifyPlanExecutionContext(planAuthorization, { toolName, args, sessionId, ownerId, tenantId })
+    : planAuthorization?.kind === 'plan_activation'
+      ? await verifyPlanActivationAuthorization(planAuthorization, { toolName, args, sessionId, ownerId, tenantId })
+      : false;
+  if (planAuthorization && !planAuthorizationValid) {
+    const reason = 'Internal plan authorization is stale, mismatched, or no longer reserved; no handler was dispatched.';
+    const receiptId = 'PLAN-DENY-' + crypto.randomUUID();
+    await persistExecutorDenialReceipt({
+      receiptId, sessionId, actorId, toolName, args, decision: 'DENIED_BLOCKED',
+      crs: { C: canonicalRead.state.C, R: canonicalRead.state.R, S: canonicalRead.state.S, M: canonicalRead.state.M, risk_level: 'BLOCKED' },
+      sigmaViol: canonicalRead.state.sigmaViol, reason,
+    });
+    const denied: ToolCallDecision = {
+      approved: false, decision: 'DENIED_BLOCKED', reason,
+      crs: { C: canonicalRead.state.C, R: canonicalRead.state.R, S: canonicalRead.state.S, M: canonicalRead.state.M, risk_level: 'BLOCKED' },
+      receipt_id: receiptId, sigma_viol: canonicalRead.state.sigmaViol,
+      health_band: 'LOCKED', warning: 'Plan authorization failed closed.',
+    };
+    const verification = verifyToolResult(toolName, undefined, 'write');
+    return { result: report(toolName, denied, undefined, false, undefined, verification, canonicalRead.state),
+      approved: false, decision: denied.decision, receiptId, risk: capability.capability, verification };
+  }
+
   // A match is only a candidate authorization. Do not spend the grant until both
   // the interceptor and centralized policy approve and execution is about to dispatch.
   const hasScopedGrantMatch = Boolean(scopedGrantId);
@@ -523,6 +549,9 @@ export async function executeGovernedToolStructured(
     authorized: true,
     approvalToken: args.approval_token,
   });
+  if (planAuthorizationValid && policy.decision === 'approval_required') {
+    policy = { ...policy, decision: 'allow', reasons: [...policy.reasons, 'The exact bounded plan authorization satisfies only the human approval requirement; constitutional and recovery gates remain active.'] };
+  }
   if (hasScopedGrantMatch && policy.decision === 'approval_required') {
     policy = {
       ...policy,
@@ -542,6 +571,7 @@ export async function executeGovernedToolStructured(
   }
   const requestApprovalCanReplaceToken = Boolean(
     hasScopedGrantMatch
+    || planAuthorizationValid
     || (approvalRequestId
       && args.approval_token === undefined
       && policy.requiresApproval
@@ -638,7 +668,7 @@ export async function executeGovernedToolStructured(
     };
   }
 
-  if (policy.requiresApproval && !hasScopedGrantMatch) {
+  if (policy.requiresApproval && !hasScopedGrantMatch && !planAuthorizationValid) {
     const consumed = approvalRequestId
       ? await consumeApprovalRequest({
         requestId: approvalRequestId,
@@ -942,14 +972,17 @@ export async function executeGovernedToolStructured(
     toolName,
     decision,
     execute: () => {
-      if (!approvalRequestId) return toolFn(handlerArgs, signal);
+      const invoke = () => planAuthorization?.kind === 'plan_step'
+        ? withPlanExecutionContext(planAuthorization, () => toolFn(handlerArgs, signal))
+        : toolFn(handlerArgs, signal);
+      if (!approvalRequestId) return invoke();
       return withConsumedApproval({
         requestId: approvalRequestId,
         ownerId,
         sessionId,
         toolName,
         argsHash: approvalArgsHash(args),
-      }, () => toolFn(handlerArgs, signal));
+      }, invoke);
     },
   });
 
