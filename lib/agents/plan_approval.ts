@@ -577,6 +577,15 @@ export async function finalizePlanStep(input: {
   context: PlanExecutionContext; trajectoryState: TrajectoryState; expectedTrajectoryVersion: number;
   outcome: 'completed' | 'blocked' | 'unknown'; evidence: Record<string, unknown>;
 }): Promise<boolean> {
+  if (input.outcome === 'completed' && input.trajectoryState.currentStep !== input.context.stepIndex + 1) {
+    throw new Error('A completed plan step must advance the trajectory cursor by exactly one.');
+  }
+  if (input.outcome === 'unknown' && input.trajectoryState.currentStep !== input.context.stepIndex) {
+    throw new Error('An unknown external side effect must preserve the trajectory cursor for reconciliation.');
+  }
+  if (input.outcome === 'blocked' && ![input.context.stepIndex, input.context.stepIndex + 1].includes(input.trajectoryState.currentStep)) {
+    throw new Error('A blocked plan step has an invalid trajectory cursor.');
+  }
   if (input.outcome === 'completed') {
     const before = input.evidence.before as Record<string, unknown> | undefined;
     const after = input.evidence.after as Record<string, unknown> | undefined;
@@ -590,11 +599,13 @@ export async function finalizePlanStep(input: {
     if (input.evidence.measurement !== 'task_context' || !validMeasurement(before) || !validMeasurement(after)) {
       throw new Error('Plan receipt requires real, normalized before/after canonical measurements.');
     }
-    if (input.context.toolName === 'write_file' && (!isSha1(input.evidence.commit_sha) || !isSha1(input.evidence.blob_sha))) {
+    if (input.context.toolName === 'write_file' && (input.evidence.result_sha256 !== input.context.resultSha256
+      || !isSha1(input.evidence.commit_sha) || !isSha1(input.evidence.blob_sha))) {
       throw new Error('A completed plan write requires full GitHub commit and blob SHA evidence.');
     }
     if (input.context.toolName === 'open_pr'
-      && (typeof input.evidence.pr_number !== 'number' || !Number.isInteger(input.evidence.pr_number) || typeof input.evidence.pr_url !== 'string')) {
+      && (typeof input.evidence.pr_number !== 'number' || !Number.isInteger(input.evidence.pr_number)
+        || typeof input.evidence.pr_url !== 'string' || !isSha1(input.evidence.pr_head_sha))) {
       throw new Error('A completed plan PR step requires confirmed PR number and URL evidence.');
     }
   }
