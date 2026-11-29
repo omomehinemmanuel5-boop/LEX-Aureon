@@ -99,6 +99,22 @@ describe('validated GitHub branch and PR tools', () => {
     expect(validateTargetBranch('fix/' + 'x'.repeat(97))).toContain('100 characters');
   });
 
+  it('returns unknown instead of inviting a blind retry when the GitHub write request loses its response', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('', { status: 404 }));
+    fetchMock.mockImplementationOnce(async () => { throw new Error('connection reset after request'); });
+
+    const result = await write_file_with_evidence({
+      path: 'docs/uncertain-write.md',
+      content: 'uncertain',
+      message: 'test uncertain write',
+      branch: 'fix/uncertain-write',
+      expected_absent: true,
+    });
+
+    expect(result.status).toBe('unknown');
+    expect(result.display).toContain('Reconcile');
+  });
+
   it('exposes full commit and blob SHAs through the typed governed write adapter', async () => {
     const result = await write_file_with_evidence({
       path: 'docs/typed-evidence.md',
