@@ -657,3 +657,5 @@ This is Emmanuel's life work.
 Treat it with care, precision, and respect.
 Every line of code represents his sovereignty.
 Build it like it matters — because it does.
+
+[2026-11-29] EVALUATION SAFETY: State-backed agent evaluation now requires explicit TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN; canonical application DB credentials are never accepted as fallback. Missing evaluation credentials fail closed.
