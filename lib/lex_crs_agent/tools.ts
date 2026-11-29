@@ -1837,7 +1837,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'reconcile_plan',
-    description: 'Operator-only recovery operation for a suspended or in-flight plan step with an unknown GitHub outcome. It never replays a write or PR. Use only after the original execution has stopped; it either confirms the exact committed result and advances the existing trajectory cursor, proves no effect occurred and retires the plan, or leaves the plan blocked for manual investigation.',
+    description: 'Operator-only plan recovery/retirement operation. It never replays a write or PR. Use only after the original execution has stopped; it either confirms the exact committed result and advances the existing trajectory cursor, proves no effect occurred and retires the plan, retires a known failed step, or cancels at an unreserved step boundary. Ambiguous external state remains blocked for manual investigation.',
     parameters: {
       type: 'object',
       properties: {
