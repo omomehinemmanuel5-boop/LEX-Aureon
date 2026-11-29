@@ -16,7 +16,10 @@ export function evaluateGitHubWritePrecondition(
   response: { ok: boolean; status: number; sha?: string },
   expected: GitHubWritePrecondition = {},
 ): GitHubWritePreconditionResult {
-  if (expected.expectedSha && expected.expectedAbsent === true) {
+  if (expected.expectedSha !== undefined && expected.expectedSha.length === 0) {
+    return { allowed: false, reason: 'The expected blob SHA cannot be empty.' };
+  }
+  if (expected.expectedSha !== undefined && expected.expectedAbsent === true) {
     return { allowed: false, reason: 'Conflicting write preconditions.' };
   }
   if (expected.expectedAbsent === false && !expected.expectedSha) {
@@ -28,7 +31,7 @@ export function evaluateGitHubWritePrecondition(
     if (expected.expectedAbsent === true) {
       return { allowed: false, reason: 'The path was expected to be absent but already exists.' };
     }
-    if (expected.expectedSha && response.sha !== expected.expectedSha) {
+    if (expected.expectedSha !== undefined && response.sha !== expected.expectedSha) {
       return { allowed: false, reason: 'The existing blob SHA no longer matches the approved expected SHA.' };
     }
     return { allowed: true, sha: response.sha };
@@ -37,7 +40,7 @@ export function evaluateGitHubWritePrecondition(
   if (response.status !== 404) {
     return { allowed: false, reason: `GitHub file preflight failed with HTTP ${response.status}; no write was attempted.` };
   }
-  if (expected.expectedSha || expected.expectedAbsent === false) {
+  if (expected.expectedSha !== undefined || expected.expectedAbsent === false) {
     return { allowed: false, reason: 'The expected existing path is missing.' };
   }
   return { allowed: true };
