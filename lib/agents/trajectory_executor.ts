@@ -160,7 +160,7 @@ export async function executeGovernedTrajectoryAction(
         lockReason: 'external_side_effect_outcome_unknown',
         updatedAt: Date.now(),
       };
-      const result = `${error.message}\\nTRAJECTORY PAUSED: the external write outcome is unknown. Reconcile the target branch and blob before any retry.`;
+      const result = `${error.message}\nTRAJECTORY PAUSED: the external write outcome is unknown. Reconcile the target branch and blob before any retry.`;
       await writeTrajectoryReceipt({
         sessionId, actionId: action.actionId, toolName: action.toolName, args,
         stateBefore: state, stateAfter: pausedState, actualEffect: result,
