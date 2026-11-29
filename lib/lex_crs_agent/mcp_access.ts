@@ -53,6 +53,7 @@ export const INTERNAL_MCP_TOOLS = new Set([
   'self_reflect',
   'log_decision',
   'narrate_origin',
+  'reconcile_plan',
 ]);
 
 // Admin-issued private-test credentials may use the complete internal and
