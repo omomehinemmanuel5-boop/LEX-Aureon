@@ -38,7 +38,7 @@ describe('trajectory governance', () => {
 
   it('advances only after outcome reconciliation', () => {
     const next = reconcileTrajectoryOutcome(createTrajectoryState(plan), {
-      actionId: 'a1', success: true, actualEffect: 'README inspected',
+      actionId: 'a1', success: true, dispatched: true, actualEffect: 'README inspected',
     });
     expect(next.currentStep).toBe(1);
     expect(next.completed).toEqual(['a1']);
@@ -47,7 +47,7 @@ describe('trajectory governance', () => {
 
   it('locks on an unexpected outcome', () => {
     const next = reconcileTrajectoryOutcome(createTrajectoryState(plan), {
-      actionId: 'unexpected', success: true, actualEffect: 'unexpected mutation',
+      actionId: 'unexpected', success: true, dispatched: true, actualEffect: 'unexpected mutation',
     });
     expect(next.locked).toBe(true);
   });
