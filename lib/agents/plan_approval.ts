@@ -433,6 +433,9 @@ export async function reservePlanStep(input: {
   if (plan.expiresAt === null || Date.now() >= plan.expiresAt) throw new Error('Plan has expired.');
   const index = state.currentStep;
   const write = plan.manifest.writes[index];
+  if (input.args.approval_token !== undefined || input.args.approval_request_id !== undefined) {
+    throw new Error('Plan steps use the approved manifest; per-action approval metadata is not accepted.');
+  }
   let executionArgs = { ...input.args };
   let expectedBeforeSha: string | null = null;
   let resultSha256: string | null = null;
@@ -448,7 +451,8 @@ export async function reservePlanStep(input: {
     delete executionArgs.expected_sha;
     delete executionArgs.expected_absent;
     executionArgs.repo = 'omomehinemmanuel5-boop/LEX-Aureon';
-    executionArgs.expected_sha = write.op === 'replace' ? write.expected_before_sha : undefined;
+    if (write.op === 'replace') executionArgs.expected_sha = write.expected_before_sha;
+    else delete executionArgs.expected_sha;
     executionArgs.expected_absent = write.op === 'create';
   } else {
     const pr = plan.manifest.pr;
