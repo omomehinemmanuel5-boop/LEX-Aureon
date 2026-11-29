@@ -1491,17 +1491,28 @@ async function handlePost(req: Request) {
       const trajectoryBypass = TRAJECTORY_META_TOOLS.has(toolName)
         || TRAJECTORY_DIAGNOSTIC_TOOLS.has(dispatchToolName);
       const trajectoryState = trajectoryBypass ? undefined : await getTrajectoryState(sessionId);
-      const sessionPlan = trajectoryBypass ? undefined : await getPlanForSession({
+      const sessionPlan = await getPlanForSession({
         ownerId, tenantId: tenantId ?? '', sessionId,
       });
-      if (sessionPlan && sessionPlan.status !== 'ACTIVE') {
+      if (sessionPlan && ['declare_trajectory_plan', 'clear_trajectory_plan'].includes(dispatchToolName)) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          error: { code: -32044, message: 'A durable plan owns this session trajectory. Inspect or reconcile the plan before replacing or clearing its trajectory.' },
+          id,
+        }, { status: 409 });
+      }
+      const planMetaBypass = new Set([
+        'draft_plan', 'request_approval', 'activate_plan', 'get_plan_status',
+        'get_trajectory_status', 'reconcile_plan',
+      ]);
+      if (sessionPlan && !planMetaBypass.has(dispatchToolName) && sessionPlan.status !== 'ACTIVE') {
         return NextResponse.json({
           jsonrpc: '2.0',
           error: { code: -32044, message: 'A plan is suspended or activating; inspect its status and reconcile before further execution.' },
           id,
         }, { status: 409 });
       }
-      if (sessionPlan?.status === 'ACTIVE'
+      if (sessionPlan?.status === 'ACTIVE' && !trajectoryBypass
         && (!trajectoryState || trajectoryState.plan.planId !== sessionPlan.trajectoryPlanId)) {
         return NextResponse.json({
           jsonrpc: '2.0',
