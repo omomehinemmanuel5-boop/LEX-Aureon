@@ -501,6 +501,30 @@ export async function activatePlan(input: {
   return { plan: activated, trajectoryState };
 }
 
+async function resolveExpectedBeforeSha(plan: PlanRecord, stepIndex: number, write: PlanWrite): Promise<string | null> {
+  if (write.op === 'create') return null;
+  if (isSha1(write.expected_before_sha)) return write.expected_before_sha.toLowerCase();
+  if (write.expected_before_sha !== 'previous_step') throw new Error('Replace step has no valid expected prior blob SHA.');
+  let previousIndex = -1;
+  for (let i = 0; i < stepIndex; i += 1) {
+    if (plan.manifest.writes[i].path === write.path) previousIndex = i;
+  }
+  if (previousIndex < 0) throw new Error('previous_step precondition has no earlier write for this path.');
+  const previousWrite = plan.manifest.writes[previousIndex];
+  const previousReservation = await getClient().execute({
+    sql: "SELECT status, result_sha256, evidence_json FROM plan_step_reservations WHERE plan_id = ? AND step_index = ? LIMIT 1",
+    args: [plan.planId, previousIndex],
+  });
+  if (!previousReservation.rows.length || String(previousReservation.rows[0].status) !== 'completed'
+    || String(previousReservation.rows[0].result_sha256) !== previousWrite.result_sha256) {
+    throw new Error('The prior write to this path is not durably completed.');
+  }
+  let evidence: Record<string, unknown> = {};
+  try { evidence = JSON.parse(String(previousReservation.rows[0].evidence_json)) as Record<string, unknown>; } catch { evidence = {}; }
+  if (!isSha1(evidence.blob_sha)) throw new Error('The prior write receipt has no verified Git blob SHA.');
+  return evidence.blob_sha.toLowerCase();
+}
+
 export async function reservePlanStep(input: {
   plan: PlanRecord; trajectoryState: TrajectoryState; ownerId: string; tenantId: string; sessionId: string;
   toolName: 'write_file' | 'open_pr'; args: Record<string, unknown>;
@@ -529,12 +553,12 @@ export async function reservePlanStep(input: {
       || typeof input.args.message !== 'string' || hash(input.args.message) !== write.message_sha256) {
       throw new Error('Write does not match the exact approved path, branch, content hash, and message hash.');
     }
-    expectedBeforeSha = write.expected_before_sha;
+    expectedBeforeSha = await resolveExpectedBeforeSha(plan, index, write);
     resultSha256 = write.result_sha256;
     delete executionArgs.expected_sha;
     delete executionArgs.expected_absent;
     executionArgs.repo = PLAN_REPOSITORY;
-    if (write.op === 'replace') executionArgs.expected_sha = write.expected_before_sha;
+    if (write.op === 'replace') executionArgs.expected_sha = expectedBeforeSha;
     else delete executionArgs.expected_sha;
     executionArgs.expected_absent = write.op === 'create';
   } else {
@@ -586,7 +610,7 @@ export async function reservePlanStep(input: {
   const context: PlanExecutionContext = Object.freeze({
     kind: 'plan_step', planId: plan.planId, manifestHash: plan.manifestHash,
     ownerId: input.ownerId, tenantId: input.tenantId, sessionId: input.sessionId,
-    stepIndex: index, toolName: input.toolName, argsHash, reservationId, resultSha256,
+    stepIndex: index, toolName: input.toolName, argsHash, reservationId, resultSha256, expectedBeforeSha,
   });
   stepContexts.add(context);
   return { executionArgs, context, actionId: state.plan.actions[index]?.actionId ?? actionId(input.toolName, index) };
