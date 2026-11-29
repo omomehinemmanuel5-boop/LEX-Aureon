@@ -681,8 +681,17 @@ export async function suspendPlan(input: { planId: string; ownerId: string; tena
     sql: "UPDATE agent_plans SET status = 'SUSPENDED', version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('ACTIVATING','ACTIVE')",
     args: [now, input.planId, input.ownerId, input.tenantId, input.sessionId],
   });
-  await getClient().execute({
-    sql: "UPDATE plan_step_reservations SET status = 'unknown', evidence_json = ?, completed_at = ? WHERE plan_id = ? AND status = 'reserved'",
-    args: [stable({ reason: input.reason }), now, input.planId],
+  const db = getClient();
+  const reserved = await db.execute({
+    sql: "SELECT reservation_id, evidence_json FROM plan_step_reservations WHERE plan_id = ? AND status = 'reserved'",
+    args: [input.planId],
   });
+  for (const row of reserved.rows) {
+    let prior: Record<string, unknown> = {};
+    try { prior = row.evidence_json ? JSON.parse(String(row.evidence_json)) as Record<string, unknown> : {}; } catch { prior = {}; }
+    await db.execute({
+      sql: "UPDATE plan_step_reservations SET status = 'unknown', evidence_json = ?, completed_at = ? WHERE reservation_id = ? AND plan_id = ? AND status = 'reserved'",
+      args: [stable({ ...prior, suspension_reason: input.reason }), now, String(row.reservation_id), input.planId],
+    });
+  }
 }
