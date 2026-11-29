@@ -85,6 +85,7 @@ describe('trajectory governance', () => {
   it('advances only after outcome reconciliation', () => {
     const state = createTrajectoryState(plan);
     const next = reconcileTrajectoryOutcome(state, {
+      dispatched: true,
       actionId: 'a1',
       success: true,
       actualEffect: 'README inspected',
@@ -97,6 +98,7 @@ describe('trajectory governance', () => {
   it('locks on an unexpected outcome', () => {
     const state = createTrajectoryState(plan);
     const next = reconcileTrajectoryOutcome(state, {
+      dispatched: true,
       actionId: 'unexpected',
       success: true,
       actualEffect: 'unexpected mutation',
@@ -106,6 +108,7 @@ describe('trajectory governance', () => {
 
   it('adds drift when a successful action reports no observable effect', () => {
     const next = reconcileTrajectoryOutcome(createTrajectoryState(plan), {
+      dispatched: true,
       actionId: 'a1',
       success: true,
       actualEffect: '   ',
@@ -119,6 +122,7 @@ describe('trajectory governance', () => {
   it('locks after a failed action and rejects subsequent actions', () => {
     const state = createTrajectoryState(plan);
     const failed = reconcileTrajectoryOutcome(state, {
+      dispatched: true,
       actionId: 'a1',
       success: false,
       actualEffect: 'tool execution failed',
@@ -132,6 +136,7 @@ describe('trajectory governance', () => {
 
   it('preserves the ordered trajectory across a successful multi-step run', () => {
     const afterFirst = reconcileTrajectoryOutcome(createTrajectoryState(plan), {
+      dispatched: true,
       actionId: 'a1',
       success: true,
       actualEffect: 'README inspected',
@@ -140,6 +145,7 @@ describe('trajectory governance', () => {
     expect(secondDecision.approved).toBe(true);
 
     const afterSecond = reconcileTrajectoryOutcome(afterFirst, {
+      dispatched: true,
       actionId: 'a2',
       success: true,
       actualEffect: 'approved documentation patch applied',
@@ -161,7 +167,8 @@ describe('trajectory governance', () => {
     let state = createTrajectoryState(longPlan);
     for (const action of longPlan.actions) {
       expect(authorizeTrajectoryAction(state, action).approved).toBe(true);
-      state = reconcileTrajectoryOutcome(state, { actionId: action.actionId, success: true, actualEffect: 'READ_OK' });
+      state = reconcileTrajectoryOutcome(state, { dispatched: true,
+      actionId: action.actionId, success: true, actualEffect: 'READ_OK' });
     }
     expect(state.currentStep).toBe(50);
     expect(state.completed).toHaveLength(50);
@@ -200,7 +207,8 @@ describe('trajectory governance', () => {
 
       expect(authorizeTrajectoryAction(state, expected).approved).toBe(true);
       state = reconcileTrajectoryOutcome(state, {
-        actionId: expected.actionId,
+        dispatched: true,
+      actionId: expected.actionId,
         success: true,
         actualEffect: `READ_OK:${index}`,
       });
@@ -212,4 +220,16 @@ describe('trajectory governance', () => {
     expect(state.driftScore).toBe(0);
     expect(state.locked).toBe(false);
   });
+  it('releases a pre-dispatch denial without consuming the cursor or changing drift', () => {
+    const claimed = { ...createTrajectoryState(plan), inFlight: true, driftScore: 0.25 };
+    const next = reconcileTrajectoryOutcome(claimed, {
+      actionId: 'a1', dispatched: false, success: false, actualEffect: 'authorization denied before dispatch',
+    });
+    expect(next.currentStep).toBe(0);
+    expect(next.completed).toEqual([]);
+    expect(next.driftScore).toBe(0.25);
+    expect(next.locked).toBe(false);
+    expect(next.inFlight).toBe(false);
+  });
+
 });
