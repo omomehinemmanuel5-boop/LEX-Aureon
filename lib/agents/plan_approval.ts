@@ -182,9 +182,12 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
     if (requested.has(lower)) throw new Error('Plan contains duplicate or case-fold-colliding paths.');
     requested.add(lower);
     const parts = write.path.split('/');
-    for (let i = 1; i <= parts.length; i += 1) {
-      if (entries.get(parts.slice(0, i).join('/'))?.mode === '120000') throw new Error('Plan path resolves through a repository symlink.');
+    for (let i = 1; i < parts.length; i += 1) {
+      const ancestor = entries.get(parts.slice(0, i).join('/'));
+      if (ancestor?.mode === '120000') throw new Error('Plan path resolves through a repository symlink.');
+      if (ancestor && ancestor.type !== 'tree') throw new Error('A plan path ancestor is not a repository directory.');
     }
+    if (entries.get(write.path)?.mode === '120000') throw new Error('Plan target path is a repository symlink.');
     const live = entries.get(write.path);
     if (write.op === 'create') {
       if (write.expected_before_sha !== null || live) throw new Error('Create requires confirmed absence on the target branch.');
