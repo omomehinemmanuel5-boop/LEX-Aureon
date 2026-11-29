@@ -231,6 +231,12 @@ async function commitToGitHub({
 
 // ── write_file (PURE) ─────────────────────────────────────────────────────────
 // Logic only. Governance is applied at the registry/dispatch level.
+/**
+ * Typed internal write adapter. Invoke only as the handler supplied to
+ * executeGovernedToolStructured; keep the constitutional executor as the
+ * authorization boundary. The ordinary MCP registry continues to expose
+ * write_file, which preserves the established string response contract.
+ */
 export async function write_file_with_evidence(input: {
   path: string; content: string; message: string; repo?: string; branch?: string;
   expected_sha?: string; expected_absent?: boolean; approval_token?: unknown;
@@ -1614,7 +1620,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'write_file',
-    description: 'Create or update a file and commit it to GitHub. Every write is governed by Lex. If human approval is required, call request_approval with this exact tool name and the exact write arguments, show the approval_url to the user, and resume with approval_request_id after the user approves. Do not alter any arguments after approval.',
+    description: 'Create or update a file and commit it to GitHub. Every write is governed by Lex. Optional expected_sha and expected_absent arguments enforce strict live-file preconditions. If human approval is required, call request_approval with this exact tool name and the exact write arguments, show the approval_url to the user, and resume with approval_request_id after the user approves. Do not alter any arguments after approval.',
     parameters: {
       type: 'object',
       properties: {
