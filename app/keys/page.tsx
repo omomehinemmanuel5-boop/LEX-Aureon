@@ -61,7 +61,7 @@ export default function KeysPage() {
   useEffect(() => {
     if (!user) return;
     const returnTo = new URLSearchParams(window.location.search).get('return_to');
-    if (returnTo && /^\\/approvals\\?id=[A-Za-z0-9_-]{22}$/.test(returnTo)) {
+    if (returnTo && /^\/approvals\?id=[A-Za-z0-9_-]{22}$/.test(returnTo)) {
       window.location.replace(returnTo);
     }
   }, [user]);
