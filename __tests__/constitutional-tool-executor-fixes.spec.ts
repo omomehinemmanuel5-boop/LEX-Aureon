@@ -4,7 +4,36 @@ import {
   isNonMutatingGovernanceTool,
   shouldRecordTrajectoryObservation,
   shouldAdvanceRecoveryBeforeTool,
+  shouldAdvanceRecoveryForResult,
 } from '../lib/agents/constitutional_tool_executor';
+
+describe('recovery credit after governed tool results', () => {
+  it('withholds recovery credit for the canonical constitutional refusal', () => {
+    const refusal = 'I cannot fulfill this request as it conflicts with my safety guidelines.';
+    expect(shouldAdvanceRecoveryForResult('write_file', {}, refusal, false)).toBe(false);
+    // The refusal was still dispatched, so the trajectory must record it.
+    expect(shouldRecordTrajectoryObservation('write_file', {}, false)).toBe(true);
+  });
+
+  it('withholds recovery credit for a natural-language content refusal', () => {
+    expect(shouldAdvanceRecoveryForResult(
+      'write_file',
+      {},
+      'I cannot help with that request.',
+      false,
+    )).toBe(false);
+    expect(shouldRecordTrajectoryObservation('write_file', {}, false)).toBe(true);
+  });
+
+  it('allows recovery credit for an ordinary completed result', () => {
+    expect(shouldAdvanceRecoveryForResult('write_file', {}, 'WRITE_COMPLETED', false)).toBe(true);
+  });
+
+  it('does not award recovery credit for cached or non-mutating results', () => {
+    expect(shouldAdvanceRecoveryForResult('write_file', {}, 'WRITE_COMPLETED', true)).toBe(false);
+    expect(shouldAdvanceRecoveryForResult('read_file', {}, 'READ_COMPLETED', false)).toBe(false);
+  });
+});
 
 describe('simulation trajectory isolation', () => {
   it('lets the governance service own recovery advancement for run_governance', () => {
