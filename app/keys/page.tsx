@@ -14,7 +14,7 @@ interface KeysResponse {
   tenant_id?: string; workspace_name?: string; keys?: KeyRecord[]; error?: string;
 }
 
-const panel = 'rounded-2xl border border-white/[0.09] bg-[#11131b] shadow-[0_16px_48px_rgba(0,0,0,0.18)]';
+const panel = 'keys-panel rounded-2xl border border-white/[0.09] bg-[#11131b] shadow-[0_16px_48px_rgba(0,0,0,0.18)]';
 
 export default function KeysPage() {
   const { user } = useAuth();
@@ -118,17 +118,17 @@ export default function KeysPage() {
   const totalRuns = keys.reduce((sum, key) => sum + key.runs_used, 0);
 
   return (
-    <main className="min-h-screen bg-[#090b11] px-4 pb-16 pt-5 text-slate-100 sm:px-6 sm:pt-8">
+    <main className="keys-console min-h-screen bg-[#090b11] px-4 pb-12 pt-4 text-slate-100 sm:px-6 sm:pb-16 sm:pt-7 lg:px-8">
       <div className="mx-auto max-w-6xl">
-        <header className="mb-8 flex items-center justify-between gap-4">
+        <header className="mb-6 flex flex-col items-start justify-between gap-4 sm:mb-8 sm:flex-row sm:items-center">
           <Link href="/" className="group flex min-w-0 items-center gap-3 text-sm text-slate-300 transition hover:text-white">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#c9a84c]/30 bg-[#c9a84c]/10 text-lg font-semibold text-[#e8c96d]">L</span>
             <span><span className="block font-semibold tracking-wide text-white">LEX AUREON</span><span className="block text-xs text-slate-500">Developer console</span></span>
           </Link>
-          <Link href="/" className="shrink-0 rounded-full border border-white/10 px-3 py-2 text-xs text-slate-400 transition hover:border-white/20 hover:text-white sm:px-4 sm:text-sm">Back to website ↗</Link>
+          <Link href="/" className="shrink-0 self-start rounded-full border border-white/10 px-3 py-2.5 text-xs text-slate-400 transition hover:border-white/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d] sm:self-auto sm:px-4 sm:text-sm">Back to website ↗</Link>
         </header>
 
-        <section className="relative mb-7 overflow-hidden rounded-3xl border border-[#c9a84c]/20 bg-[radial-gradient(ellipse_at_top_right,rgba(201,168,76,0.13),transparent_48%),linear-gradient(135deg,#171923,#10121a_65%,#11131b)] p-6 sm:p-9">
+        <section className="relative mb-6 overflow-hidden rounded-3xl border border-[#c9a84c]/20 bg-[radial-gradient(ellipse_at_top_right,rgba(201,168,76,0.13),transparent_48%),linear-gradient(135deg,#171923,#10121a_65%,#11131b)] p-5 sm:mb-7 sm:p-8 lg:p-10">
           <div className="pointer-events-none absolute -right-12 -top-24 h-64 w-64 rounded-full border border-[#c9a84c]/10" />
           <div className="pointer-events-none absolute -right-2 -top-14 h-44 w-44 rounded-full border border-[#c9a84c]/10" />
           <div className="relative max-w-3xl">
@@ -148,14 +148,14 @@ export default function KeysPage() {
           </section>
         ) : (
           <>
-            <section className="mb-6 grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
+            <section className="mb-5 grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)] sm:mb-6">
               <div className={panel + ' p-5 sm:p-6'}>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Workspace</p><h2 className="mt-2 text-xl font-semibold text-white">{workspaceName || user.name || 'Your Lex workspace'}</h2><p className="mt-1 text-sm text-slate-400">{user.email}</p></div>
                   <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-300">Verified account</span>
                 </div>
                 <div className="mt-5 border-t border-white/[0.07] pt-4">
-                  <div className="mb-2 flex items-center justify-between gap-3"><span className="text-xs font-medium uppercase tracking-wider text-slate-500">Tenant ID</span><span className="text-[11px] text-slate-500">Workspace identifier · not a secret</span></div>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-medium uppercase tracking-wider text-slate-500">Tenant ID</span><span className="text-[11px] text-slate-500">Workspace identifier · not a secret</span></div>
                   <div className="flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
                     <code className="min-w-0 flex-1 break-all text-xs text-slate-300 sm:text-sm">{tenantId || 'Loading workspace identity…'}</code>
                     <button disabled={!tenantId} onClick={() => void copyText(tenantId, 'tenant')} className="shrink-0 rounded-lg border border-white/10 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-[#c9a84c]/40 hover:text-[#e8c96d] disabled:opacity-40">{copied === 'tenant' ? 'Copied' : 'Copy ID'}</button>
@@ -184,9 +184,9 @@ export default function KeysPage() {
               <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Credentials</p><h2 className="mt-2 text-xl font-semibold text-white">API keys</h2><p className="mt-1 text-sm text-slate-400">Use separate keys for production, development and individual agents.</p></div>
                 <button onClick={() => void refreshKeys()} disabled={loadingKeys || generating} className="min-h-10 rounded-xl border border-white/10 px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white disabled:opacity-50">{loadingKeys ? 'Refreshing…' : '↻ Refresh'}</button>
               </div>
-              <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">
+              <div className="mt-5 grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <label className="block"><span className="mb-2 block text-xs font-medium text-slate-400">Key label</span><input value={name} onChange={event => setName(event.target.value)} maxLength={64} placeholder="e.g. Production agent" className="min-h-11 w-full rounded-xl border border-white/10 bg-[#090b11] px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-[#c9a84c]/60 focus:ring-2 focus:ring-[#c9a84c]/10" /></label>
-                <button onClick={() => void generate()} disabled={generating || loadingKeys || keys.length >= 3} className="min-h-11 self-end rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] disabled:cursor-not-allowed disabled:opacity-45">{generating ? 'Creating key…' : keys.length >= 3 ? 'Key limit reached' : '+ Generate API key'}</button>
+                <button onClick={() => void generate()} disabled={generating || loadingKeys || keys.length >= 3} className="min-h-11 w-full self-end rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d] focus-visible:ring-offset-2 focus-visible:ring-offset-[#11131b] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto">{generating ? 'Creating key…' : keys.length >= 3 ? 'Key limit reached' : '+ Generate API key'}</button>
               </div>
               <p className="mt-2 text-xs text-slate-500">The full secret is shown once only. You can revoke a key at any time.</p>
             </section>
@@ -205,19 +205,19 @@ export default function KeysPage() {
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-white">{key.name}</h3><span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ' + (exhausted ? 'bg-amber-400/10 text-amber-300' : 'bg-emerald-400/10 text-emerald-300')}>{exhausted ? 'Quota reached' : 'Stored'}</span><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">{key.plan}</span></div><code className="mt-2 block break-all text-xs text-slate-500">{key.key_preview}</code></div>
                     <button onClick={() => void revoke(key.id)} disabled={revoking === key.id} className="min-h-9 shrink-0 rounded-lg border border-red-400/20 px-3 py-2 text-xs font-medium text-red-300 transition hover:border-red-400/50 hover:bg-red-400/[0.06] disabled:opacity-50">{revoking === key.id ? 'Revoking…' : 'Revoke key'}</button>
                   </div>
-                  <div className="mt-4 border-t border-white/[0.07] pt-4"><div className="mb-2 flex items-center justify-between gap-3 text-xs"><span className="text-slate-400">Usage</span><span className="tabular-nums text-slate-300">{key.runs_used.toLocaleString()} / {key.runs_limit.toLocaleString()} runs</span></div><div className="h-1.5 overflow-hidden rounded-full bg-white/10"><div className={'h-full rounded-full transition-all ' + (usage >= 85 ? 'bg-amber-400' : 'bg-[#c9a84c]')} style={{ width: usage + '%' }} /></div>
+                  <div className="mt-4 border-t border-white/[0.07] pt-4"><div className="mb-2 flex items-center justify-between gap-3 text-xs"><span className="text-slate-400">Usage</span><span className="tabular-nums text-slate-300">{key.runs_used.toLocaleString()} / {key.runs_limit.toLocaleString()} runs</span></div><div className="h-2 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label={`${key.name} usage`} aria-valuemin={0} aria-valuemax={key.runs_limit} aria-valuenow={Math.min(key.runs_used, key.runs_limit)}><div className={'h-full rounded-full transition-all ' + (usage >= 85 ? 'bg-amber-400' : 'bg-[#c9a84c]')} style={{ width: usage + '%' }} /></div>
                     <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-500"><span>Created {new Date(key.created_at * 1000).toLocaleDateString()}</span><span>{key.last_used_at ? 'Last used ' + new Date(key.last_used_at * 1000).toLocaleDateString() : 'Not used yet'}</span>{key.expires_at && <span>Expires {new Date(key.expires_at).toLocaleDateString()}</span>}</div>
                   </div>
                 </article>;
               })}</div>}
             </section>
 
-            <section className="grid gap-4 md:grid-cols-2">
+            <section className="grid min-w-0 gap-4 lg:grid-cols-2">
               <div className={panel + ' p-5'}>
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Quick start</p>
                 <h2 className="mt-2 font-semibold text-white">Make your first request</h2>
                 <p className="mt-1 text-sm leading-5 text-slate-400">Send your API key in the request header. Lex resolves the workspace from the credential.</p>
-                <pre className="mt-4 overflow-x-auto rounded-xl border border-white/[0.07] bg-[#090b11] p-4 text-[11px] leading-6 text-emerald-200"><code>{[
+                <pre className="mt-4 max-w-full overflow-x-auto rounded-xl border border-white/[0.07] bg-[#090b11] p-3 text-[11px] leading-6 text-emerald-200 sm:p-4"><code>{[
                   'curl -X POST https://lexaureon.com/api/lex/govern \\',
                   '  -H "x-lex-api-key: lex_sk_YOUR_KEY" \\',
                   '  -H "Content-Type: application/json" \\',

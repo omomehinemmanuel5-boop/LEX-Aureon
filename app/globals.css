@@ -575,3 +575,92 @@ main > section:not(:first-of-type) .rounded-3xl { border-radius: 1.25rem; }
   color: #e5eaf2 !important;
 }
 
+
+
+/* ── API key console: scoped theme and responsive polish ─────────────
+   The developer console has its own intentional surface system. Keep its
+   theme treatment isolated from the landing-page section rules above. */
+.keys-console {
+  color-scheme: dark;
+}
+.keys-console .keys-panel {
+  min-width: 0;
+}
+.keys-console input,
+.keys-console button {
+  -webkit-tap-highlight-color: transparent;
+}
+.keys-console button {
+  touch-action: manipulation;
+}
+.keys-console pre {
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+.keys-console code {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .keys-console {
+    padding-inline: max(1rem, env(safe-area-inset-left));
+    padding-bottom: max(3rem, env(safe-area-inset-bottom));
+  }
+  .keys-console .keys-panel {
+    border-radius: 1.1rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .keys-console *,
+  .keys-console *::before,
+  .keys-console *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Keep the console visually coherent when the site-wide light theme is active:
+   white workspace surfaces, dark readable text, and deliberately dark code. */
+[data-theme="light"] .keys-console {
+  background: #f4f6fa !important;
+  color: #172033 !important;
+  color-scheme: light;
+}
+[data-theme="light"] .keys-console .keys-panel {
+  background: #ffffff !important;
+  border-color: #dce3ed !important;
+  box-shadow: 0 8px 28px rgba(24, 39, 64, 0.07) !important;
+}
+[data-theme="light"] .keys-console .keys-panel .text-white {
+  color: #172033 !important;
+}
+[data-theme="light"] .keys-console .keys-panel .text-slate-300 {
+  color: #354155 !important;
+}
+[data-theme="light"] .keys-console .keys-panel .text-slate-400,
+[data-theme="light"] .keys-console .keys-panel .text-slate-500 {
+  color: #596579 !important;
+}
+[data-theme="light"] .keys-console .keys-panel [class*="border-white/"] {
+  border-color: #dce3ed !important;
+}
+[data-theme="light"] .keys-console .keys-panel input {
+  background: #f8fafc !important;
+  border-color: #dce3ed !important;
+  color: #172033 !important;
+}
+[data-theme="light"] .keys-console .keys-panel input::placeholder {
+  color: #8792a4 !important;
+}
+[data-theme="light"] .keys-console .keys-panel pre,
+[data-theme="light"] .keys-console .keys-panel pre code {
+  background: #111827 !important;
+  color: #d1fae5 !important;
+}
+[data-theme="light"] .keys-console > div > header .text-slate-300 {
+  color: #354155 !important;
+}
+[data-theme="light"] .keys-console > div > header .text-slate-500 {
+  color: #596579 !important;
+}
