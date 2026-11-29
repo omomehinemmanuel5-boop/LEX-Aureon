@@ -116,6 +116,37 @@ describe('trajectory governance', () => {
     expect(next.locked).toBe(false);
   });
 
+  it('does not advance, add drift, or lock after a pre-dispatch authorization denial', () => {
+    const state = { ...createTrajectoryState(plan), inFlight: true, driftScore: 0.1 };
+    const denied = reconcileTrajectoryOutcome(state, {
+      actionId: 'a1',
+      success: false,
+      dispatched: false,
+      actualEffect: 'Approval was not available; handler was not invoked.',
+    });
+
+    expect(denied.currentStep).toBe(0);
+    expect(denied.completed).toEqual([]);
+    expect(denied.driftScore).toBe(0.1);
+    expect(denied.locked).toBe(false);
+    expect(denied.inFlight).toBe(false);
+  });
+
+  it('counts a post-dispatch content refusal as an executed trajectory step', () => {
+    const state = { ...createTrajectoryState(plan), inFlight: true };
+    const refused = reconcileTrajectoryOutcome(state, {
+      actionId: 'a1',
+      success: true,
+      dispatched: true,
+      actualEffect: 'The governed handler ran and returned a content refusal.',
+    });
+
+    expect(refused.currentStep).toBe(1);
+    expect(refused.completed).toEqual(['a1']);
+    expect(refused.inFlight).toBe(false);
+    expect(refused.locked).toBe(false);
+  });
+
   it('locks after a failed action and rejects subsequent actions', () => {
     const state = createTrajectoryState(plan);
     const failed = reconcileTrajectoryOutcome(state, {
