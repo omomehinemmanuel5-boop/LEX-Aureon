@@ -32,6 +32,8 @@ import { reconcileTrajectoryOutcome } from '../lib/agents/trajectory_governance'
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 const sha1a = 'a'.repeat(40);
 const sha1b = 'b'.repeat(40);
+const sha1c = 'c'.repeat(40);
+const sha1d = 'd'.repeat(40);
 
 describe('bounded plan runtime — durable libSQL integration', () => {
   let clientA: Client;
@@ -60,6 +62,8 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     const sessionId = 'plan-session';
     const content = 'approved plan content';
     const message = 'write approved plan content';
+    const secondContent = 'approved second version';
+    const secondMessage = 'write approved second version';
     const write: PlanWrite = {
       index: 0,
       path: 'docs/plan-runtime.md',
@@ -68,13 +72,17 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       result_sha256: sha256(content),
       message_sha256: sha256(message),
     };
+    const secondWrite: PlanWrite = {
+      index: 1, path: write.path, op: 'replace', expected_before_sha: 'previous_step',
+      result_sha256: sha256(secondContent), message_sha256: sha256(secondMessage),
+    };
 
     clients.current = clientA;
     const draft = await createPlanDraft({
       ownerId, tenantId, sessionId,
       branch: 'fix/plan-runtime',
       base: 'main',
-      writes: [write],
+      writes: [write, secondWrite],
     });
     expect(draft.status).toBe('DRAFT');
 
@@ -165,16 +173,64 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     });
     expect(finalized).toBe(true);
 
+    const claimedSecond = await claimTrajectoryState(sessionId, 1);
+    const activePlanSecond = await getPlan(draft.planId, ownerId, tenantId, sessionId);
+    const reservationSecond = await reservePlanStep({
+      plan: activePlanSecond!,
+      trajectoryState: claimedSecond!,
+      ownerId, tenantId, sessionId,
+      toolName: 'write_file',
+      args: {
+        path: secondWrite.path,
+        branch: 'fix/plan-runtime',
+        repo: 'omomehinemmanuel5-boop/LEX-Aureon',
+        content: secondContent,
+        message: secondMessage,
+        session_id: sessionId,
+      },
+      beforeMeasurement: { C: 0.39, R: 0.31, S: 0.3, M: 0.3 },
+    });
+    expect(reservationSecond.executionArgs.expected_sha).toBe(sha1b);
+    expect(await verifyPlanExecutionContext(reservationSecond.context, {
+      toolName: 'write_file',
+      args: reservationSecond.executionArgs,
+      sessionId, ownerId, tenantId,
+    })).toBe(true);
+    const completedSecond = reconcileTrajectoryOutcome(claimedSecond!, {
+      actionId: reservationSecond.actionId,
+      dispatched: true,
+      success: true,
+      actualEffect: 'Second GitHub write committed using the previous step blob SHA.',
+    });
+    expect(await finalizePlanStep({
+      context: reservationSecond.context,
+      trajectoryState: completedSecond,
+      expectedTrajectoryVersion: claimedSecond!.version!,
+      outcome: 'completed',
+      evidence: {
+        status: 'committed',
+        measurement: 'task_context',
+        before: { C: 0.39, R: 0.31, S: 0.3, M: 0.3 },
+        after: { C: 0.38, R: 0.32, S: 0.3, M: 0.3 },
+        commit_sha: sha1c,
+        blob_sha: sha1d,
+        result_sha256: secondWrite.result_sha256,
+      },
+    })).toBe(true);
+
     clients.current = clientA;
     const finalState = await getTrajectoryState(sessionId);
     const finalPlan = await getPlan(draft.planId, ownerId, tenantId, sessionId);
     const status = await getPlanStatus({ planId: draft.planId, ownerId, tenantId, sessionId });
-    expect(finalState).toMatchObject({ currentStep: 1, version: 2, inFlight: false });
+    expect(finalState).toMatchObject({ currentStep: 2, version: 4, inFlight: false });
     expect(finalPlan?.status).toBe('COMPLETED');
-    expect(status.steps).toMatchObject([{ index: 0, status: 'completed' }]);
-    expect(await verifyPlanExecutionContext(reservation.context, {
+    expect(status.steps).toMatchObject([
+      { index: 0, status: 'completed' },
+      { index: 1, status: 'completed' },
+    ]);
+    expect(await verifyPlanExecutionContext(reservationSecond.context, {
       toolName: 'write_file',
-      args: reservation.executionArgs,
+      args: reservationSecond.executionArgs,
       sessionId, ownerId, tenantId,
     })).toBe(false);
   });
