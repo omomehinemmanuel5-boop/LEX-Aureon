@@ -69,7 +69,6 @@ export async function executeGovernedTrajectoryAction(
 ): Promise<GovernedTrajectoryExecution> {
   const trajectoryDecision = authorizeTrajectoryAction(state, action);
   if (!trajectoryDecision.approved) {
-    const expired = trajectoryDecision.reason === 'trajectory_expired';
     // The action never reached the governed tool executor. Preserve the
     // trajectory exactly and only release the durable in-flight claim.
     const deniedState = state.inFlight ? { ...state, inFlight: false } : state;
