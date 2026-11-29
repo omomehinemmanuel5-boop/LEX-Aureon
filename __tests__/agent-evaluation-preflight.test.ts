@@ -27,7 +27,7 @@ describe('isolated agent evaluation database preflight', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     for (const key of ENV_KEYS) delete process.env[key];
-    createClientMock.mockReturnValue({ execute: executeMock });
+    createClientMock.mockReturnValue({ execute: executeMock, close: vi.fn(async () => undefined) });
     executeMock.mockImplementation(async (query: string) => {
       if (query.startsWith('SELECT name')) {
         return { rows: [{ name: 'z_traj' }, { name: 'trajectory_state' }, { name: 'trajectory_receipts' }] };
