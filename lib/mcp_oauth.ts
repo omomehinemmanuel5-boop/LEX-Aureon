@@ -7,7 +7,7 @@ import { accountFromCookie } from './auth_accounts';
 // Vercel provides VERCEL_URL for each deployment; never derive OAuth issuer
 // identity from an untrusted Host or forwarded-host request header.
 const PREVIEW_ORIGIN = process.env.VERCEL_ENV === 'preview' && process.env.VERCEL_URL
-  ? \`https://\${process.env.VERCEL_URL.replace(/^https?:\/\//, '').replace(/\/$/, '')}\`
+  ? 'https://' + process.env.VERCEL_URL.replace(/^https?:\/\//, '').replace(/\/$/, '')
   : null;
 export const MCP_ISSUER = PREVIEW_ORIGIN ?? 'https://www.lexaureon.com';
 export const MCP_RESOURCE = `${MCP_ISSUER}/api/mcp`;
