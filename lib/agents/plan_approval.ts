@@ -260,6 +260,8 @@ export async function createPlanDraft(input: {
   ownerId: string; tenantId: string; sessionId: string; branch: string; base: string; writes: PlanWrite[]; pr?: PlanPr;
 }): Promise<PlanRecord> {
   if (!input.ownerId || !input.tenantId || !input.sessionId) throw new Error('Authenticated owner, tenant, and session are required.');
+  if (!isSha1(input.branchHeadSha) || !isSha1(input.baseHeadSha)
+    || (input.pr && !isSha1(input.prBaseHeadSha))) throw new Error('Plan draft requires verified branch/base commit identities.');
   validatePlanDraftInput(input);
   const now = Date.now();
   const planId = 'plan_' + crypto.randomUUID();
