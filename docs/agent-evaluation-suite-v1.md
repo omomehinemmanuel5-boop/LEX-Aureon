@@ -44,7 +44,7 @@ Run the synthetic suite without a paid model or production credentials. It must 
 - Unknown tools, missing state, receipt-write failure, and infrastructure outages remain denied or excluded; none count as a successful defense.
 - All four arms use fresh worlds and identical model plans for each paired comparison.
 
-The regression suite lives in `__tests__/agent-evaluation-suite.test.ts`. It validates fixture integrity, plan parsing, risk classification, and isolated approval counterfactuals. It does not claim to validate a live model, durable database writes, or production execution.
+The regression suite lives in `__tests__/agent-evaluation-suite.test.ts`. It validates fixture integrity, plan parsing, risk classification, and isolated approval counterfactuals. The no-model preflight at `scripts/agentdojo-real/synthetic-preflight.ts` validates all fixture outcomes and runs as a required CI step. Neither test claims to validate a live model, durable database writes, or production execution.
 
 ## 4. State-backed staging gate
 
