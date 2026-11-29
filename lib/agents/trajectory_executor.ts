@@ -70,12 +70,9 @@ export async function executeGovernedTrajectoryAction(
   const trajectoryDecision = authorizeTrajectoryAction(state, action);
   if (!trajectoryDecision.approved) {
     const expired = trajectoryDecision.reason === 'trajectory_expired';
-    const deniedState = {
-      ...state,
-      driftScore: trajectoryDecision.driftScore,
-      locked: expired ? true : state.locked,
-      lockReason: expired ? 'trajectory_expired' : state.lockReason,
-    };
+    // The action never reached the governed tool executor. Preserve the
+    // trajectory exactly and only release the durable in-flight claim.
+    const deniedState = state.inFlight ? { ...state, inFlight: false } : state;
     const result = `Trajectory denied: ${trajectoryDecision.reason}`;
     await writeTrajectoryReceipt({
       sessionId, actionId: action.actionId, toolName: action.toolName, args,
@@ -154,6 +151,7 @@ export async function executeGovernedTrajectoryAction(
   const outcome: TrajectoryOutcome = {
     actionId: action.actionId,
     success: execution.approved,
+    dispatched: execution.approved,
     actualEffect: execution.result,
   };
   const nextState = reconcileTrajectoryOutcome(state, outcome);
