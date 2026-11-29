@@ -1590,7 +1590,7 @@ async function handlePost(req: Request) {
             before, after,
             ...(rawEvidence?.commitSha ? { commit_sha: rawEvidence.commitSha } : {}),
             ...(rawEvidence?.blobSha ? { blob_sha: rawEvidence.blobSha } : {}),
-            ...(rawEvidence?.resultSha256 ? { result_sha256: rawEvidence.resultSha256 } : {}),
+            ...(planAuthorization.resultSha256 ? { result_sha256: planAuthorization.resultSha256 } : {}),
             ...(rawEvidence?.number ? { pr_number: rawEvidence.number } : {}),
             ...(rawEvidence?.url ? { pr_url: rawEvidence.url } : {}),
             ...(rawEvidence?.headSha ? { pr_head_sha: rawEvidence.headSha } : {}),
