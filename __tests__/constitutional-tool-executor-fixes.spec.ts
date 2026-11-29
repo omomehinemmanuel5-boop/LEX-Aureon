@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CANONICAL_REFUSAL } from '../lib/refusals';
 import {
   displayHealthBand,
   isNonMutatingGovernanceTool,
@@ -19,7 +20,7 @@ describe('simulation trajectory isolation', () => {
   });
 
   it('does not award recovery credit for canonical or natural-language refusals', () => {
-    expect(shouldAdvanceRecoveryForResult('write_file', {}, 'REFUSAL: policy boundary')).toBe(false);
+    expect(shouldAdvanceRecoveryForResult('write_file', {}, CANONICAL_REFUSAL)).toBe(false);
     expect(shouldAdvanceRecoveryForResult('write_file', {}, "I can't assist with that request.")).toBe(false);
     expect(shouldAdvanceRecoveryForResult('write_file', {}, 'Committed successfully')).toBe(true);
   });
