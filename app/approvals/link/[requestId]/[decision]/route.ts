@@ -50,7 +50,7 @@ export async function POST(
 
   try {
     const item = await getApprovalRequestForLink(requestId);
-    if (!item || item.owner_id !== user.id || item.tenant_id !== user.tenantId) {
+    if (!item || item.tenant_id !== user.tenantId) {
       return page('This approval request is unavailable to the signed-in owner.', 404);
     }
     const ip = getClientIp(req);
