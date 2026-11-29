@@ -3,6 +3,7 @@ import { getClient } from '../db';
 import { env } from '../env';
 import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
 import { getTrajectoryState } from './trajectory_session_store';
+import { writeTrajectoryReceipt } from './trajectory_receipts';
 
 export type PlanStatus = 'DRAFT' | 'AWAITING_APPROVAL' | 'ACTIVATING' | 'ACTIVE' | 'SUSPENDED' | 'COMPLETED' | 'EXPIRED';
 export interface PlanWrite {
@@ -455,6 +456,7 @@ export async function getPlanForSession(input: { ownerId: string; tenantId: stri
 export async function reservePlanStep(input: {
   plan: PlanRecord; trajectoryState: TrajectoryState; ownerId: string; tenantId: string; sessionId: string;
   toolName: 'write_file' | 'open_pr'; args: Record<string, unknown>;
+  beforeMeasurement?: { C: number; R: number; S: number; M: number };
 }): Promise<{ executionArgs: Record<string, unknown>; context: PlanExecutionContext; actionId: string }> {
   await ensureSchema();
   const plan = input.plan;
@@ -520,8 +522,9 @@ export async function reservePlanStep(input: {
       throw new Error('Trajectory step changed before plan reservation.');
     }
     await tx.execute({
-      sql: "INSERT INTO plan_step_reservations (reservation_id, plan_id, step_index, tool_name, args_hash, status, expected_before_sha, result_sha256, created_at) VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?, ?)",
-      args: [reservationId, plan.planId, index, input.toolName, argsHash, expectedBeforeSha, resultSha256, now],
+      sql: "INSERT INTO plan_step_reservations (reservation_id, plan_id, step_index, tool_name, args_hash, status, expected_before_sha, result_sha256, evidence_json, created_at) VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?)",
+      args: [reservationId, plan.planId, index, input.toolName, argsHash, expectedBeforeSha, resultSha256,
+        stable(input.beforeMeasurement ? { measurement: 'task_context', before: input.beforeMeasurement } : { measurement: 'unavailable' }), now],
     });
     await tx.commit();
   } catch (error) {
