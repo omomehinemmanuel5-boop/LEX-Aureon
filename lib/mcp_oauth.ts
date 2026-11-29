@@ -3,8 +3,19 @@ import { getClient } from './db';
 import { validateApiKey, getApiKeyById, getKeysByTenantId, generateApiKey } from './api_keys';
 import { accountFromCookie } from './auth_accounts';
 
-export const MCP_RESOURCE = 'https://www.lexaureon.com/api/mcp';
-export const MCP_RESOURCES = [MCP_RESOURCE, 'https://lexaureon.com/api/mcp'] as const;
+// Preview deployments must advertise and authorize against their own origin.
+// Vercel provides VERCEL_URL for each deployment; never derive OAuth issuer
+// identity from an untrusted Host or forwarded-host request header.
+const PREVIEW_ORIGIN = process.env.VERCEL_ENV === 'preview' && process.env.VERCEL_URL
+  ? `https://${process.env.VERCEL_URL.replace(/^https?:\\/\\//, '').replace(/\\/$/, '')}`
+  : null;
+export const MCP_ISSUER = PREVIEW_ORIGIN ?? 'https://www.lexaureon.com';
+export const MCP_RESOURCE = `${MCP_ISSUER}/api/mcp`;
+export const MCP_RESOURCES = [
+  MCP_RESOURCE,
+  'https://www.lexaureon.com/api/mcp',
+  'https://lexaureon.com/api/mcp',
+] as const;
 export function normalizeMcpResource(resource: string | null | undefined): string | null {
   if (resource == null) return MCP_RESOURCE;
   const normalized = resource.endsWith('/') ? resource.slice(0, -1) : resource;
@@ -13,7 +24,6 @@ export function normalizeMcpResource(resource: string | null | undefined): strin
 export function isMcpResource(resource: string): boolean {
   return normalizeMcpResource(resource) !== null;
 }
-export const MCP_ISSUER = 'https://www.lexaureon.com';
 export const MCP_SCOPE = 'mcp';
 const ACCESS_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
