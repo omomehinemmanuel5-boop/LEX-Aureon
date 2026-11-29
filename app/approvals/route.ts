@@ -44,7 +44,7 @@ export async function GET(req: Request): Promise<Response> {
   if (!/^[A-Za-z0-9_-]{22}$/.test(requestId)) return response('<h1>Invalid approval link</h1><p>The request identifier is malformed.</p>', 400);
 
   const cookieHeader = req.headers.get('cookie');
-  let user;
+  let user: Awaited<ReturnType<typeof accountFromCookie>>;
   try { user = await accountFromCookie(cookieHeader); } catch {
     return response('<h1>Account verification unavailable</h1><p>Lex could not verify your account session. No approval information was disclosed. Try again later.</p>', 503);
   }
