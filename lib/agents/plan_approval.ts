@@ -28,7 +28,10 @@ export interface PlanManifest {
   session_id: string;
   repository: string;
   branch: string;
+  branch_head_sha: string;
   base: string;
+  base_head_sha: string;
+  pr_base_head_sha?: string;
   created_at: number;
   execution_ttl_ms: number;
   max_writes: 20;
@@ -127,7 +130,7 @@ async function ensureSchema(): Promise<void> {
   ], 'write');
 }
 
-export async function verifyGitHubPlanPreconditions(input: { branch: string; base: string; writes: PlanWrite[]; prBase?: string }): Promise<void> {
+export async function verifyGitHubPlanPreconditions(input: { branch: string; base: string; writes: PlanWrite[]; prBase?: string }): Promise<{ branchHeadSha: string; baseHeadSha: string; prBaseHeadSha?: string }> {
   branch(input.branch, 'branch');
   if (input.base !== 'main') branch(input.base, 'base');
   if (input.branch === input.base) throw new Error('Plan branch and base branch must differ.');
@@ -150,6 +153,7 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
   if (!['ahead', 'identical'].includes(String(ancestryData.status)) || ancestryData.merge_base_commit?.sha !== baseData.object.sha) {
     throw new Error('Target branch must descend from the declared base branch; rebase/update it before drafting a plan.');
   }
+  let prBaseHeadSha: string | undefined;
   if (input.prBase) {
     if (input.prBase === 'main') throw new Error('Optional draft PR may not target main.');
     branch(input.prBase, 'PR base');
@@ -157,6 +161,7 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
     if (!prRef.ok) throw new Error('Draft PR base could not be verified (GitHub ' + prRef.status + ').');
     const prData = await prRef.json() as { object?: { sha?: string } };
     if (!prData.object?.sha) throw new Error('GitHub returned no draft PR base SHA.');
+    prBaseHeadSha = prData.object.sha;
     const prCompare = await fetch('https://api.github.com/repos/' + repo + '/compare/' + encodeURIComponent(prData.object.sha) + '...' + encodeURIComponent(refData.object.sha), { headers });
     if (!prCompare.ok) throw new Error('Draft PR branch ancestry could not be verified (GitHub ' + prCompare.status + ').');
     const prCompareData = await prCompare.json() as { status?: string; merge_base_commit?: { sha?: string } };
@@ -213,6 +218,7 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
     }
     seenPaths.add(lower);
   }
+  return { branchHeadSha: refData.object.sha, baseHeadSha: baseData.object.sha, ...(prBaseHeadSha ? { prBaseHeadSha } : {}) };
 }
 
 export function validatePlanDraftInput(input: {
@@ -270,7 +276,11 @@ export async function createPlanDraft(input: {
   } : undefined;
   const manifest: PlanManifest = {
     schema_version: 1, plan_id: planId, owner_id: input.ownerId, tenant_id: input.tenantId,
-    session_id: input.sessionId, repository: PLAN_REPOSITORY, branch: input.branch, base: input.base, created_at: now,
+    session_id: input.sessionId, repository: PLAN_REPOSITORY, branch: input.branch,
+    branch_head_sha: input.branchHeadSha.toLowerCase(), base: input.base,
+    base_head_sha: input.baseHeadSha.toLowerCase(),
+    ...(input.prBaseHeadSha ? { pr_base_head_sha: input.prBaseHeadSha.toLowerCase() } : {}),
+    created_at: now,
     execution_ttl_ms: EXECUTION_TTL_MS, max_writes: MAX_WRITES, max_files: MAX_FILES,
     writes: normalizedWrites, ...(normalizedPr ? { pr: normalizedPr } : {}),
   };
