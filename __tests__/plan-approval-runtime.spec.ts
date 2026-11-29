@@ -52,7 +52,12 @@ describe('bounded plan manifest validation', () => {
   });
 
   it('enforces 20 writes and 10 unique files', () => {
-    const twenty = Array.from({ length: 20 }, (_, index) => write(index, 'docs/' + index + '.md', String(index)));
+    const twenty = Array.from({ length: 20 }, (_, index) => {
+      const file = 'docs/' + Math.floor(index / 2) + '.md';
+      return index % 2 === 0
+        ? write(index, file, String(index))
+        : { ...write(index, file, String(index)), op: 'replace' as const, expected_before_sha: 'previous_step' as const };
+    });
     expect(() => validatePlanDraftInput(valid({ writes: twenty }))).not.toThrow();
     expect(() => validatePlanDraftInput(valid({
       writes: Array.from({ length: 21 }, (_, index) => write(index, 'docs/' + index + '.md', String(index))),
@@ -60,6 +65,18 @@ describe('bounded plan manifest validation', () => {
     expect(() => validatePlanDraftInput(valid({
       writes: Array.from({ length: 11 }, (_, index) => write(index, 'docs/' + index + '.md', String(index))),
     }))).toThrow(/at most 10 unique files/);
+  });
+
+  it('requires repeated writes to derive the next blob precondition from the prior completed step', () => {
+    expect(() => validatePlanDraftInput(valid({
+      writes: [write(0, 'docs/a.md'), { ...write(1, 'docs/a.md'), op: 'replace', expected_before_sha: null }],
+    }))).toThrow(/previous approved step/);
+    expect(() => validatePlanDraftInput(valid({
+      writes: [write(0, 'docs/a.md'), write(1, 'docs/a.md')],
+    }))).toThrow(/previous approved step/);
+    expect(() => validatePlanDraftInput(valid({
+      writes: [write(0, 'docs/a.md'), { ...write(1, 'docs/a.md'), op: 'replace', expected_before_sha: 'previous_step' }],
+    }))).not.toThrow();
   });
 
   it('rejects duplicate and case-fold-colliding paths', () => {
