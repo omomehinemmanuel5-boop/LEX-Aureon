@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAuthFormPost, isTrustedLexAccountApiOrigin } from './approval_origin';
+import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAuthFormPost, isTrustedLexAccountApiOrigin, isTrustedLexKeyApiOrigin } from './approval_origin';
 
 describe('approval origin validation', () => {
   it.each(['https://lexaureon.com', 'https://www.lexaureon.com'])('accepts official Origin %s', origin => {
@@ -164,5 +164,47 @@ describe('Lex account API origin validation', () => {
     });
     expect(isTrustedApprovalOrigin(req)).toBe(false);
     expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
+  });
+});
+
+describe('Lex API-key origin validation', () => {
+  const preview = 'https://lexaureonfrontendx-git-fix-7e7799-emmanuel-s-projects-3e873a13.vercel.app';
+
+  it.each([preview, 'https://www.lexaureon.com'])('accepts same-origin JSON key creation on %s', origin => {
+    const req = new Request(origin + '/api/keys', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexKeyApiOrigin(req)).toBe(true);
+  });
+
+  it.each([
+    'https://evil.example',
+    'http://lexaureonfrontendx-git-fix-7e7799-emmanuel-s-projects-3e873a13.vercel.app',
+  ])('rejects untrusted or non-HTTPS key creation origins: %s', origin => {
+    const req = new Request(preview + '/api/keys', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexKeyApiOrigin(req)).toBe(false);
+  });
+
+  it('rejects missing Origin, non-JSON, and non-POST key requests', () => {
+    expect(isTrustedLexKeyApiOrigin(new Request(preview + '/api/keys', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+    }))).toBe(false);
+    expect(isTrustedLexKeyApiOrigin(new Request(preview + '/api/keys', {
+      method: 'POST', headers: { origin: preview, 'content-type': 'text/plain' },
+    }))).toBe(false);
+    expect(isTrustedLexKeyApiOrigin(new Request(preview + '/api/keys', {
+      method: 'GET', headers: { origin: preview, 'content-type': 'application/json' },
+    }))).toBe(false);
+  });
+
+  it('does not broaden approval-origin trust', () => {
+    const req = new Request(preview + '/api/keys', {
+      method: 'POST', headers: { origin: preview, 'content-type': 'application/json' },
+    });
+    expect(isTrustedApprovalOrigin(req)).toBe(false);
   });
 });

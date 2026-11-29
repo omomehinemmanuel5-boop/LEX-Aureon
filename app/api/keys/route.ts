@@ -2,14 +2,14 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { generateApiKey, getKeysByTenantId } from '@/lib/api_keys';
 import { accountFromCookie } from '@/lib/auth_accounts';
-import { isTrustedApprovalOrigin } from '@/lib/security/approval_origin';
+import { isTrustedLexKeyApiOrigin } from '@/lib/security/approval_origin';
 
 const KeyCreateSchema = z.object({
   name:  z.string().max(64).optional(),
 }).strict();
 
 export async function POST(req: Request) {
-  if (!isTrustedApprovalOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
+  if (!isTrustedLexKeyApiOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
   const user = await accountFromCookie(req.headers.get('cookie')).catch(() => null);
   if (!user) return NextResponse.json({ error: 'Verified account sign-in required.' }, { status: 401 });
   try {

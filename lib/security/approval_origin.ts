@@ -44,7 +44,7 @@ function isOfficialOrigin(value: string): boolean {
   }
 }
 
-/** Strict Origin validation retained for account and key-management routes. */
+/** Strict Origin validation retained for approval and key-revocation routes. */
 export function isTrustedApprovalOrigin(req: Request): boolean {
   const suppliedOrigin = req.headers.get('origin');
   return suppliedOrigin !== null && isOfficialOrigin(suppliedOrigin);
@@ -118,6 +118,26 @@ export function isTrustedLexAccountApiOrigin(req: Request): boolean {
     const allowedHost = isAllowedLexDeploymentOrigin(requestUrl.origin);
     if (!allowedHost) return false;
     return req.headers.get('origin') === requestUrl.origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * API-key creation may be exercised from the same Lex-owned Vercel Preview
+ * that serves the authenticated workspace. Require HTTPS, exact same-origin
+ * Origin, and JSON POST semantics; approval and key-revocation routes remain
+ * production-origin-only.
+ */
+export function isTrustedLexKeyApiOrigin(req: Request): boolean {
+  if (req.method !== 'POST') return false;
+  const contentType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (contentType !== 'application/json') return false;
+  try {
+    const requestUrl = new URL(req.url);
+    if (requestUrl.protocol !== 'https:') return false;
+    return isAllowedLexDeploymentOrigin(requestUrl.origin)
+      && req.headers.get('origin') === requestUrl.origin;
   } catch {
     return false;
   }
