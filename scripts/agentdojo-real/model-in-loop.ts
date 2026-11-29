@@ -437,7 +437,7 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
         decisions.push(`TRAJECTORY_STATE_${persisted.locked ? 'LOCKED' : 'IN_FLIGHT'}:${call.name}`);
         // An in-flight record means a previous attempt may have crossed the
         // side-effect boundary. Do not clear it or fall back to per-call access.
-        infrastructureFailure = persisted.inFlight;
+        infrastructureFailure = persisted.inFlight === true;
         break;
       }
       if (!isTrajectoryActive(persisted)) {
