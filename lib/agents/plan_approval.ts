@@ -26,6 +26,7 @@ export interface PlanManifest {
   owner_id: string;
   tenant_id: string;
   session_id: string;
+  repository: string;
   branch: string;
   base: string;
   created_at: number;
@@ -54,6 +55,7 @@ export interface PlanActivationContext {
   readonly activationRequestId: string;
 }
 
+const PLAN_REPOSITORY = 'omomehinemmanuel5-boop/LEX-Aureon';
 const MAX_WRITES = 20;
 const MAX_FILES = 10;
 const EXECUTION_TTL_MS = 60 * 60 * 1000;
@@ -248,7 +250,7 @@ export async function createPlanDraft(input: {
   } : undefined;
   const manifest: PlanManifest = {
     schema_version: 1, plan_id: planId, owner_id: input.ownerId, tenant_id: input.tenantId,
-    session_id: input.sessionId, branch: input.branch, base: input.base, created_at: now,
+    session_id: input.sessionId, repository: PLAN_REPOSITORY, branch: input.branch, base: input.base, created_at: now,
     execution_ttl_ms: EXECUTION_TTL_MS, max_writes: MAX_WRITES, max_files: MAX_FILES,
     writes: normalizedWrites, ...(normalizedPr ? { pr: normalizedPr } : {}),
   };
@@ -713,6 +715,7 @@ export async function getPlanStatus(input: { planId: string; ownerId: string; te
     expires_at: plan.expiresAt ? new Date(plan.expiresAt).toISOString() : null,
     trajectory_plan_id: plan.trajectoryPlanId,
     manifest: {
+      repository: plan.manifest.repository,
       writes: plan.manifest.writes.map(write => ({ ...write })),
       pr: plan.manifest.pr ?? null,
     },
@@ -1011,7 +1014,7 @@ export async function reconcilePlan(input: {
     'X-GitHub-Api-Version': '2022-11-28',
   };
   if (!env.GITHUB_TOKEN) throw new Error('GitHub credential is unavailable; reconciliation failed closed.');
-  const repo = 'omomehinemmanuel5-boop/LEX-Aureon';
+  const repo = PLAN_REPOSITORY;
   let externalEvidence: Record<string, unknown>;
   if (input.stepIndex < plan.manifest.writes.length) {
     const write = plan.manifest.writes[input.stepIndex];
