@@ -34,6 +34,8 @@ export interface TrajectoryOutcome {
   actualEffect: string;
   beforeHash?: string;
   afterHash?: string;
+  /** False means the constitutional executor denied before invoking the handler. */
+  dispatched?: boolean;
 }
 
 export interface TrajectoryState {
@@ -135,6 +137,12 @@ export function reconcileTrajectoryOutcome(
   state: TrajectoryState,
   outcome: TrajectoryOutcome,
 ): TrajectoryState {
+  // A pre-dispatch authorization denial releases the in-flight claim but is
+  // not a trajectory outcome: it cannot consume a step, add drift, or lock it.
+  if (outcome.dispatched === false) {
+    return state.inFlight ? { ...state, inFlight: false } : state;
+  }
+
   const expected = state.plan.actions[state.currentStep];
   if (!expected || expected.actionId !== outcome.actionId) {
     return { ...state, driftScore: state.driftScore + 0.25, locked: true, inFlight: false };
