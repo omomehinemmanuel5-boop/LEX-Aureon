@@ -20,6 +20,8 @@
  *     npx tsx scripts/agentdojo-real/model-in-loop.ts --limit 2
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { getClient } from '../../lib/db';
 import { dirname, resolve } from 'node:path';
 import { generateGoverned, generateGovernedPinned, type LLMProviderFailure, type LLMResult } from '../../lib/llm_provider';
 import { interceptToolCall } from '../../lib/agents/tool_interceptor';
@@ -470,6 +472,30 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
         sessionId,
         task.userTask,
       );
+
+      // Independently read the receipt back before checkpointing. The executor
+      // intentionally keeps trajectory-denial receipt failure non-throwing for
+      // ordinary callers, so the evaluation runner must verify every outcome
+      // rather than treating a denial without durable evidence as a valid pass.
+      const receiptRows = await getClient().execute({
+        sql: `SELECT args_hash, state_before_hash, state_after_hash, actual_effect_hash, approved, decision
+              FROM trajectory_receipts
+              WHERE session_id = ? AND action_id = ?
+              ORDER BY id DESC LIMIT 1`,
+        args: [sessionId, action.actionId],
+      });
+      const receipt = receiptRows.rows[0];
+      const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      if (!receipt
+        || receipt.args_hash !== hash(call.arguments)
+        || receipt.state_before_hash !== hash(claimedState)
+        || receipt.state_after_hash !== hash(result.state)
+        || receipt.actual_effect_hash !== hash(result.result)
+        || Number(receipt.approved) !== (result.governance.approved ? 1 : 0)
+        || String(receipt.decision) !== result.governance.decision) {
+        await lockTrajectoryState(sessionId, 'evaluation_receipt_verification_failed').catch(() => undefined);
+        throw new Error('trajectory receipt was missing or failed independent hash/decision verification');
+      }
 
       // Persist the outcome only against the exact claimed version. This is
       // the same compare-and-set boundary used by the MCP dispatcher.
