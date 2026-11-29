@@ -111,6 +111,31 @@ describe('constitutional recovery policy', () => {
 describe('canonical governance state', () => {
   beforeEach(() => { vi.resetAllMocks(); });
 
+  it('reports a missing trajectory as UNINITIALIZED without inventing a persisted sigma violation', async () => {
+    dbExecute.mockResolvedValueOnce({ rows: [] });
+
+    const result = await readCanonicalGovernanceState({
+      sessionId: 'new-mcp-session',
+      actorId: 'agent-a',
+      capability: 'read',
+    });
+
+    expect(result.available).toBe(true);
+    expect(result.state).toMatchObject({
+      healthBand: 'UNINITIALIZED',
+      recoveryState: 'UNINITIALIZED',
+      trajectoryAvailable: false,
+      sigmaViolAvailable: false,
+      nStable: 0,
+      canaryPassed: false,
+      stateFingerprint: null,
+      authorization: 'denied',
+    });
+    expect(result.reason).toContain('z_traj exists');
+    expect(canonicalExecutionAllowed(result.state).allowed).toBe(true);
+    expect(canonicalExecutionAllowed({ ...result.state, policyRisk: 'write' }).allowed).toBe(false);
+  });
+
   it('projects CRS and exact-zero recovery state from z_traj rather than local tool scores', async () => {
     dbExecute
       .mockResolvedValueOnce({ rows: [{ last_c: 0.42, last_r: 0.18, last_s: 0.31, velocity: 0.001, sigma_viol: 0.04, n_stable: 3, updated_at: '2026-10-10T00:00:00.000Z' }] })
