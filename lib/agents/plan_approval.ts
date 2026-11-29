@@ -319,6 +319,18 @@ export async function beginPlanActivation(input: {
   }
 }
 
+export async function expirePlanActivation(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string; activationRequestId: string;
+}): Promise<boolean> {
+  await ensureSchema();
+  const now = Date.now();
+  const result = await getClient().execute({
+    sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND activation_request_id = ? AND status = 'ACTIVATING'",
+    args: [now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.activationRequestId],
+  });
+  return (result.rowsAffected ?? 0) === 1;
+}
+
 export async function createPlanActivationContext(input: {
   planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; activationRequestId: string;
 }): Promise<PlanActivationContext> {
