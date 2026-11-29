@@ -1140,10 +1140,82 @@ async function handlePost(req: Request) {
             from_branch: typeof executionArgs.from_branch === 'string' ? executionArgs.from_branch : 'main',
           }
           : executionArgs;
-      const toolArgs = bindGovernanceToolSession(dispatchToolName, normalizedExecutionArgs, sessionId);
+      let toolArgs = bindGovernanceToolSession(dispatchToolName, normalizedExecutionArgs, sessionId);
       // Caller-supplied internal grant metadata is never trusted.
       delete (toolArgs as Record<string, unknown>).__scoped_grant_id;
       const requestedCapability = getToolCapability(dispatchToolName);
+      let planAuthorization: PlanExecutionContext | PlanActivationContext | undefined;
+      let planEvidence: Awaited<ReturnType<typeof write_file_with_evidence>> | Awaited<ReturnType<typeof open_pr_with_evidence>> | undefined;
+      let planBeforeState: Awaited<ReturnType<typeof canonicalStateReader.refresh>> | undefined;
+
+      if (dispatchToolName === 'draft_plan') {
+        toolFn = async handlerArgs => {
+          const branchName = typeof handlerArgs.branch === 'string' ? handlerArgs.branch : '';
+          const baseName = typeof handlerArgs.base === 'string' ? handlerArgs.base : '';
+          const writes = handlerArgs.writes as Parameters<typeof createPlanDraft>[0]['writes'];
+          await verifyGitHubPlanPreconditions({ branch: branchName, base: baseName, writes });
+          const draft = await createPlanDraft({
+            ownerId, tenantId: tenantId ?? '', sessionId,
+            branch: branchName, base: baseName, writes,
+            ...(isRecord(handlerArgs.pr) ? { pr: handlerArgs.pr as Parameters<typeof createPlanDraft>[0]['pr'] } : {}),
+          });
+          return JSON.stringify({
+            status: draft.status, plan_id: draft.planId, manifest_hash: draft.manifestHash,
+            branch: draft.manifest.branch, base: draft.manifest.base,
+            writes: draft.manifest.writes.length,
+            approval_next_step: 'Review this exact manifest, then call request_approval with tool_name=activate_plan and arguments={plan_id, manifest_hash}.',
+          });
+        };
+      } else if (dispatchToolName === 'get_plan_status') {
+        toolFn = async handlerArgs => JSON.stringify(await getPlanStatus({
+          planId: String(handlerArgs.plan_id ?? ''), ownerId, tenantId: tenantId ?? '', sessionId,
+        }));
+      } else if (dispatchToolName === 'activate_plan') {
+        const planId = typeof toolArgs.plan_id === 'string' ? toolArgs.plan_id : '';
+        const manifestHash = typeof toolArgs.manifest_hash === 'string' ? toolArgs.manifest_hash : '';
+        const activationRequestId = typeof args.approval_request_id === 'string' ? args.approval_request_id : '';
+        if (!planId || !manifestHash || !activationRequestId) {
+          return invalidParams(id ?? null, 'plan_id, manifest_hash, and the exact approval_request_id are required.');
+        }
+        const approvalState = await getApprovalRequestStatus({
+          requestId: activationRequestId, ownerId, tenantId: tenantId ?? '', sessionId,
+          toolName: 'activate_plan', args: toolArgs,
+        });
+        if (approvalState.status === 'approved') {
+          await beginPlanActivation({
+            planId, ownerId, tenantId: tenantId ?? '', sessionId,
+            manifestHash, activationRequestId,
+          });
+        } else if (approvalState.status === 'used') {
+          const existingPlan = await getPlan(planId, ownerId, tenantId ?? '', sessionId);
+          if (!existingPlan || existingPlan.status !== 'ACTIVATING'
+            || existingPlan.activationRequestId !== activationRequestId
+            || existingPlan.manifestHash !== manifestHash) {
+            return mcpToolResult(id, { status: 'denied', reason: 'Used approval is not bound to this durable plan activation checkpoint.' });
+          }
+        } else {
+          return mcpToolResult(id, {
+            status: 'approval_required', approval_status: approvalState.status,
+            reason: approvalState.reason ?? 'The exact operator approval is not yet available.',
+            execution_granted: false,
+          });
+        }
+        planAuthorization = await createPlanActivationContext({
+          planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
+        });
+        toolFn = async () => {
+          const activated = await activatePlan({
+            planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
+          });
+          return JSON.stringify({
+            status: 'active', plan_id: planId, manifest_hash: manifestHash,
+            trajectory_plan_id: activated.trajectoryState.plan.planId,
+            expires_at: new Date(activated.trajectoryState.expiresAt ?? Date.now()).toISOString(),
+            next_step: 'Submit the exact next write_file action from the approved manifest. Each step is checked against the manifest and live GitHub state.',
+          });
+        };
+      }
+
 
       // Approved retries are checked against the current canonical snapshot
       // before trajectory-plan admission. This preflight is read-only: a denied
