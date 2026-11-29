@@ -1407,7 +1407,7 @@ async function handlePost(req: Request) {
         };
 
         const trajectoryController = new AbortController();
-        const trajectoryToolFn: ToolHandler = dispatchToolName === 'write_file'
+        const trajectoryToolFn: ToolHandler = ['write_file', 'write_file_governed'].includes(dispatchToolName)
           ? async (handlerArgs, signal) => {
             const write = await write_file_with_evidence(
               handlerArgs as Parameters<typeof write_file_with_evidence>[0],
