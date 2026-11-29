@@ -1681,24 +1681,35 @@ async function handlePost(req: Request) {
             trajectory_step_after: execution.trajectory.stepAfter,
           };
           const evidenceConfirmed = planAuthorization.toolName === 'write_file'
-            ? rawEvidence?.status === 'committed' && Boolean(rawEvidence.commitSha && rawEvidence.blobSha)
-            : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number' && Number.isInteger(rawEvidence.number)
-              && Boolean(rawEvidence.url && rawEvidence.headSha);
+            ? rawEvidence?.status === 'committed'
+              && typeof rawEvidence.commitSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.commitSha)
+              && typeof rawEvidence.blobSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.blobSha)
+            : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number'
+              && Number.isInteger(rawEvidence.number) && typeof rawEvidence.url === 'string'
+              && typeof rawEvidence.headSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.headSha);
           const afterValues = after ? [after.C, after.R, after.S, after.M] : [];
           const afterValid = Boolean(after && afterValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
             && Math.abs(after.C + after.R + after.S - 1) <= 0.02
             && Math.abs(after.M - Math.min(after.C, after.R, after.S)) <= 0.02);
+          const sideEffectMayHaveOccurred = execution.trajectory.executionStatus === 'unknown'
+            || rawEvidence?.status === 'unknown'
+            || (execution.governance.approved && (!rawEvidence || rawEvidence.status === 'committed' || rawEvidence.status === 'created'));
           const outcome: 'completed' | 'blocked' | 'unknown' =
-            execution.trajectory.executionStatus === 'unknown' || rawEvidence?.status === 'unknown'
-              ? 'unknown'
-              : execution.governance.approved && evidenceConfirmed && before && afterValid
-                ? 'completed'
-                : execution.governance.approved && evidenceConfirmed
-                  ? 'unknown'
-                  : 'blocked';
+            sideEffectMayHaveOccurred
+              ? (execution.governance.approved && evidenceConfirmed && before && afterValid ? 'completed' : 'unknown')
+              : 'blocked';
+          const stateForPlanFinalization = outcome === 'unknown' ? {
+            ...execution.state,
+            currentStep: claimedState.currentStep,
+            completed: [...claimedState.completed],
+            driftScore: claimedState.driftScore,
+            locked: true,
+            lockReason: 'plan_step_outcome_unknown',
+            inFlight: false,
+          } : execution.state;
           const finalized = await finalizePlanStep({
             context: planAuthorization,
-            trajectoryState: execution.state,
+            trajectoryState: stateForPlanFinalization,
             expectedTrajectoryVersion: claimedVersion,
             outcome,
             evidence,
