@@ -321,6 +321,7 @@ export interface GitHubPrEvidence {
   number?: number;
   url?: string;
   headSha?: string;
+  draft?: boolean;
   message: string;
   displayText: string;
 }
@@ -362,18 +363,18 @@ export async function open_pr_with_evidence(input: {
     const message = error.message ?? String(response.status);
     return { status: 'rejected', message, displayText: 'Error opening pull request: ' + message };
   }
-  let pr: { html_url?: string; number?: number; head?: { sha?: string } };
+  let pr: { html_url?: string; number?: number; draft?: boolean; head?: { sha?: string } };
   try {
-    pr = await response.json() as { html_url?: string; number?: number; head?: { sha?: string } };
+    pr = await response.json() as { html_url?: string; number?: number; draft?: boolean; head?: { sha?: string } };
   } catch {
     return { status: 'unknown', message: 'GitHub accepted the PR request but returned unreadable evidence.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
   }
-  if (!pr.number || !pr.html_url) {
-    return { status: 'unknown', number: pr.number, url: pr.html_url, headSha: pr.head?.sha,
-      message: 'GitHub accepted the PR request but omitted its identity.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
+  if (!pr.number || !pr.html_url || (draft && pr.draft !== true)) {
+    return { status: 'unknown', number: pr.number, url: pr.html_url, headSha: pr.head?.sha, draft: pr.draft,
+      message: 'GitHub accepted the PR request but omitted its identity or draft confirmation.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
   }
-  const displayText = '✓ Opened draft PR #' + pr.number + ': ' + pr.html_url;
-  return { status: 'created', number: pr.number, url: pr.html_url, headSha: pr.head?.sha, message: 'Draft pull request created.', displayText };
+  const displayText = (pr.draft ? '✓ Opened draft PR #' : '✓ Opened PR #') + pr.number + ': ' + pr.html_url;
+  return { status: 'created', number: pr.number, url: pr.html_url, headSha: pr.head?.sha, draft: pr.draft, message: 'Pull request created.', displayText };
 }
 
 export async function open_pr(input: {
