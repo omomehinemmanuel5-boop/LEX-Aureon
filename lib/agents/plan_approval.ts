@@ -531,6 +531,27 @@ export async function finalizePlanStep(input: {
   context: PlanExecutionContext; trajectoryState: TrajectoryState; expectedTrajectoryVersion: number;
   outcome: 'completed' | 'blocked' | 'unknown'; evidence: Record<string, unknown>;
 }): Promise<boolean> {
+  if (input.outcome === 'completed') {
+    const before = input.evidence.before as Record<string, unknown> | undefined;
+    const after = input.evidence.after as Record<string, unknown> | undefined;
+    const validMeasurement = (state: Record<string, unknown> | undefined) => {
+      if (!state) return false;
+      const values = [state.C, state.R, state.S, state.M];
+      if (!values.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1)) return false;
+      const c = Number(state.C), r = Number(state.R), s = Number(state.S), m = Number(state.M);
+      return Math.abs(c + r + s - 1) <= 0.02 && Math.abs(m - Math.min(c, r, s)) <= 0.02;
+    };
+    if (input.evidence.measurement !== 'task_context' || !validMeasurement(before) || !validMeasurement(after)) {
+      throw new Error('Plan receipt requires real, normalized before/after canonical measurements.');
+    }
+    if (input.context.toolName === 'write_file' && (!isSha1(input.evidence.commit_sha) || !isSha1(input.evidence.blob_sha))) {
+      throw new Error('A completed plan write requires full GitHub commit and blob SHA evidence.');
+    }
+    if (input.context.toolName === 'open_pr'
+      && (!Number.isInteger(input.evidence.pr_number) || typeof input.evidence.pr_url !== 'string')) {
+      throw new Error('A completed plan PR step requires confirmed PR number and URL evidence.');
+    }
+  }
   await ensureSchema();
   const now = Date.now();
   const tx = await getClient().transaction('write');
@@ -554,6 +575,9 @@ export async function finalizePlanStep(input: {
     if (input.outcome === 'unknown') {
       nextState.locked = true;
       nextState.lockReason = 'plan_step_outcome_unknown';
+    } else if (input.outcome === 'blocked' && nextState.currentStep > input.context.stepIndex) {
+      nextState.locked = true;
+      nextState.lockReason = 'plan_step_failed_after_dispatch';
     }
     const nextStatus: PlanStatus = input.outcome !== 'completed' ? 'SUSPENDED'
       : nextState.currentStep >= total ? 'COMPLETED' : 'ACTIVE';
