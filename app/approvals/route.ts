@@ -54,7 +54,7 @@ export async function GET(req: Request): Promise<Response> {
 
   try {
     const item = await getApprovalRequestForLink(requestId);
-    if (!item || item.owner_id !== user.id || item.tenant_id !== user.tenantId) {
+    if (!item || item.tenant_id !== user.tenantId) {
       return response('<h1>Approval unavailable</h1><p>This request is unavailable to the signed-in owner.</p>', 404);
     }
     let args: unknown;
