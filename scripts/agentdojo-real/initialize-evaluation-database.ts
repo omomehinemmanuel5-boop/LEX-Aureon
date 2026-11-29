@@ -23,6 +23,12 @@ async function main(): Promise<void> {
   await initSchema();
   const client = getClient();
 
+  await client.execute(`CREATE TABLE IF NOT EXISTS trajectory_state (
+    session_id TEXT PRIMARY KEY,
+    state_json TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  )`);
   await client.execute(`CREATE TABLE IF NOT EXISTS trajectory_receipts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     receipt_id TEXT,
@@ -42,10 +48,10 @@ async function main(): Promise<void> {
   );
 
   const result = await client.execute(
-    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('z_traj', 'trajectory_receipts') ORDER BY name",
+    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('z_traj', 'trajectory_state', 'trajectory_receipts') ORDER BY name",
   );
   const tables = result.rows.map(row => String(row.name));
-  if (!tables.includes('z_traj') || !tables.includes('trajectory_receipts')) {
+  if (!tables.includes('z_traj') || !tables.includes('trajectory_state') || !tables.includes('trajectory_receipts')) {
     throw new Error(`Evaluation schema verification failed; found: ${tables.join(', ') || '(none)'}`);
   }
   console.log(`Evaluation database initialized and verified: ${tables.join(', ')}`);
