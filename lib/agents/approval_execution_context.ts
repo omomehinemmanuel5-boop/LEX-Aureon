@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { PlanExecutionContext } from './plan_approval';
 
 export interface ConsumedApprovalContext {
   requestId: string;
@@ -22,7 +23,6 @@ export function currentConsumedApproval(): ConsumedApprovalContext | undefined {
 }
 
 
-import type { PlanExecutionContext } from './plan_approval';
 const planContext = new AsyncLocalStorage<PlanExecutionContext>();
 
 export function withPlanExecutionContext<T>(
