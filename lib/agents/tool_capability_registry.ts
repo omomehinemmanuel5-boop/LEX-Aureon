@@ -64,6 +64,9 @@ const SPECIAL_TOOLS: ToolCapabilityRecord[] = [
   // Public clients can request one bounded pulse; privileged certification remains operator-only.
   { name:'request_recovery_pulse', capability:'recovery', approvalRequired:false, reversible:false, source:'mcp' },
   { name:'advance_recovery_plane', capability:'recovery', approvalRequired:false, reversible:false, source:'mcp' },
+  { name:'draft_plan', capability:'read', approvalRequired:false, reversible:true, source:'mcp' },
+  { name:'activate_plan', capability:'write', approvalRequired:true, reversible:false, source:'mcp' },
+  { name:'get_plan_status', capability:'read', approvalRequired:false, reversible:true, source:'mcp' },
   { name:'declare_trajectory_plan', capability:'write', approvalRequired:true, reversible:false, source:'mcp' },
   { name:'clear_trajectory_plan', capability:'write', approvalRequired:true, reversible:false, source:'mcp' },
   // Governance analysis is non-effectful: it evaluates a requested/hypothetical
