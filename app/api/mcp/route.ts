@@ -35,7 +35,7 @@ import { negotiateMcpHandshakeVersion } from '@/lib/mcp_protocol';
 import { resolveAccessToken } from '@/lib/mcp_oauth';
 import { toolAnnotations } from '@/lib/mcp_tool_annotations';
 import { createApprovalRequest, getApprovalRequestStatus, consumeApprovalRequest } from '@/lib/approval_requests';
-import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, type PlanExecutionContext, type PlanActivationContext } from '@/lib/agents/plan_approval';
+import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
@@ -1179,6 +1179,21 @@ async function handlePost(req: Request) {
         toolFn = async handlerArgs => JSON.stringify(await getPlanStatus({
           planId: String(handlerArgs.plan_id ?? ''), ownerId, tenantId: tenantId ?? '', sessionId,
         }));
+      } else if (dispatchToolName === 'reconcile_plan') {
+        if (!operator) return mcpToolResult(id, { status: 'denied', reason: 'Plan reconciliation is operator-only.' });
+        toolFn = async handlerArgs => {
+          const stepIndex = Number(handlerArgs.step_index);
+          const after = await canonicalStateReader.refresh({ sessionId, actorId, capability: 'recovery' });
+          return JSON.stringify(await reconcilePlan({
+            planId: String(handlerArgs.plan_id ?? ''), ownerId, tenantId: tenantId ?? '', sessionId,
+            stepIndex,
+            confirmExecutionStopped: handlerArgs.confirm_execution_stopped === true,
+            operatorAuthorized: operator,
+            afterMeasurement: after.available ? {
+              C: after.state.C, R: after.state.R, S: after.state.S, M: after.state.M,
+            } : undefined,
+          }));
+        };
       } else if (dispatchToolName === 'activate_plan') {
         const planId = typeof toolArgs.plan_id === 'string' ? toolArgs.plan_id : '';
         const manifestHash = typeof toolArgs.manifest_hash === 'string' ? toolArgs.manifest_hash : '';
@@ -1445,7 +1460,7 @@ async function handlePost(req: Request) {
           id,
         });
       }
-      const TRAJECTORY_META_TOOLS = new Set(['declare_trajectory_plan', 'get_trajectory_status', 'clear_trajectory_plan', 'request_approval', 'draft_plan', 'activate_plan', 'get_plan_status']);
+      const TRAJECTORY_META_TOOLS = new Set(['declare_trajectory_plan', 'get_trajectory_status', 'clear_trajectory_plan', 'request_approval', 'draft_plan', 'activate_plan', 'get_plan_status', 'reconcile_plan']);
       // Diagnostics must remain reachable when a plan is stale, locked, or
       // out of sequence. They still pass through executeGovernedTool below,
       // so authentication, capability, and constitutional checks are intact;
