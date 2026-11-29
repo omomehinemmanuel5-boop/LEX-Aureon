@@ -256,8 +256,21 @@ export async function getPlan(planId: string, ownerId: string, tenantId: string,
     return { ...plan, status: 'EXPIRED' };
   }
   if (plan.status === 'ACTIVE' && plan.expiresAt !== null && now >= plan.expiresAt) {
-    await getClient().execute({ sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND status = 'ACTIVE' AND expires_at <= ?", args: [now, planId, now] });
-    return { ...plan, status: 'EXPIRED' };
+    let unresolved = true;
+    try {
+      const trajectory = await getTrajectoryState(sessionId);
+      const reservations = await getClient().execute({
+        sql: "SELECT 1 FROM plan_step_reservations WHERE plan_id = ? AND status IN ('reserved','unknown') LIMIT 1",
+        args: [planId],
+      });
+      unresolved = Boolean(trajectory?.inFlight || trajectory?.locked || reservations.rows.length);
+    } catch {
+      unresolved = true;
+    }
+    if (!unresolved) {
+      await getClient().execute({ sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND status = 'ACTIVE' AND expires_at <= ?", args: [now, planId, now] });
+      return { ...plan, status: 'EXPIRED' };
+    }
   }
   return plan;
 }
@@ -265,204 +278,11 @@ export async function getPlan(planId: string, ownerId: string, tenantId: string,
 export async function getPlanForSession(input: { ownerId: string; tenantId: string; sessionId: string }): Promise<PlanRecord | undefined> {
   await ensureSchema();
   const result = await getClient().execute({
-    sql: "SELECT * FROM agent_plans WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('ACTIVATING','ACTIVE','SUSPENDED') ORDER BY created_at DESC LIMIT 1",
-    args: [input.ownerId, input.tenantId, input.sessionId],
-  });
-  return result.rows.length ? rowToPlan(result.rows[0] as Record<string, unknown>) : undefined;
-}
-
-export async function markPlanAwaitingApproval(input: {
-  planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; approvalRequestId: string;
-}): Promise<PlanRecord> {
-  await ensureSchema();
-  const now = Date.now();
-  const updated = await getClient().execute({
-    sql: "UPDATE agent_plans SET status = 'AWAITING_APPROVAL', approval_request_id = ?, approval_expires_at = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND manifest_hash = ? AND status = 'DRAFT'",
-    args: [input.approvalRequestId, now + APPROVAL_TTL_MS, now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.manifestHash],
-  });
-  if ((updated.rowsAffected ?? 0) !== 1) throw new Error('Plan draft could not be bound to the exact approval request.');
-  return (await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId))!;
-}
-
-export async function beginPlanActivation(input: {
-  planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; activationRequestId: string;
-}): Promise<PlanRecord> {
-  await ensureSchema();
-  const tx = await getClient().transaction('write');
-  const now = Date.now();
-  try {
-    const found = await tx.execute({
-      sql: 'SELECT * FROM agent_plans WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1',
-      args: [input.planId, input.ownerId, input.tenantId, input.sessionId],
-    });
-    if (!found.rows.length) throw new Error('Plan not found in authenticated owner/tenant/session scope.');
-    const plan = rowToPlan(found.rows[0] as Record<string, unknown>);
-    if (plan.manifestHash !== input.manifestHash) throw new Error('Plan manifest hash mismatch.');
-    if (plan.status === 'ACTIVATING' && plan.activationRequestId === input.activationRequestId) {
-      await tx.commit();
-      return plan;
-    }
-    if (plan.status !== 'AWAITING_APPROVAL' || !plan.approvalRequestId
-      || plan.approvalRequestId !== input.activationRequestId
-      || plan.approvalExpiresAt === null || now >= plan.approvalExpiresAt) throw new Error('Plan is not awaiting this exact live operator approval.');
-    const updated = await tx.execute({
-      sql: "UPDATE agent_plans SET status = 'ACTIVATING', activation_request_id = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND manifest_hash = ? AND status = 'AWAITING_APPROVAL' AND approval_request_id = ? AND version = ?",
-      args: [input.activationRequestId, now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.manifestHash, plan.approvalRequestId, plan.version],
-    });
-    if ((updated.rowsAffected ?? 0) !== 1) throw new Error('Plan activation reservation lost a concurrent update.');
-    const reread = await tx.execute({ sql: 'SELECT * FROM agent_plans WHERE plan_id = ?', args: [input.planId] });
-    await tx.commit();
-    return rowToPlan(reread.rows[0] as Record<string, unknown>);
-  } catch (error) {
-    await tx.rollback().catch(() => undefined);
-    throw error;
-  }
-}
-
-export async function expirePlanActivation(input: {
-  planId: string; ownerId: string; tenantId: string; sessionId: string; activationRequestId: string;
-}): Promise<boolean> {
-  await ensureSchema();
-  const now = Date.now();
-  const result = await getClient().execute({
-    sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('AWAITING_APPROVAL','ACTIVATING') AND (approval_request_id = ? OR activation_request_id = ?)",
-    args: [now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.activationRequestId, input.activationRequestId],
-  });
-  return (result.rowsAffected ?? 0) === 1;
-}
-
-export async function createPlanActivationContext(input: {
-  planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; activationRequestId: string;
-}): Promise<PlanActivationContext> {
-  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
-  if (!plan || plan.status !== 'ACTIVATING' || plan.manifestHash !== input.manifestHash
-    || plan.activationRequestId !== input.activationRequestId) throw new Error('No matching durable plan activation reservation.');
-  const context: PlanActivationContext = Object.freeze({
-    kind: 'plan_activation', planId: plan.planId, manifestHash: plan.manifestHash,
-    ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
-    activationRequestId: input.activationRequestId,
-  });
-  activationContexts.add(context);
-  return context;
-}
-
-export async function verifyPlanActivationContext(context: PlanActivationContext | undefined, input: {
-  toolName: string; args: Record<string, unknown>; sessionId: string; ownerId: string; tenantId: string | null;
-}): Promise<boolean> {
-  if (!context || !activationContexts.has(context) || input.toolName !== 'activate_plan'
-    || context.ownerId !== input.ownerId || context.tenantId !== input.tenantId || context.sessionId !== input.sessionId
-    || input.args.plan_id !== context.planId || input.args.manifest_hash !== context.manifestHash
-    || input.args.approval_request_id !== context.activationRequestId) return false;
-  const plan = await getPlan(context.planId, context.ownerId, context.tenantId, context.sessionId);
-  return Boolean(plan && plan.status === 'ACTIVATING' && plan.activationRequestId === context.activationRequestId
-    && plan.manifestHash === context.manifestHash);
-}
-
-function actionId(toolName: string, index: number): string {
-  return crypto.createHash('sha256').update(String(index) + ':' + toolName).digest('hex').slice(0, 16);
-}
-
-export async function activatePlan(input: {
-  planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; activationRequestId: string;
-}): Promise<{ plan: PlanRecord; trajectoryState: TrajectoryState }> {
-  await ensureSchema();
-  // Ensure the trajectory table exists before the atomic plan/trajectory transaction.
-  await getTrajectoryState(input.sessionId);
-  const tx = await getClient().transaction('write');
-  const now = Date.now();
-  try {
-    const found = await tx.execute({
-      sql: 'SELECT * FROM agent_plans WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1',
-      args: [input.planId, input.ownerId, input.tenantId, input.sessionId],
-    });
-    if (!found.rows.length) throw new Error('Plan not found in authenticated owner/tenant/session scope.');
-    const plan = rowToPlan(found.rows[0] as Record<string, unknown>);
-    if (plan.status !== 'ACTIVATING' || plan.activationRequestId !== input.activationRequestId
-      || plan.manifestHash !== input.manifestHash) throw new Error('Plan is not in the matching ACTIVATING state.');
-    const existing = await tx.execute({ sql: 'SELECT state_json FROM trajectory_state WHERE session_id = ?', args: [input.sessionId] });
-    if (existing.rows.length) {
-      const previous = JSON.parse(String(existing.rows[0].state_json)) as TrajectoryState;
-      const active = !previous.locked && !previous.inFlight && previous.currentStep < previous.plan.actions.length
-        && (previous.expiresAt === undefined || now < previous.expiresAt);
-      if (active || previous.inFlight || previous.locked) throw new Error('An existing active, in-flight, or locked trajectory prevents plan activation.');
-      await tx.execute({ sql: 'DELETE FROM trajectory_state WHERE session_id = ?', args: [input.sessionId] });
-    }
-    const actions: TrajectoryAction[] = plan.manifest.writes.map((write, index) => ({
-      actionId: actionId('write_file', index), toolName: 'write_file',
-      declaredIntent: 'Approved plan write: ' + write.path, risk: 'write', target: write.path,
-    }));
-    if (plan.manifest.pr) actions.push({
-      actionId: actionId('open_pr', actions.length), toolName: 'open_pr',
-      declaredIntent: 'Open the explicitly approved draft pull request.', risk: 'external', target: plan.manifest.branch,
-    });
-    const trajectoryPlan = createTrajectoryPlan({
-      goal: 'Approved bounded plan ' + plan.planId,
-      authorizedScope: plan.manifest.pr ? ['write_file', 'open_pr'] : ['write_file'],
-      riskCeiling: plan.manifest.pr ? 'external' : 'write',
-      actions,
-    });
-    const state = createTrajectoryState(trajectoryPlan);
-    state.expiresAt = now + EXECUTION_TTL_MS;
-    state.createdAt = now;
-    state.updatedAt = now;
-    state.version = 0;
-    await tx.execute({
-      sql: 'INSERT INTO trajectory_state (session_id, state_json, version, updated_at) VALUES (?, ?, 0, ?)',
-      args: [input.sessionId, JSON.stringify(state), now],
-    });
-    const updated = await tx.execute({
-      sql: "UPDATE agent_plans SET status = 'ACTIVE', trajectory_plan_id = ?, activated_at = ?, expires_at = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND status = 'ACTIVATING' AND activation_request_id = ? AND manifest_hash = ?",
-      args: [trajectoryPlan.planId, now, now + EXECUTION_TTL_MS, now, input.planId, input.activationRequestId, input.manifestHash],
-    });
-    if ((updated.rowsAffected ?? 0) !== 1) throw new Error('Plan activation lost a concurrent state transition.');
-    const reread = await tx.execute({ sql: 'SELECT * FROM agent_plans WHERE plan_id = ?', args: [input.planId] });
-    await tx.commit();
-    return { plan: rowToPlan(reread.rows[0] as Record<string, unknown>), trajectoryState: state };
-  } catch (error) {
-    await tx.rollback().catch(() => undefined);
-    throw error;
-  }
-}
-
-export async function getPlanStatus(input: { planId: string; ownerId: string; tenantId: string; sessionId: string }): Promise<Record<string, unknown>> {
-  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
-  if (!plan) throw new Error('Plan not found in authenticated owner/tenant/session scope.');
-  await ensureSchema();
-  const rows = await getClient().execute({
-    sql: 'SELECT step_index, tool_name, status, expected_before_sha, result_sha256, evidence_json, created_at, completed_at FROM plan_step_reservations WHERE plan_id = ? ORDER BY step_index ASC',
-    args: [plan.planId],
-  });
-  return {
-    plan_id: plan.planId, status: plan.status, manifest_hash: plan.manifestHash,
-    branch: plan.manifest.branch, base: plan.manifest.base,
-    write_count: plan.manifest.writes.length, max_writes: MAX_WRITES, max_files: MAX_FILES,
-    created_at: new Date(plan.createdAt).toISOString(),
-    approval_expires_at: plan.approvalExpiresAt ? new Date(plan.approvalExpiresAt).toISOString() : null,
-    expires_at: plan.expiresAt ? new Date(plan.expiresAt).toISOString() : null,
-    trajectory_plan_id: plan.trajectoryPlanId,
-    steps: rows.rows.map(row => ({
-      index: Number(row.step_index), tool_name: String(row.tool_name), status: String(row.status),
-      expected_before_sha: row.expected_before_sha == null ? null : String(row.expected_before_sha),
-      result_sha256: row.result_sha256 == null ? null : String(row.result_sha256),
-      evidence: row.evidence_json ? JSON.parse(String(row.evidence_json)) : null,
-      created_at: Number(row.created_at), completed_at: row.completed_at == null ? null : Number(row.completed_at),
-    })),
-  };
-}
-
-export async function getPlanForSession(input: { ownerId: string; tenantId: string; sessionId: string }): Promise<PlanRecord | undefined> {
-  await ensureSchema();
-  const result = await getClient().execute({
-    sql: "SELECT * FROM agent_plans WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('ACTIVATING','ACTIVE','SUSPENDED') ORDER BY created_at DESC LIMIT 1",
+    sql: "SELECT plan_id FROM agent_plans WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('ACTIVATING','ACTIVE','SUSPENDED') ORDER BY created_at DESC LIMIT 1",
     args: [input.ownerId, input.tenantId, input.sessionId],
   });
   if (!result.rows.length) return undefined;
-  const plan = rowToPlan(result.rows[0] as Record<string, unknown>);
-  if (plan.status === 'ACTIVE' && plan.expiresAt !== null && Date.now() >= plan.expiresAt) {
-    await getClient().execute({ sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND status = 'ACTIVE' AND expires_at <= ?", args: [Date.now(), plan.planId, Date.now()] });
-    return undefined;
-  }
-  return plan;
+  return getPlan(String(result.rows[0].plan_id), input.ownerId, input.tenantId, input.sessionId);
 }
 
 export async function reservePlanStep(input: {
