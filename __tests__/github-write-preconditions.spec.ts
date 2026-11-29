@@ -47,6 +47,13 @@ describe('GitHub write preconditions', () => {
     });
   });
 
+  it('rejects an empty expected blob SHA instead of silently downgrading to an unconditioned write', () => {
+    expect(evaluateGitHubWritePrecondition(
+      { ok: false, status: 404 },
+      { expectedSha: '' },
+    ).allowed).toBe(false);
+  });
+
   it('rejects contradictory or incomplete preconditions', () => {
     expect(evaluateGitHubWritePrecondition(
       { ok: false, status: 404 },
