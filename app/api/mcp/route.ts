@@ -35,7 +35,7 @@ import { negotiateMcpHandshakeVersion } from '@/lib/mcp_protocol';
 import { resolveAccessToken } from '@/lib/mcp_oauth';
 import { toolAnnotations } from '@/lib/mcp_tool_annotations';
 import { createApprovalRequest, getApprovalRequestStatus, consumeApprovalRequest } from '@/lib/approval_requests';
-import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
+import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, expirePlanActivation, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
@@ -1203,7 +1203,7 @@ async function handlePost(req: Request) {
         }
         const activationPlan = await getPlan(planId, ownerId, tenantId ?? '', sessionId);
         if (!activationPlan || activationPlan.manifestHash !== manifestHash
-          || !['AWAITING_APPROVAL', 'ACTIVATING'].includes(activationPlan.status)) {
+          || !['AWAITING_APPROVAL', 'ACTIVATING', 'ACTIVE'].includes(activationPlan.status)) {
           return mcpToolResult(id, { status: 'denied', reason: 'Plan manifest is not awaiting this activation.' });
         }
         toolArgs.plan_summary = {
@@ -1217,17 +1217,37 @@ async function handlePost(req: Request) {
           toolName: 'activate_plan', args: toolArgs,
         });
         if (approvalState.status === 'approved') {
+          if (activationPlan.status === 'ACTIVE') {
+            return mcpToolResult(id, { status: 'denied', reason: 'Plan is already active but its approval request is not marked used; inspect durable state.' });
+          }
           await beginPlanActivation({
             planId, ownerId, tenantId: tenantId ?? '', sessionId,
             manifestHash, activationRequestId,
           });
         } else if (approvalState.status === 'used') {
-          const existingPlan = await getPlan(planId, ownerId, tenantId ?? '', sessionId);
-          if (!existingPlan || existingPlan.status !== 'ACTIVATING'
-            || existingPlan.activationRequestId !== activationRequestId
-            || existingPlan.manifestHash !== manifestHash) {
+          if (activationPlan.status === 'ACTIVE'
+            && activationPlan.activationRequestId === activationRequestId) {
+            const existingTrajectory = await getTrajectoryState(sessionId);
+            return mcpToolResult(id, {
+              status: 'active', plan_id: planId, manifest_hash: manifestHash,
+              trajectory_plan_id: existingTrajectory?.plan.planId ?? activationPlan.trajectoryPlanId,
+              expires_at: existingTrajectory?.expiresAt ? new Date(existingTrajectory.expiresAt).toISOString() : null,
+              idempotent_activation_retry: true,
+            });
+          }
+          if (activationPlan.status !== 'ACTIVATING'
+            || activationPlan.activationRequestId !== activationRequestId) {
             return mcpToolResult(id, { status: 'denied', reason: 'Used approval is not bound to this durable plan activation checkpoint.' });
           }
+        } else if (approvalState.status === 'denied' || approvalState.status === 'expired') {
+          await expirePlanActivation({
+            planId, ownerId, tenantId: tenantId ?? '', sessionId, activationRequestId,
+          });
+          return mcpToolResult(id, {
+            status: 'expired', approval_status: approvalState.status,
+            reason: approvalState.reason ?? 'The plan approval was denied or expired; draft a new plan.',
+            execution_granted: false,
+          });
         } else {
           return mcpToolResult(id, {
             status: 'approval_required', approval_status: approvalState.status,
