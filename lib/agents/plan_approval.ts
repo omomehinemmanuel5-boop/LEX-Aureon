@@ -178,12 +178,10 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
     folded.set(lower, entry.path);
     entries.set(entry.path, { mode: String(entry.mode ?? ''), type: String(entry.type ?? ''), sha: String(entry.sha ?? '') });
   }
-  const requested = new Set<string>();
+  const seenPaths = new Set<string>();
   for (const write of input.writes) {
     path(write.path);
     const lower = write.path.toLocaleLowerCase('en-US');
-    if (requested.has(lower)) throw new Error('Plan contains duplicate or case-fold-colliding paths.');
-    requested.add(lower);
     const parts = write.path.split('/');
     for (let i = 1; i < parts.length; i += 1) {
       const ancestor = entries.get(parts.slice(0, i).join('/'));
@@ -192,12 +190,17 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
     }
     if (entries.get(write.path)?.mode === '120000') throw new Error('Plan target path is a repository symlink.');
     const live = entries.get(write.path);
-    if (write.op === 'create') {
+    if (seenPaths.has(lower)) {
+      if (write.op !== 'replace' || write.expected_before_sha !== 'previous_step') {
+        throw new Error('Repeated path must derive its expected blob SHA from the previous approved write.');
+      }
+    } else if (write.op === 'create') {
       if (write.expected_before_sha !== null || live) throw new Error('Create requires confirmed absence on the target branch.');
     } else if (!isSha1(write.expected_before_sha) || !live || live.type !== 'blob'
       || live.mode === '120000' || live.sha.toLowerCase() !== write.expected_before_sha.toLowerCase()) {
       throw new Error('Replace requires an exact live Git blob SHA match.');
     }
+    seenPaths.add(lower);
   }
 }
 
