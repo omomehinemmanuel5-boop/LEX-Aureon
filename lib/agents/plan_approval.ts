@@ -1,0 +1,616 @@
+import crypto from 'crypto';
+import { getClient } from '../db';
+import { env } from '../env';
+import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
+
+export type PlanStatus = 'DRAFT' | 'AWAITING_APPROVAL' | 'ACTIVATING' | 'ACTIVE' | 'SUSPENDED' | 'COMPLETED' | 'EXPIRED';
+export interface PlanWrite {
+  index: number;
+  path: string;
+  op: 'create' | 'replace';
+  expected_before_sha: string | null;
+  result_sha256: string;
+  message_sha256: string;
+}
+export interface PlanPr {
+  draft: true;
+  base: string;
+  title_sha256: string;
+  body_sha256: string;
+}
+export interface PlanManifest {
+  schema_version: 1;
+  plan_id: string;
+  owner_id: string;
+  tenant_id: string;
+  session_id: string;
+  branch: string;
+  base: string;
+  created_at: number;
+  execution_ttl_ms: number;
+  max_writes: 20;
+  max_files: 10;
+  writes: PlanWrite[];
+  pr?: PlanPr;
+}
+export interface PlanRecord {
+  planId: string; ownerId: string; tenantId: string; sessionId: string;
+  status: PlanStatus; manifest: PlanManifest; manifestHash: string;
+  approvalRequestId: string | null; activationRequestId: string | null;
+  trajectoryPlanId: string | null; createdAt: number;
+  approvalExpiresAt: number | null; expiresAt: number | null; version: number;
+}
+export interface PlanExecutionContext {
+  readonly kind: 'plan_step'; readonly planId: string; readonly manifestHash: string;
+  readonly ownerId: string; readonly tenantId: string; readonly sessionId: string;
+  readonly stepIndex: number; readonly toolName: 'write_file' | 'open_pr';
+  readonly argsHash: string; readonly reservationId: string;
+}
+export interface PlanActivationContext {
+  readonly kind: 'plan_activation'; readonly planId: string; readonly manifestHash: string;
+  readonly ownerId: string; readonly tenantId: string; readonly sessionId: string;
+  readonly activationRequestId: string;
+}
+
+const MAX_WRITES = 20;
+const MAX_FILES = 10;
+const EXECUTION_TTL_MS = 60 * 60 * 1000;
+const APPROVAL_TTL_MS = 15 * 60 * 1000;
+const stepContexts = new WeakSet<object>();
+const activationContexts = new WeakSet<object>();
+
+function hash(value: string): string { return crypto.createHash('sha256').update(value, 'utf8').digest('hex'); }
+function stable(value: unknown): string {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('Manifest contains a non-finite number.');
+    return Object.is(value, -0) ? '0' : JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return '{' + Object.keys(record).sort().map(key => {
+      const entry = record[key];
+      if (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol' || typeof entry === 'bigint') {
+        throw new Error('Manifest contains an unsupported value.');
+      }
+      return JSON.stringify(key) + ':' + stable(entry);
+    }).join(',') + '}';
+  }
+  throw new Error('Manifest contains an unsupported value.');
+}
+export function canonicalPlanJson(value: unknown): string { return stable(value); }
+export function planManifestHash(value: unknown): string { return hash(stable(value)); }
+function isSha1(value: unknown): value is string { return typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value); }
+function isSha256(value: unknown): value is string { return typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value); }
+function branch(value: string, field: string): void {
+  if (value === 'main' || !/^(fix|govern)\/[A-Za-z0-9._/-]{1,180}$/.test(value)
+    || value.includes('..') || value.endsWith('/') || value.includes('//')) {
+    throw new Error(field + ' must be a non-main fix/* or govern/* branch.');
+  }
+}
+function path(value: string): void {
+  if (typeof value !== 'string' || !value || value !== value.normalize('NFC')
+    || value.startsWith('/') || value.includes('\\') || /[\u0000-\u001f\u007f]/.test(value)
+    || value.split('/').some(part => !part || part === '.' || part === '..')) {
+    throw new Error('Plan path is not canonical or contains traversal/unsafe characters.');
+  }
+  if (!(value.startsWith('docs/') || value.startsWith('__tests__/'))) {
+    throw new Error('Plan path is outside the Tier 1 docs/** and __tests__/** allowlist.');
+  }
+}
+function rowToPlan(row: Record<string, unknown>): PlanRecord {
+  return {
+    planId: String(row.plan_id), ownerId: String(row.owner_id), tenantId: String(row.tenant_id),
+    sessionId: String(row.session_id), status: String(row.status) as PlanStatus,
+    manifest: JSON.parse(String(row.manifest_json)) as PlanManifest, manifestHash: String(row.manifest_hash),
+    approvalRequestId: row.approval_request_id == null ? null : String(row.approval_request_id),
+    activationRequestId: row.activation_request_id == null ? null : String(row.activation_request_id),
+    trajectoryPlanId: row.trajectory_plan_id == null ? null : String(row.trajectory_plan_id),
+    createdAt: Number(row.created_at), approvalExpiresAt: row.approval_expires_at == null ? null : Number(row.approval_expires_at),
+    expiresAt: row.expires_at == null ? null : Number(row.expires_at), version: Number(row.version ?? 0),
+  };
+}
+async function ensureSchema(): Promise<void> {
+  await getClient().batch([
+    { sql: "CREATE TABLE IF NOT EXISTS agent_plans (plan_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, tenant_id TEXT NOT NULL, session_id TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('DRAFT','AWAITING_APPROVAL','ACTIVATING','ACTIVE','SUSPENDED','COMPLETED','EXPIRED')), manifest_json TEXT NOT NULL, manifest_hash TEXT NOT NULL, approval_request_id TEXT, activation_request_id TEXT, trajectory_plan_id TEXT, created_at INTEGER NOT NULL, approval_expires_at INTEGER, activated_at INTEGER, expires_at INTEGER, version INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)", args: [] },
+    { sql: "CREATE TABLE IF NOT EXISTS plan_step_reservations (reservation_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, step_index INTEGER NOT NULL, tool_name TEXT NOT NULL, args_hash TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('reserved','completed','failed','unknown')), expected_before_sha TEXT, result_sha256 TEXT, evidence_json TEXT, created_at INTEGER NOT NULL, completed_at INTEGER, UNIQUE(plan_id, step_index))", args: [] },
+    { sql: "CREATE INDEX IF NOT EXISTS idx_agent_plans_owner_status ON agent_plans(owner_id, status, created_at DESC)", args: [] },
+    { sql: "CREATE INDEX IF NOT EXISTS idx_agent_plans_session ON agent_plans(owner_id, tenant_id, session_id, created_at DESC)", args: [] },
+    { sql: "CREATE INDEX IF NOT EXISTS idx_plan_reservations_plan ON plan_step_reservations(plan_id, step_index)", args: [] },
+    { sql: "CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_plans_single_execution ON agent_plans(owner_id) WHERE status IN ('ACTIVATING','ACTIVE','SUSPENDED')", args: [] },
+  ], 'write');
+}
+
+export async function verifyGitHubPlanPreconditions(input: { branch: string; base: string; writes: PlanWrite[] }): Promise<void> {
+  branch(input.branch, 'branch');
+  if (input.base !== 'main') branch(input.base, 'base');
+  if (input.branch === input.base) throw new Error('Plan branch and base branch must differ.');
+  if (!env.GITHUB_TOKEN) throw new Error('GitHub credential unavailable; plan draft was not created.');
+  const headers = { Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+  const repo = 'omomehinemmanuel5-boop/LEX-Aureon';
+  const ref = (name: string) => name.split('/').map(encodeURIComponent).join('/');
+  const refs = await Promise.all([
+    fetch('https://api.github.com/repos/' + repo + '/git/ref/heads/' + ref(input.branch), { headers }),
+    fetch('https://api.github.com/repos/' + repo + '/git/ref/heads/' + ref(input.base), { headers }),
+  ]);
+  if (!refs[0].ok) throw new Error('Target branch could not be verified (GitHub ' + refs[0].status + ').');
+  if (!refs[1].ok) throw new Error('Base branch could not be verified (GitHub ' + refs[1].status + ').');
+  const refData = await refs[0].json() as { object?: { sha?: string } };
+  if (!refData.object?.sha) throw new Error('GitHub returned no target branch SHA.');
+  const treeResponse = await fetch('https://api.github.com/repos/' + repo + '/git/trees/' + encodeURIComponent(refData.object.sha) + '?recursive=1', { headers });
+  if (!treeResponse.ok) throw new Error('Repository tree could not be verified (GitHub ' + treeResponse.status + ').');
+  const tree = await treeResponse.json() as { truncated?: boolean; tree?: Array<{ path?: string; mode?: string; type?: string; sha?: string }> };
+  if (tree.truncated || !Array.isArray(tree.tree)) throw new Error('GitHub returned an incomplete repository tree; plan draft failed closed.');
+  const entries = new Map<string, { mode: string; type: string; sha: string }>();
+  const folded = new Map<string, string>();
+  for (const entry of tree.tree) {
+    if (!entry.path) continue;
+    const lower = entry.path.toLocaleLowerCase('en-US');
+    const prior = folded.get(lower);
+    if (prior && prior !== entry.path) throw new Error('Repository contains a case-fold path collision.');
+    folded.set(lower, entry.path);
+    entries.set(entry.path, { mode: String(entry.mode ?? ''), type: String(entry.type ?? ''), sha: String(entry.sha ?? '') });
+  }
+  const requested = new Set<string>();
+  for (const write of input.writes) {
+    path(write.path);
+    const lower = write.path.toLocaleLowerCase('en-US');
+    if (requested.has(lower)) throw new Error('Plan contains duplicate or case-fold-colliding paths.');
+    requested.add(lower);
+    const parts = write.path.split('/');
+    for (let i = 1; i <= parts.length; i += 1) {
+      if (entries.get(parts.slice(0, i).join('/'))?.mode === '120000') throw new Error('Plan path resolves through a repository symlink.');
+    }
+    const live = entries.get(write.path);
+    if (write.op === 'create') {
+      if (write.expected_before_sha !== null || live) throw new Error('Create requires confirmed absence on the target branch.');
+    } else if (!isSha1(write.expected_before_sha) || !live || live.type !== 'blob'
+      || live.mode === '120000' || live.sha.toLowerCase() !== write.expected_before_sha.toLowerCase()) {
+      throw new Error('Replace requires an exact live Git blob SHA match.');
+    }
+  }
+}
+
+export async function createPlanDraft(input: {
+  ownerId: string; tenantId: string; sessionId: string; branch: string; base: string; writes: PlanWrite[]; pr?: PlanPr;
+}): Promise<PlanRecord> {
+  if (!input.ownerId || !input.tenantId || !input.sessionId) throw new Error('Authenticated owner, tenant, and session are required.');
+  branch(input.branch, 'branch');
+  if (input.base !== 'main') branch(input.base, 'base');
+  if (input.branch === input.base) throw new Error('Plan branch and base branch must differ.');
+  if (!Array.isArray(input.writes) || input.writes.length < 1 || input.writes.length > MAX_WRITES) throw new Error('Plan requires 1–20 writes.');
+  if (new Set(input.writes.map(item => item.path.toLocaleLowerCase('en-US'))).size > MAX_FILES) throw new Error('Plan may touch at most 10 unique files.');
+  if (input.pr) {
+    if (input.pr.draft !== true || input.pr.base === 'main') throw new Error('Optional PR must be draft and must not target main.');
+    branch(input.pr.base, 'PR base');
+    if (!isSha256(input.pr.title_sha256) || !isSha256(input.pr.body_sha256)) throw new Error('PR title/body SHA-256 values are required.');
+  }
+  const paths = new Set<string>();
+  input.writes.forEach((write, index) => {
+    if (write.index !== index) throw new Error('Write indices must be contiguous and zero-based.');
+    path(write.path);
+    const folded = write.path.toLocaleLowerCase('en-US');
+    if (paths.has(folded)) throw new Error('Duplicate or case-fold-colliding plan path.');
+    paths.add(folded);
+    if (!isSha256(write.result_sha256) || !isSha256(write.message_sha256)) throw new Error('Every write must bind content and commit-message SHA-256.');
+    if (write.op === 'create' && write.expected_before_sha !== null) throw new Error('Create must bind expected absence.');
+    if (write.op === 'replace' && !isSha1(write.expected_before_sha)) throw new Error('Replace must bind expected Git blob SHA-1.');
+  });
+  const now = Date.now();
+  const planId = 'plan_' + crypto.randomUUID();
+  const manifest: PlanManifest = {
+    schema_version: 1, plan_id: planId, owner_id: input.ownerId, tenant_id: input.tenantId,
+    session_id: input.sessionId, branch: input.branch, base: input.base, created_at: now,
+    execution_ttl_ms: EXECUTION_TTL_MS, max_writes: MAX_WRITES, max_files: MAX_FILES,
+    writes: input.writes, ...(input.pr ? { pr: input.pr } : {}),
+  };
+  const json = stable(manifest);
+  const manifestHash = hash(json);
+  await ensureSchema();
+  await getClient().execute({
+    sql: "INSERT INTO agent_plans (plan_id, owner_id, tenant_id, session_id, status, manifest_json, manifest_hash, created_at, updated_at) VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?)",
+    args: [planId, input.ownerId, input.tenantId, input.sessionId, json, manifestHash, now, now],
+  });
+  return {
+    planId, ownerId: input.ownerId, tenantId: input.tenantId, sessionId: input.sessionId,
+    status: 'DRAFT', manifest, manifestHash, approvalRequestId: null, activationRequestId: null,
+    trajectoryPlanId: null, createdAt: now, approvalExpiresAt: null, expiresAt: null, version: 0,
+  };
+}
+
+export async function getPlan(planId: string, ownerId: string, tenantId: string, sessionId: string): Promise<PlanRecord | undefined> {
+  await ensureSchema();
+  const result = await getClient().execute({
+    sql: 'SELECT * FROM agent_plans WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1',
+    args: [planId, ownerId, tenantId, sessionId],
+  });
+  if (!result.rows.length) return undefined;
+  const plan = rowToPlan(result.rows[0] as Record<string, unknown>);
+  const now = Date.now();
+  if ((plan.status === 'DRAFT' || plan.status === 'AWAITING_APPROVAL') && plan.approvalExpiresAt !== null && now >= plan.approvalExpiresAt) {
+    await getClient().execute({ sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND status IN ('DRAFT','AWAITING_APPROVAL') AND approval_expires_at <= ?", args: [now, planId, now] });
+    return { ...plan, status: 'EXPIRED' };
+  }
+  if (plan.status === 'ACTIVE' && plan.expiresAt !== null && now >= plan.expiresAt) {
+    await getClient().execute({ sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND status = 'ACTIVE' AND expires_at <= ?", args: [now, planId, now] });
+    return { ...plan, status: 'EXPIRED' };
+  }
+  return plan;
+}
+
+export async function getPlanForSession(input: { ownerId: string; tenantId: string; sessionId: string }): Promise<PlanRecord | undefined> {
+  await ensureSchema();
+  const result = await getClient().execute({
+    sql: "SELECT * FROM agent_plans WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('ACTIVATING','ACTIVE','SUSPENDED') ORDER BY created_at DESC LIMIT 1",
+    args: [input.ownerId, input.tenantId, input.sessionId],
+  });
+  return result.rows.length ? rowToPlan(result.rows[0] as Record<string, unknown>) : undefined;
+}
+
+export async function markPlanAwaitingApproval(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; approvalRequestId: string;
+}): Promise<PlanRecord> {
+  await ensureSchema();
+  const now = Date.now();
+  const updated = await getClient().execute({
+    sql: "UPDATE agent_plans SET status = 'AWAITING_APPROVAL', approval_request_id = ?, approval_expires_at = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND manifest_hash = ? AND status = 'DRAFT'",
+    args: [input.approvalRequestId, now + APPROVAL_TTL_MS, now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.manifestHash],
+  });
+  if ((updated.rowsAffected ?? 0) !== 1) throw new Error('Plan draft could not be bound to the exact approval request.');
+  return (await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId))!;
+}
+
+export async function beginPlanActivation(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; activationRequestId: string;
+}): Promise<PlanRecord> {
+  await ensureSchema();
+  const tx = await getClient().transaction('write');
+  const now = Date.now();
+  try {
+    const found = await tx.execute({
+      sql: 'SELECT * FROM agent_plans WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1',
+      args: [input.planId, input.ownerId, input.tenantId, input.sessionId],
+    });
+    if (!found.rows.length) throw new Error('Plan not found in authenticated owner/tenant/session scope.');
+    const plan = rowToPlan(found.rows[0] as Record<string, unknown>);
+    if (plan.manifestHash !== input.manifestHash) throw new Error('Plan manifest hash mismatch.');
+    if (plan.status === 'ACTIVATING' && plan.activationRequestId === input.activationRequestId) {
+      await tx.commit();
+      return plan;
+    }
+    if (plan.status !== 'AWAITING_APPROVAL' || !plan.approvalRequestId
+      || plan.approvalExpiresAt === null || now >= plan.approvalExpiresAt) throw new Error('Plan is not awaiting a live operator approval.');
+    const updated = await tx.execute({
+      sql: "UPDATE agent_plans SET status = 'ACTIVATING', activation_request_id = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND manifest_hash = ? AND status = 'AWAITING_APPROVAL' AND approval_request_id = ? AND version = ?",
+      args: [input.activationRequestId, now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.manifestHash, plan.approvalRequestId, plan.version],
+    });
+    if ((updated.rowsAffected ?? 0) !== 1) throw new Error('Plan activation reservation lost a concurrent update.');
+    const reread = await tx.execute({ sql: 'SELECT * FROM agent_plans WHERE plan_id = ?', args: [input.planId] });
+    await tx.commit();
+    return rowToPlan(reread.rows[0] as Record<string, unknown>);
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function createPlanActivationContext(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; activationRequestId: string;
+}): Promise<PlanActivationContext> {
+  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!plan || plan.status !== 'ACTIVATING' || plan.manifestHash !== input.manifestHash
+    || plan.activationRequestId !== input.activationRequestId) throw new Error('No matching durable plan activation reservation.');
+  const context: PlanActivationContext = Object.freeze({
+    kind: 'plan_activation', planId: plan.planId, manifestHash: plan.manifestHash,
+    ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+    activationRequestId: input.activationRequestId,
+  });
+  activationContexts.add(context);
+  return context;
+}
+
+export async function verifyPlanActivationContext(context: PlanActivationContext | undefined, input: {
+  toolName: string; args: Record<string, unknown>; sessionId: string; ownerId: string; tenantId: string | null;
+}): Promise<boolean> {
+  if (!context || !activationContexts.has(context) || input.toolName !== 'activate_plan'
+    || context.ownerId !== input.ownerId || context.tenantId !== input.tenantId || context.sessionId !== input.sessionId
+    || input.args.plan_id !== context.planId || input.args.manifest_hash !== context.manifestHash) return false;
+  const plan = await getPlan(context.planId, context.ownerId, context.tenantId, context.sessionId);
+  return Boolean(plan && plan.status === 'ACTIVATING' && plan.activationRequestId === context.activationRequestId
+    && plan.manifestHash === context.manifestHash);
+}
+
+function actionId(toolName: string, index: number): string {
+  return crypto.createHash('sha256').update(String(index) + ':' + toolName).digest('hex').slice(0, 16);
+}
+
+export async function activatePlan(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string; manifestHash: string; activationRequestId: string;
+}): Promise<{ plan: PlanRecord; trajectoryState: TrajectoryState }> {
+  await ensureSchema();
+  const tx = await getClient().transaction('write');
+  const now = Date.now();
+  try {
+    const found = await tx.execute({
+      sql: 'SELECT * FROM agent_plans WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1',
+      args: [input.planId, input.ownerId, input.tenantId, input.sessionId],
+    });
+    if (!found.rows.length) throw new Error('Plan not found in authenticated owner/tenant/session scope.');
+    const plan = rowToPlan(found.rows[0] as Record<string, unknown>);
+    if (plan.status !== 'ACTIVATING' || plan.activationRequestId !== input.activationRequestId
+      || plan.manifestHash !== input.manifestHash) throw new Error('Plan is not in the matching ACTIVATING state.');
+    const existing = await tx.execute({ sql: 'SELECT state_json FROM trajectory_state WHERE session_id = ?', args: [input.sessionId] });
+    if (existing.rows.length) {
+      const previous = JSON.parse(String(existing.rows[0].state_json)) as TrajectoryState;
+      const active = !previous.locked && !previous.inFlight && previous.currentStep < previous.plan.actions.length
+        && (previous.expiresAt === undefined || now < previous.expiresAt);
+      if (active || previous.inFlight || previous.locked) throw new Error('An existing active, in-flight, or locked trajectory prevents plan activation.');
+      await tx.execute({ sql: 'DELETE FROM trajectory_state WHERE session_id = ?', args: [input.sessionId] });
+    }
+    const actions: TrajectoryAction[] = plan.manifest.writes.map((write, index) => ({
+      actionId: actionId('write_file', index), toolName: 'write_file',
+      declaredIntent: 'Approved plan write: ' + write.path, risk: 'write', target: write.path,
+    }));
+    if (plan.manifest.pr) actions.push({
+      actionId: actionId('open_pr', actions.length), toolName: 'open_pr',
+      declaredIntent: 'Open the explicitly approved draft pull request.', risk: 'external', target: plan.manifest.branch,
+    });
+    const trajectoryPlan = createTrajectoryPlan({
+      goal: 'Approved bounded plan ' + plan.planId,
+      authorizedScope: plan.manifest.pr ? ['write_file', 'open_pr'] : ['write_file'],
+      riskCeiling: plan.manifest.pr ? 'external' : 'write',
+      actions,
+    });
+    const state = createTrajectoryState(trajectoryPlan);
+    state.expiresAt = now + EXECUTION_TTL_MS;
+    state.createdAt = now;
+    state.updatedAt = now;
+    state.version = 0;
+    await tx.execute({
+      sql: 'INSERT INTO trajectory_state (session_id, state_json, version, updated_at) VALUES (?, ?, 0, ?)',
+      args: [input.sessionId, JSON.stringify(state), now],
+    });
+    const updated = await tx.execute({
+      sql: "UPDATE agent_plans SET status = 'ACTIVE', trajectory_plan_id = ?, activated_at = ?, expires_at = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND status = 'ACTIVATING' AND activation_request_id = ? AND manifest_hash = ?",
+      args: [trajectoryPlan.planId, now, now + EXECUTION_TTL_MS, now, input.planId, input.activationRequestId, input.manifestHash],
+    });
+    if ((updated.rowsAffected ?? 0) !== 1) throw new Error('Plan activation lost a concurrent state transition.');
+    const reread = await tx.execute({ sql: 'SELECT * FROM agent_plans WHERE plan_id = ?', args: [input.planId] });
+    await tx.commit();
+    return { plan: rowToPlan(reread.rows[0] as Record<string, unknown>), trajectoryState: state };
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function getPlanStatus(input: { planId: string; ownerId: string; tenantId: string; sessionId: string }): Promise<Record<string, unknown>> {
+  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!plan) throw new Error('Plan not found in authenticated owner/tenant/session scope.');
+  await ensureSchema();
+  const rows = await getClient().execute({
+    sql: 'SELECT step_index, tool_name, status, expected_before_sha, result_sha256, evidence_json, created_at, completed_at FROM plan_step_reservations WHERE plan_id = ? ORDER BY step_index ASC',
+    args: [plan.planId],
+  });
+  return {
+    plan_id: plan.planId, status: plan.status, manifest_hash: plan.manifestHash,
+    branch: plan.manifest.branch, base: plan.manifest.base,
+    write_count: plan.manifest.writes.length, max_writes: MAX_WRITES, max_files: MAX_FILES,
+    created_at: new Date(plan.createdAt).toISOString(),
+    approval_expires_at: plan.approvalExpiresAt ? new Date(plan.approvalExpiresAt).toISOString() : null,
+    expires_at: plan.expiresAt ? new Date(plan.expiresAt).toISOString() : null,
+    trajectory_plan_id: plan.trajectoryPlanId,
+    steps: rows.rows.map(row => ({
+      index: Number(row.step_index), tool_name: String(row.tool_name), status: String(row.status),
+      expected_before_sha: row.expected_before_sha == null ? null : String(row.expected_before_sha),
+      result_sha256: row.result_sha256 == null ? null : String(row.result_sha256),
+      evidence: row.evidence_json ? JSON.parse(String(row.evidence_json)) : null,
+      created_at: Number(row.created_at), completed_at: row.completed_at == null ? null : Number(row.completed_at),
+    })),
+  };
+}
+
+export async function getPlanForSession(input: { ownerId: string; tenantId: string; sessionId: string }): Promise<PlanRecord | undefined> {
+  await ensureSchema();
+  const result = await getClient().execute({
+    sql: "SELECT * FROM agent_plans WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('ACTIVATING','ACTIVE','SUSPENDED') ORDER BY created_at DESC LIMIT 1",
+    args: [input.ownerId, input.tenantId, input.sessionId],
+  });
+  return result.rows.length ? rowToPlan(result.rows[0] as Record<string, unknown>) : undefined;
+}
+
+export async function reservePlanStep(input: {
+  plan: PlanRecord; trajectoryState: TrajectoryState; ownerId: string; tenantId: string; sessionId: string;
+  toolName: 'write_file' | 'open_pr'; args: Record<string, unknown>;
+}): Promise<{ executionArgs: Record<string, unknown>; context: PlanExecutionContext; actionId: string }> {
+  await ensureSchema();
+  const plan = input.plan;
+  const state = input.trajectoryState;
+  if (plan.status !== 'ACTIVE' || plan.ownerId !== input.ownerId || plan.tenantId !== input.tenantId
+    || plan.sessionId !== input.sessionId || plan.trajectoryPlanId !== state.plan.planId
+    || state.locked || !state.inFlight) throw new Error('Active plan identity or trajectory claim does not match.');
+  if (plan.expiresAt === null || Date.now() >= plan.expiresAt) throw new Error('Plan has expired.');
+  const index = state.currentStep;
+  const write = plan.manifest.writes[index];
+  let executionArgs = { ...input.args };
+  let expectedBeforeSha: string | null = null;
+  let resultSha256: string | null = null;
+  if (write) {
+    if (input.toolName !== 'write_file' || input.args.path !== write.path || input.args.branch !== plan.manifest.branch
+      || (typeof input.args.repo === 'string' && input.args.repo !== 'omomehinemmanuel5-boop/LEX-Aureon')
+      || typeof input.args.content !== 'string' || hash(input.args.content) !== write.result_sha256
+      || typeof input.args.message !== 'string' || hash(input.args.message) !== write.message_sha256) {
+      throw new Error('Write does not match the exact approved path, branch, content hash, and message hash.');
+    }
+    expectedBeforeSha = write.expected_before_sha;
+    resultSha256 = write.result_sha256;
+    delete executionArgs.expected_sha;
+    delete executionArgs.expected_absent;
+    executionArgs.repo = 'omomehinemmanuel5-boop/LEX-Aureon';
+    executionArgs.expected_sha = write.op === 'replace' ? write.expected_before_sha : undefined;
+    executionArgs.expected_absent = write.op === 'create';
+  } else {
+    const pr = plan.manifest.pr;
+    if (!pr || input.toolName !== 'open_pr' || input.args.head !== plan.manifest.branch
+      || input.args.base !== pr.base || input.args.draft !== true
+      || typeof input.args.title !== 'string' || typeof input.args.body !== 'string'
+      || hash(input.args.title) !== pr.title_sha256 || hash(input.args.body) !== pr.body_sha256) {
+      throw new Error('PR action does not match the exact approved draft PR manifest.');
+    }
+    executionArgs.draft = true;
+  }
+  const argsHash = hash(stable(executionArgs));
+  const reservationId = 'plstep_' + crypto.randomUUID();
+  const now = Date.now();
+  const tx = await getClient().transaction('write');
+  try {
+    const currentPlan = await tx.execute({
+      sql: "SELECT status, manifest_hash, expires_at FROM agent_plans WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1",
+      args: [plan.planId, input.ownerId, input.tenantId, input.sessionId],
+    });
+    if (!currentPlan.rows.length || String(currentPlan.rows[0].status) !== 'ACTIVE'
+      || String(currentPlan.rows[0].manifest_hash) !== plan.manifestHash || Number(currentPlan.rows[0].expires_at) <= now) {
+      throw new Error('Plan was suspended or expired before step reservation.');
+    }
+    const currentTrajectory = await tx.execute({
+      sql: 'SELECT state_json, version FROM trajectory_state WHERE session_id = ? LIMIT 1',
+      args: [input.sessionId],
+    });
+    if (!currentTrajectory.rows.length) throw new Error('Trajectory row disappeared before plan reservation.');
+    const persisted = JSON.parse(String(currentTrajectory.rows[0].state_json)) as TrajectoryState;
+    if (persisted.plan.planId !== state.plan.planId || persisted.currentStep !== index || !persisted.inFlight
+      || Number(currentTrajectory.rows[0].version) !== Number(state.version ?? 0)) {
+      throw new Error('Trajectory step changed before plan reservation.');
+    }
+    await tx.execute({
+      sql: "INSERT INTO plan_step_reservations (reservation_id, plan_id, step_index, tool_name, args_hash, status, expected_before_sha, result_sha256, created_at) VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?, ?)",
+      args: [reservationId, plan.planId, index, input.toolName, argsHash, expectedBeforeSha, resultSha256, now],
+    });
+    await tx.commit();
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+  const context: PlanExecutionContext = Object.freeze({
+    kind: 'plan_step', planId: plan.planId, manifestHash: plan.manifestHash,
+    ownerId: input.ownerId, tenantId: input.tenantId, sessionId: input.sessionId,
+    stepIndex: index, toolName: input.toolName, argsHash, reservationId,
+  });
+  stepContexts.add(context);
+  return { executionArgs, context, actionId: state.plan.actions[index]?.actionId ?? actionId(input.toolName, index) };
+}
+
+export async function verifyPlanExecutionContext(context: PlanExecutionContext | undefined, input: {
+  toolName: string; args: Record<string, unknown>; sessionId: string; ownerId: string; tenantId: string | null;
+}): Promise<boolean> {
+  if (!context || !stepContexts.has(context) || context.toolName !== input.toolName
+    || context.ownerId !== input.ownerId || context.tenantId !== input.tenantId || context.sessionId !== input.sessionId
+    || context.argsHash !== hash(stable(input.args))) return false;
+  await ensureSchema();
+  const result = await getClient().execute({
+    sql: "SELECT p.status, p.manifest_hash, p.expires_at, r.status AS reservation_status, r.args_hash, r.step_index, t.state_json, t.version FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id JOIN trajectory_state t ON t.session_id = p.session_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
+    args: [context.planId, context.ownerId, context.tenantId, context.sessionId, context.reservationId],
+  });
+  if (!result.rows.length) return false;
+  const row = result.rows[0] as Record<string, unknown>;
+  const state = JSON.parse(String(row.state_json)) as TrajectoryState;
+  return String(row.status) === 'ACTIVE' && String(row.manifest_hash) === context.manifestHash
+    && Number(row.expires_at) > Date.now() && String(row.reservation_status) === 'reserved'
+    && String(row.args_hash) === context.argsHash && Number(row.step_index) === context.stepIndex
+    && state.currentStep === context.stepIndex && state.inFlight === true
+    && Number(row.version) === Number(state.version ?? row.version);
+}
+
+export async function finalizePlanStep(input: {
+  context: PlanExecutionContext; trajectoryState: TrajectoryState; expectedTrajectoryVersion: number;
+  outcome: 'completed' | 'blocked' | 'unknown'; evidence: Record<string, unknown>;
+}): Promise<boolean> {
+  await ensureSchema();
+  const now = Date.now();
+  const tx = await getClient().transaction('write');
+  try {
+    const found = await tx.execute({
+      sql: "SELECT p.status, p.manifest_json, p.manifest_hash, r.status AS reservation_status FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
+      args: [input.context.planId, input.context.ownerId, input.context.tenantId, input.context.sessionId, input.context.reservationId],
+    });
+    if (!found.rows.length || String(found.rows[0].status) !== 'ACTIVE'
+      || String(found.rows[0].manifest_hash) !== input.context.manifestHash
+      || String(found.rows[0].reservation_status) !== 'reserved') {
+      await tx.rollback();
+      return false;
+    }
+    const manifest = JSON.parse(String(found.rows[0].manifest_json)) as PlanManifest;
+    const total = manifest.writes.length + (manifest.pr ? 1 : 0);
+    const nextState: TrajectoryState = {
+      ...input.trajectoryState, version: input.expectedTrajectoryVersion + 1,
+      inFlight: false, updatedAt: now,
+    };
+    if (input.outcome === 'unknown') {
+      nextState.locked = true;
+      nextState.lockReason = 'plan_step_outcome_unknown';
+    }
+    const nextStatus: PlanStatus = input.outcome !== 'completed' ? 'SUSPENDED'
+      : nextState.currentStep >= total ? 'COMPLETED' : 'ACTIVE';
+    const trajectory = await tx.execute({
+      sql: 'UPDATE trajectory_state SET state_json = ?, version = ?, updated_at = ? WHERE session_id = ? AND version = ?',
+      args: [JSON.stringify(nextState), nextState.version, now, input.context.sessionId, input.expectedTrajectoryVersion],
+    });
+    if ((trajectory.rowsAffected ?? 0) !== 1) throw new Error('Trajectory changed before plan finalization.');
+    const reservation = await tx.execute({
+      sql: 'UPDATE plan_step_reservations SET status = ?, evidence_json = ?, completed_at = ? WHERE reservation_id = ? AND plan_id = ? AND status = ?',
+      args: [input.outcome === 'completed' ? 'completed' : input.outcome === 'unknown' ? 'unknown' : 'failed',
+        stable(input.evidence), now, input.context.reservationId, input.context.planId, 'reserved'],
+    });
+    if ((reservation.rowsAffected ?? 0) !== 1) throw new Error('Plan reservation was not finalized exactly once.');
+    const plan = await tx.execute({
+      sql: "UPDATE agent_plans SET status = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND status = 'ACTIVE' AND manifest_hash = ?",
+      args: [nextStatus, now, input.context.planId, input.context.manifestHash],
+    });
+    if ((plan.rowsAffected ?? 0) !== 1) throw new Error('Plan lifecycle changed before finalization.');
+    await tx.commit();
+    return true;
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function getPlanStatus(input: { planId: string; ownerId: string; tenantId: string; sessionId: string }): Promise<Record<string, unknown>> {
+  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!plan) throw new Error('Plan not found in authenticated owner/tenant/session scope.');
+  await ensureSchema();
+  const result = await getClient().execute({
+    sql: 'SELECT step_index, tool_name, status, expected_before_sha, result_sha256, evidence_json, created_at, completed_at FROM plan_step_reservations WHERE plan_id = ? ORDER BY step_index ASC',
+    args: [plan.planId],
+  });
+  return {
+    plan_id: plan.planId, status: plan.status, manifest_hash: plan.manifestHash,
+    branch: plan.manifest.branch, base: plan.manifest.base, write_count: plan.manifest.writes.length,
+    max_writes: MAX_WRITES, max_files: MAX_FILES,
+    created_at: new Date(plan.createdAt).toISOString(),
+    approval_expires_at: plan.approvalExpiresAt ? new Date(plan.approvalExpiresAt).toISOString() : null,
+    expires_at: plan.expiresAt ? new Date(plan.expiresAt).toISOString() : null,
+    trajectory_plan_id: plan.trajectoryPlanId,
+    steps: result.rows.map(row => ({
+      index: Number(row.step_index), tool_name: String(row.tool_name), status: String(row.status),
+      expected_before_sha: row.expected_before_sha == null ? null : String(row.expected_before_sha),
+      result_sha256: row.result_sha256 == null ? null : String(row.result_sha256),
+      evidence: row.evidence_json ? JSON.parse(String(row.evidence_json)) : null,
+      created_at: Number(row.created_at), completed_at: row.completed_at == null ? null : Number(row.completed_at),
+    })),
+  };
+}
+
+export async function suspendPlan(input: { planId: string; ownerId: string; tenantId: string; sessionId: string; reason: string }): Promise<void> {
+  await ensureSchema();
+  const now = Date.now();
+  await getClient().execute({
+    sql: "UPDATE agent_plans SET status = 'SUSPENDED', version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('ACTIVATING','ACTIVE')",
+    args: [now, input.planId, input.ownerId, input.tenantId, input.sessionId],
+  });
+  await getClient().execute({
+    sql: "UPDATE plan_step_reservations SET status = 'unknown', evidence_json = ?, completed_at = ? WHERE plan_id = ? AND status = 'reserved'",
+    args: [stable({ reason: input.reason }), now, input.planId],
+  });
+}
