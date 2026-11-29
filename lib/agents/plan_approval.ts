@@ -718,6 +718,43 @@ function validCanonicalMeasurement(value: unknown): value is { C: number; R: num
   return Math.abs(c + r + s - 1) <= 0.02 && Math.abs(m - Math.min(c, r, s)) <= 0.02;
 }
 
+async function retireFailedPlan(input: {
+  plan: PlanRecord; state: TrajectoryState; reservationId: string; stepIndex: number; reason: string;
+}): Promise<Record<string, unknown>> {
+  const now = Date.now();
+  const tx = await getClient().transaction('write');
+  try {
+    const deleted = await tx.execute({
+      sql: 'DELETE FROM trajectory_state WHERE session_id = ? AND version = ?',
+      args: [input.plan.sessionId, input.state.version ?? 0],
+    });
+    if ((deleted.rowsAffected ?? 0) !== 1) throw new Error('Failed plan trajectory could not be retired safely.');
+    const reservation = await tx.execute({
+      sql: "UPDATE plan_step_reservations SET evidence_json = ?, completed_at = ? WHERE reservation_id = ? AND plan_id = ? AND status = 'failed'",
+      args: [stable({ status: 'failed_step_retired', reason: input.reason, operator_reconciled_at: now }), now, input.reservationId, input.plan.planId],
+    });
+    if ((reservation.rowsAffected ?? 0) !== 1) throw new Error('Failed plan step evidence could not be closed.');
+    const plan = await tx.execute({
+      sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND manifest_hash = ? AND status = 'SUSPENDED'",
+      args: [now, input.plan.planId, input.plan.manifestHash],
+    });
+    if ((plan.rowsAffected ?? 0) !== 1) throw new Error('Suspended plan could not be retired.');
+    await tx.commit();
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+  return {
+    status: 'retired_failed_step',
+    plan_id: input.plan.planId,
+    plan_status: 'EXPIRED',
+    step_index: input.stepIndex,
+    trajectory_cleared: true,
+    reason: input.reason,
+    next_step: 'The failed plan was closed without replay. Draft a new plan for remaining work.',
+  };
+}
+
 async function closeUnappliedPlanStep(input: {
   plan: PlanRecord; state: TrajectoryState; reservationId: string; stepIndex: number; reason: string;
 }): Promise<Record<string, unknown>> {
@@ -791,24 +828,36 @@ export async function reconcilePlan(input: {
     throw new Error('Only an active or suspended plan with a durable trajectory link can be reconciled.');
   }
   const state = await getTrajectoryState(input.sessionId);
-  if (!state || state.plan.planId !== plan.trajectoryPlanId || state.currentStep !== input.stepIndex
-    || (!state.inFlight && !state.locked)) {
-    throw new Error('Reconciliation requires the exact in-flight or locked current trajectory step.');
-  }
-  if (state.locked && !['external_side_effect_outcome_unknown', 'plan_step_outcome_unknown', 'execution_unknown_after_deadline'].includes(String(state.lockReason))) {
-    throw new Error('This trajectory lock is not an unknown external side effect and cannot be cleared by plan reconciliation.');
-  }
-  if (!state.updatedAt || Date.now() - state.updatedAt < 30_000) {
-    throw new Error('Wait at least 30 seconds after the last trajectory checkpoint before reconciling.');
+  if (!state || state.plan.planId !== plan.trajectoryPlanId) {
+    throw new Error('The plan trajectory checkpoint is missing or belongs to another plan.');
   }
   const reservationResult = await getClient().execute({
     sql: "SELECT reservation_id, status, evidence_json, result_sha256 FROM plan_step_reservations WHERE plan_id = ? AND step_index = ? LIMIT 1",
     args: [plan.planId, input.stepIndex],
   });
-  if (!reservationResult.rows.length) throw new Error('No durable reservation exists for this trajectory step.');
+  if (!reservationResult.rows.length) throw new Error('No durable reservation exists for this plan step.');
   const reservation = reservationResult.rows[0] as Record<string, unknown>;
-  if (!['reserved', 'unknown'].includes(String(reservation.status))) {
-    throw new Error('Only an unresolved reserved/unknown plan step can be reconciled.');
+  const reservationStatus = String(reservation.status);
+  if (!state.updatedAt || Date.now() - state.updatedAt < 30_000) {
+    throw new Error('Wait at least 30 seconds after the last trajectory checkpoint before reconciling.');
+  }
+  if (reservationStatus === 'failed') {
+    if (plan.status !== 'SUSPENDED' || ![input.stepIndex, input.stepIndex + 1].includes(state.currentStep)
+      || (state.locked && state.lockReason !== 'plan_step_failed_after_dispatch')
+      || state.inFlight) {
+      throw new Error('Failed-step retirement requires the exact suspended plan cursor and no in-flight execution.');
+    }
+    return retireFailedPlan({
+      plan, state, reservationId: String(reservation.reservation_id), stepIndex: input.stepIndex,
+      reason: 'Operator closed a known failed step; no retry or cursor advancement was performed.',
+    });
+  }
+  if (!['reserved', 'unknown'].includes(reservationStatus)
+    || state.currentStep !== input.stepIndex || (!state.inFlight && !state.locked)) {
+    throw new Error('Reconciliation requires the exact unresolved in-flight or locked current trajectory step.');
+  }
+  if (state.locked && !['external_side_effect_outcome_unknown', 'plan_step_outcome_unknown', 'execution_unknown_after_deadline'].includes(String(state.lockReason))) {
+    throw new Error('This trajectory lock is not an unknown external side effect and cannot be cleared by plan reconciliation.');
   }
   let priorEvidence: Record<string, unknown> = {};
   try { priorEvidence = reservation.evidence_json ? JSON.parse(String(reservation.evidence_json)) as Record<string, unknown> : {}; } catch { priorEvidence = {}; }
