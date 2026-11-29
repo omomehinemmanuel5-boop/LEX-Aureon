@@ -40,7 +40,8 @@ describe('authenticated owner approval page', () => {
     const html = await response.text();
     expect(response.status).toBe(200);
     expect(html).toContain('Owner sign-in required');
-    expect(html).toContain('/keys');
+    expect(html).toContain('/keys?return_to=');
+    expect(html).toContain('The link alone cannot approve or deny an action.');
     expect(html).not.toContain('write_file');
     expect(mocks.getApprovalRequestForLink).not.toHaveBeenCalled();
   });
