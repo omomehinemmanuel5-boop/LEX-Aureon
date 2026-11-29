@@ -81,7 +81,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     const draft = await createPlanDraft({
       ownerId, tenantId, sessionId,
       branch: 'fix/plan-runtime',
-      base: 'main',
+      base: 'main', branchHeadSha: 'e'.repeat(40), baseHeadSha: 'f'.repeat(40),
       writes: [write, secondWrite],
     });
     expect(draft.status).toBe('DRAFT');
@@ -251,7 +251,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     const draft = await createPlanDraft({
       ownerId, tenantId, sessionId,
       branch: 'fix/plan-cancel',
-      base: 'main',
+      base: 'main', branchHeadSha: 'e'.repeat(40), baseHeadSha: 'f'.repeat(40),
       writes: [write],
     });
     await markPlanAwaitingApproval({
@@ -300,7 +300,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     const draft = await createPlanDraft({
       ownerId, tenantId, sessionId,
       branch: 'fix/plan-reconcile',
-      base: 'main',
+      base: 'main', branchHeadSha: 'e'.repeat(40), baseHeadSha: 'f'.repeat(40),
       writes: [write],
     });
     await markPlanAwaitingApproval({
