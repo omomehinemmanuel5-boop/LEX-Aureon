@@ -942,7 +942,7 @@ export async function reconcilePlan(input: {
     const matches = pullRequests.filter(pr =>
       pr.draft === true && pr.head?.ref === plan.manifest.branch && pr.base?.ref === prManifest.base
       && typeof pr.title === 'string' && hash(pr.title) === prManifest.title_sha256
-      && typeof pr.body === 'string' && hash(pr.body) === prManifest.body_sha256
+      && hash(typeof pr.body === 'string' ? pr.body : '') === prManifest.body_sha256
       && Number.isInteger(pr.number) && typeof pr.html_url === 'string' && isSha1(pr.head?.sha),
     );
     if (matches.length === 0 && pullRequests.length === 0) {
