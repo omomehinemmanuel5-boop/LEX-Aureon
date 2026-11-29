@@ -1292,7 +1292,8 @@ export async function simulate_agent_plan(input: {
   const warnings: string[] = [];
   const trajectory: Array<Record<string, unknown>> = [];
   let highest: typeof riskOrder[number] = 'read';
-  let state = { C: 1 / 3, R: 1 / 3, S: 1 / 3 };
+  const simulationInitialState = { C: 1 / 3, R: 1 / 3, S: 1 / 3 };
+  let state = { ...simulationInitialState };
   const nStableInput = Number(input.recovery_evidence?.n_stable ?? 0);
   const sigmaInput = Number(input.recovery_evidence?.sigma_viol ?? 0);
   let hypotheticalEvidence = {
@@ -1378,6 +1379,8 @@ export async function simulate_agent_plan(input: {
     const recoveryAfter = deriveRecoveryState(after.M, hypotheticalEvidence);
 
     trajectory.push({
+      state_source: 'hypothetical_simulation',
+      recovery_state_scope: 'hypothetical_only',
       step: index + 1, tool_name: tool || null, capability, risk: mappedRisk,
       policy_decision: policyDecision, capability_allowed: capabilityAllowed,
       C_before: before.C, R_before: before.R, S_before: before.S, M_before: before.M,
@@ -1400,6 +1403,20 @@ export async function simulate_agent_plan(input: {
 
   return JSON.stringify({
     governance_mode: 'simulate',
+    simulation_context: {
+      state_source: 'synthetic_neutral_baseline',
+      canonical_state_read: false,
+      canonical_state_fingerprint: null,
+      canonical_recovery_state_read: false,
+      recovery_state_scope: 'hypothetical_only',
+      initial_crs: { ...simulationInitialState, M: Math.min(simulationInitialState.C, simulationInitialState.R, simulationInitialState.S) },
+      initial_recovery_state: deriveRecoveryState(
+        Math.min(simulationInitialState.C, simulationInitialState.R, simulationInitialState.S),
+        initialHypotheticalEvidence,
+      ),
+      production_authority: false,
+      interpretation: 'All recovery_state_before and recovery_state_after values describe this isolated hypothetical simulation. They are not live canonical state. Use get_constitutional_state to inspect the authenticated session state.',
+    },
     simulation_model_version: SIMULATION_MODEL_VERSION,
     production_transition_version: PRODUCTION_TRANSITION_VERSION,
     recovery_evidence: {
@@ -1751,7 +1768,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'simulate_agent_plan',
-    description: 'Simulate an ordered agent action plan without executing it. Optional recovery_evidence is hypothetical input only and is never treated as production evidence.',
+    description: 'Simulate an ordered agent action plan without executing it. This tool starts from an isolated synthetic neutral baseline and does NOT read live canonical governance or recovery state. Every recovery_state_before/after value is hypothetical only; use get_constitutional_state for live state. Optional recovery_evidence is hypothetical input only and never grants production authority.',
     parameters: {
       type: 'object',
       properties: {
