@@ -195,10 +195,9 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
   }
 }
 
-export async function createPlanDraft(input: {
-  ownerId: string; tenantId: string; sessionId: string; branch: string; base: string; writes: PlanWrite[]; pr?: PlanPr;
-}): Promise<PlanRecord> {
-  if (!input.ownerId || !input.tenantId || !input.sessionId) throw new Error('Authenticated owner, tenant, and session are required.');
+export function validatePlanDraftInput(input: {
+  branch: string; base: string; writes: PlanWrite[]; pr?: PlanPr;
+}): void {
   branch(input.branch, 'branch');
   if (input.base !== 'main') branch(input.base, 'base');
   if (input.branch === input.base) throw new Error('Plan branch and base branch must differ.');
@@ -220,6 +219,13 @@ export async function createPlanDraft(input: {
     if (write.op === 'create' && write.expected_before_sha !== null) throw new Error('Create must bind expected absence.');
     if (write.op === 'replace' && !isSha1(write.expected_before_sha)) throw new Error('Replace must bind expected Git blob SHA-1.');
   });
+}
+
+export async function createPlanDraft(input: {
+  ownerId: string; tenantId: string; sessionId: string; branch: string; base: string; writes: PlanWrite[]; pr?: PlanPr;
+}): Promise<PlanRecord> {
+  if (!input.ownerId || !input.tenantId || !input.sessionId) throw new Error('Authenticated owner, tenant, and session are required.');
+  validatePlanDraftInput(input);
   const now = Date.now();
   const planId = 'plan_' + crypto.randomUUID();
   const manifest: PlanManifest = {
