@@ -44,7 +44,7 @@ export interface PlanExecutionContext {
   readonly kind: 'plan_step'; readonly planId: string; readonly manifestHash: string;
   readonly ownerId: string; readonly tenantId: string; readonly sessionId: string;
   readonly stepIndex: number; readonly toolName: 'write_file' | 'open_pr';
-  readonly argsHash: string; readonly reservationId: string;
+  readonly argsHash: string; readonly reservationId: string; readonly resultSha256: string | null;
 }
 export interface PlanActivationContext {
   readonly kind: 'plan_activation'; readonly planId: string; readonly manifestHash: string;
@@ -501,7 +501,7 @@ export async function reservePlanStep(input: {
   const context: PlanExecutionContext = Object.freeze({
     kind: 'plan_step', planId: plan.planId, manifestHash: plan.manifestHash,
     ownerId: input.ownerId, tenantId: input.tenantId, sessionId: input.sessionId,
-    stepIndex: index, toolName: input.toolName, argsHash, reservationId,
+    stepIndex: index, toolName: input.toolName, argsHash, reservationId, resultSha256,
   });
   stepContexts.add(context);
   return { executionArgs, context, actionId: state.plan.actions[index]?.actionId ?? actionId(input.toolName, index) };
@@ -549,7 +549,7 @@ export async function finalizePlanStep(input: {
       throw new Error('A completed plan write requires full GitHub commit and blob SHA evidence.');
     }
     if (input.context.toolName === 'open_pr'
-      && (!Number.isInteger(input.evidence.pr_number) || typeof input.evidence.pr_url !== 'string')) {
+      && (typeof input.evidence.pr_number !== 'number' || !Number.isInteger(input.evidence.pr_number) || typeof input.evidence.pr_url !== 'string')) {
       throw new Error('A completed plan PR step requires confirmed PR number and URL evidence.');
     }
   }
