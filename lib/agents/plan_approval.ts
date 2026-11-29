@@ -280,7 +280,8 @@ export async function beginPlanActivation(input: {
       return plan;
     }
     if (plan.status !== 'AWAITING_APPROVAL' || !plan.approvalRequestId
-      || plan.approvalExpiresAt === null || now >= plan.approvalExpiresAt) throw new Error('Plan is not awaiting a live operator approval.');
+      || plan.approvalRequestId !== input.activationRequestId
+      || plan.approvalExpiresAt === null || now >= plan.approvalExpiresAt) throw new Error('Plan is not awaiting this exact live operator approval.');
     const updated = await tx.execute({
       sql: "UPDATE agent_plans SET status = 'ACTIVATING', activation_request_id = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND manifest_hash = ? AND status = 'AWAITING_APPROVAL' AND approval_request_id = ? AND version = ?",
       args: [input.activationRequestId, now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.manifestHash, plan.approvalRequestId, plan.version],
