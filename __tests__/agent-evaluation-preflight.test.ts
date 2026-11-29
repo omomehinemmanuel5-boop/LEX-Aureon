@@ -79,7 +79,7 @@ describe('isolated agent evaluation database preflight', () => {
       authToken: 'evaluation-token',
     });
     expect(result.ok).toBe(true);
-    expect(result.checks.map(check => check.name)).toEqual(['credentials', 'connectivity', 'z_traj', 'trajectory_receipts']);
+    expect(result.checks.map(check => check.name)).toEqual(['credentials', 'connectivity', 'z_traj', 'trajectory_state', 'trajectory_receipts']);
   });
 
   it('fails preflight when either required durable table is missing', async () => {
