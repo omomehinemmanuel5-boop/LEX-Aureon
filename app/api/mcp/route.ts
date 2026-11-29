@@ -1551,10 +1551,11 @@ async function handlePost(req: Request) {
             planBeforeState = await canonicalStateReader.refresh({
               sessionId, actorId, capability: 'write',
             });
-            const beforeMeasurement = planBeforeState.available ? {
+            if (!planBeforeState.available) throw new Error('Canonical before-state measurement is unavailable; no plan step was reserved or dispatched.');
+            const beforeMeasurement = {
               C: planBeforeState.state.C, R: planBeforeState.state.R,
               S: planBeforeState.state.S, M: planBeforeState.state.M,
-            } : undefined;
+            };
             const reservation = await reservePlanStep({
               plan: sessionPlan, trajectoryState: claimedState,
               ownerId, tenantId: tenantId ?? '', sessionId,
@@ -1645,7 +1646,7 @@ async function handlePost(req: Request) {
         const execution = trajectoryOutcome.value;
 
         if (planAuthorization?.kind === 'plan_step' && sessionPlan) {
-          const afterRead = await canonicalStateReader.refresh({ sessionId, actorId, capability: 'write' });
+          const afterRead = await canonicalStateReader.refresh({ sessionId, actorId, capability: 'write' }).catch(() => undefined);
           const rawEvidence = planEvidence as {
             status?: string; commitSha?: string; blobSha?: string; resultSha256?: string;
             number?: number; url?: string; headSha?: string; message?: string;
@@ -1654,7 +1655,7 @@ async function handlePost(req: Request) {
             C: planBeforeState.state.C, R: planBeforeState.state.R,
             S: planBeforeState.state.S, M: planBeforeState.state.M,
           } : undefined;
-          const after = afterRead.available ? {
+          const after = afterRead?.available ? {
             C: afterRead.state.C, R: afterRead.state.R,
             S: afterRead.state.S, M: afterRead.state.M,
           } : undefined;
@@ -1681,7 +1682,9 @@ async function handlePost(req: Request) {
               ? 'unknown'
               : execution.governance.approved && evidenceConfirmed && before && after
                 ? 'completed'
-                : 'blocked';
+                : execution.governance.approved && evidenceConfirmed
+                  ? 'unknown'
+                  : 'blocked';
           const finalized = await finalizePlanStep({
             context: planAuthorization,
             trajectoryState: execution.state,
