@@ -32,7 +32,9 @@ describe('atomic authenticated owner approval decision', () => {
     expect(await decideApprovalRequestForOwner({
       requestId: 'bad', ownerId: 'owner-a', tenantId: 'tenant-a', decision: 'approved',
     })).toBe(false);
-    execute.mockResolvedValueOnce({ rows: [], rowsAffected: 0 });
+    execute.mockImplementation(async (query: { sql?: string } | string) => ({
+      rows: [], rowsAffected: typeof query !== 'string' && query.sql?.startsWith('UPDATE approval_requests') ? 0 : 1,
+    }));
     expect(await decideApprovalRequestForOwner({
       requestId: 'a'.repeat(22), ownerId: 'owner-a', tenantId: 'tenant-a', decision: 'denied',
     })).toBe(false);
