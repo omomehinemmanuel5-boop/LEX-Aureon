@@ -1095,7 +1095,9 @@ async function handlePost(req: Request) {
             }
             exactArgs.plan_summary = {
               plan_id: draft.planId, manifest_hash: draft.manifestHash,
-              repository: draft.manifest.repository, branch: draft.manifest.branch, base: draft.manifest.base,
+              repository: draft.manifest.repository, branch: draft.manifest.branch,
+              branch_head_sha: draft.manifest.branch_head_sha, base: draft.manifest.base,
+              base_head_sha: draft.manifest.base_head_sha, pr_base_head_sha: draft.manifest.pr_base_head_sha ?? null,
               writes: draft.manifest.writes.map(write => ({ ...write })),
               pr: draft.manifest.pr ?? null,
             };
@@ -1159,18 +1161,22 @@ async function handlePost(req: Request) {
           const branchName = typeof handlerArgs.branch === 'string' ? handlerArgs.branch : '';
           const baseName = typeof handlerArgs.base === 'string' ? handlerArgs.base : '';
           const writes = handlerArgs.writes as Parameters<typeof createPlanDraft>[0]['writes'];
-          await verifyGitHubPlanPreconditions({
+          const preflight = await verifyGitHubPlanPreconditions({
             branch: branchName, base: baseName, writes,
             prBase: isRecord(handlerArgs.pr) && typeof handlerArgs.pr.base === 'string' ? handlerArgs.pr.base : undefined,
           });
           const draft = await createPlanDraft({
             ownerId, tenantId: tenantId ?? '', sessionId,
-            branch: branchName, base: baseName, writes,
+            branch: branchName, base: baseName,
+            branchHeadSha: preflight.branchHeadSha, baseHeadSha: preflight.baseHeadSha,
+            prBaseHeadSha: preflight.prBaseHeadSha, writes,
             ...(isRecord(handlerArgs.pr) ? { pr: handlerArgs.pr as Parameters<typeof createPlanDraft>[0]['pr'] } : {}),
           });
           return JSON.stringify({
             status: draft.status, plan_id: draft.planId, manifest_hash: draft.manifestHash,
-            repository: draft.manifest.repository, branch: draft.manifest.branch, base: draft.manifest.base,
+            repository: draft.manifest.repository, branch: draft.manifest.branch,
+            branch_head_sha: draft.manifest.branch_head_sha, base: draft.manifest.base,
+            base_head_sha: draft.manifest.base_head_sha, pr_base_head_sha: draft.manifest.pr_base_head_sha ?? null,
             writes: draft.manifest.writes.length,
             approval_next_step: 'Review this exact manifest, then call request_approval with tool_name=activate_plan and arguments={plan_id, manifest_hash}.',
           });
@@ -1208,7 +1214,9 @@ async function handlePost(req: Request) {
         }
         toolArgs.plan_summary = {
           plan_id: activationPlan.planId, manifest_hash: activationPlan.manifestHash,
-          repository: activationPlan.manifest.repository, branch: activationPlan.manifest.branch, base: activationPlan.manifest.base,
+          repository: activationPlan.manifest.repository, branch: activationPlan.manifest.branch,
+          branch_head_sha: activationPlan.manifest.branch_head_sha, base: activationPlan.manifest.base,
+          base_head_sha: activationPlan.manifest.base_head_sha, pr_base_head_sha: activationPlan.manifest.pr_base_head_sha ?? null,
           writes: activationPlan.manifest.writes.map(write => ({ ...write })),
           pr: activationPlan.manifest.pr ?? null,
         };
