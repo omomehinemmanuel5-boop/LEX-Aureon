@@ -138,6 +138,12 @@ The model-in-the-loop runner currently performs fixed-plan replay. A complete ad
 
 ## 9. Reproduction
 
+No-model, no-database synthetic fixture preflight (zero provider calls):
+
+```bash
+npm run agent-eval:synthetic
+```
+
 Fixture and pure-logic regression tests:
 
 ```bash
