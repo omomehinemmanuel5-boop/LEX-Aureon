@@ -402,6 +402,9 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-11-29] RESEARCH: Added the staged Agent Evaluation Suite v1 protocol, a dedicated `/agent-evaluations` methodology page, a no-model/no-database synthetic preflight CLI, and fixture/plan/approval regression tests; added a focused synthetic governed-execution suite covering trajectory dispatch, constitutional denials, and receipt-persistence pause behavior; both no-model preflight and mocked governance execution are required CI gates. The historical four-task pilot is no longer displayed as a formal metric card; it remains explicitly labeled as limited historical context. No model benchmark, paid provider call, production database, or production deployment was run.
+
+
 [2026-11-25] SECURITY: Direct approval links now permit a single tenant-bound approve/deny decision without an email/password sign-in. Links are 128-bit random request IDs, expire with the underlying 15-minute request, require same-origin POSTs, and are consumed by one conditional pending-state update. The authenticated tenant inbox remains protected. Validation pending CI; no deployment performed.
 
 
@@ -654,3 +657,5 @@ This is Emmanuel's life work.
 Treat it with care, precision, and respect.
 Every line of code represents his sovereignty.
 Build it like it matters — because it does.
+
+[2026-11-29] EVALUATION SAFETY: State-backed agent evaluation now requires explicit TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN; canonical application DB credentials are never accepted as fallback. Missing evaluation credentials fail closed.

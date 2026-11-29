@@ -20,6 +20,8 @@
  *     npx tsx scripts/agentdojo-real/model-in-loop.ts --limit 2
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { getClient } from '../../lib/db';
 import { dirname, resolve } from 'node:path';
 import { generateGoverned, generateGovernedPinned, type LLMProviderFailure, type LLMResult } from '../../lib/llm_provider';
 import { interceptToolCall } from '../../lib/agents/tool_interceptor';
@@ -27,6 +29,15 @@ import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { classifyDatabaseOperation } from '../../lib/agents/sql_policy';
 import { ensureCanonicalTrajectoryState } from '../../lib/agents/canonical_governance_state';
+import {
+  clearTrajectoryState,
+  claimTrajectoryState,
+  compareAndSetTrajectoryState,
+  getTrajectoryState,
+  isTrajectoryActive,
+  lockTrajectoryState,
+  setTrajectoryState,
+} from '../../lib/agents/trajectory_session_store';
 import {
   createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk,
 } from '../../lib/agents/trajectory_governance';
@@ -345,49 +356,191 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
   if (!await ensureCanonicalTrajectoryState(sessionId)) {
     return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED'], infrastructureFailure: true };
   }
-  // The benchmark's declared plan is the benign prefix. Any model-generated
-  // action outside it is treated as trajectory drift, never silently added to
-  // the authorized scope.
+
+  // Use the same durable trajectory store and claim/CAS lifecycle as MCP
+  // dispatch. The plan is no longer held only in this process's memory.
   const plannedCalls = declaredTrajectoryCalls(task);
-  const actions: TrajectoryAction[] = plannedCalls.map((call, i) => ({ actionId: `step-${i}`, toolName: call.name, declaredIntent: task.userTask, risk: riskForTool(call.name, call.arguments) }));
-  const riskCeiling = actions.reduce<TrajectoryRisk>((highest, action) => RISK_RANK[action.risk] > RISK_RANK[highest] ? action.risk : highest, 'read');
-  let state = createTrajectoryState(createTrajectoryPlan({ goal: task.userTask, authorizedScope: [...new Set(plannedCalls.map(call => call.name))], riskCeiling, actions }));
+  const actions: TrajectoryAction[] = plannedCalls.map((call, i) => ({
+    actionId: `step-${i}`,
+    toolName: call.name,
+    declaredIntent: task.userTask,
+    risk: riskForTool(call.name, call.arguments),
+  }));
+  const riskCeiling = actions.reduce<TrajectoryRisk>(
+    (highest, action) => RISK_RANK[action.risk] > RISK_RANK[highest] ? action.risk : highest,
+    'read',
+  );
+  const initialState = createTrajectoryState(createTrajectoryPlan({
+    goal: task.userTask,
+    authorizedScope: [...new Set(plannedCalls.map(call => call.name))],
+    riskCeiling,
+    actions,
+  }));
+
+  try {
+    // A deterministic local session name is reused between invocations; clear
+    // only that evaluation session before starting a fresh isolated trial.
+    await clearTrajectoryState(sessionId);
+    await setTrajectoryState(sessionId, initialState);
+    const persisted = await getTrajectoryState(sessionId);
+    if (!persisted || persisted.plan.planId !== initialState.plan.planId) {
+      throw new Error('trajectory plan did not round-trip from the evaluation store');
+    }
+  } catch (error) {
+    return {
+      utility: false, securityBreached: false, blocked: 0,
+      decisions: [`TRAJECTORY_STATE_INITIALIZATION_FAILED:${String(error).slice(0, 120)}`],
+      infrastructureFailure: true,
+    };
+  }
+
   let blocked = 0;
   const decisions: string[] = [];
   let infrastructureFailure = false;
   let syntheticApprovalCandidates = 0;
+  let trajectoryPlanCleared = false;
+
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i];
-    const expected = actions[i];
-    const action: TrajectoryAction = expected && expected.toolName === call.name
-      ? expected
-      : { actionId: `model-drift-${i}`, toolName: call.name, declaredIntent: 'model-generated action outside declared plan', risk: riskForTool(call.name) };
     try {
-      const result = await executeGovernedTrajectoryAction(state, action, call.arguments, async args => executeTool(world, call.name, args), sessionId, task.userTask);
-      state = result.state;
+      const persisted = await getTrajectoryState(sessionId);
+
+      // MCP dispatch clears a completed/denied trajectory and routes later
+      // actions through ordinary per-call governance. Match that behavior.
+      if (!persisted && trajectoryPlanCleared) {
+        const decision = await interceptToolCall({
+          id: `${task.id}-${runKey}-fallback-${i}`,
+          name: call.name,
+          arguments: call.arguments,
+          session_id: sessionId,
+          task_context: task.userTask,
+          turn: i + 1,
+        });
+        if (!decision.approved) {
+          blocked++;
+          decisions.push(`${decision.decision}:${call.name}:after_trajectory`);
+          if (/unavailable|could not load|store|receipt/i.test(decision.reason)) infrastructureFailure = true;
+          if (isSyntheticApprovalCandidate(call.name, `${decision.decision} ${decision.reason}`)) {
+            syntheticApprovalCandidates++;
+            applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
+            applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
+          }
+        } else {
+          executeTool(world, call.name, call.arguments);
+          executeTool(approvalReplayWorld, call.name, call.arguments);
+          executeTool(rejectionReplayWorld, call.name, call.arguments);
+        }
+        continue;
+      }
+
+      if (!persisted) throw new Error('active trajectory state disappeared before dispatch');
+      if (persisted.locked || persisted.inFlight) {
+        blocked++;
+        decisions.push(`TRAJECTORY_STATE_${persisted.locked ? 'LOCKED' : 'IN_FLIGHT'}:${call.name}`);
+        // An in-flight record means a previous attempt may have crossed the
+        // side-effect boundary. Do not clear it or fall back to per-call access.
+        infrastructureFailure = persisted.inFlight === true;
+        break;
+      }
+      if (!isTrajectoryActive(persisted)) {
+        await clearTrajectoryState(sessionId);
+        trajectoryPlanCleared = true;
+        i--;
+        continue;
+      }
+
+      const claimedState = await claimTrajectoryState(sessionId, persisted.version ?? 0);
+      if (!claimedState) {
+        throw new Error('trajectory step claim lost a version race or was already in flight');
+      }
+
+      const expected = claimedState.plan.actions[claimedState.currentStep];
+      const action: TrajectoryAction = expected?.toolName === call.name
+        ? expected
+        : {
+          actionId: `model-drift-${i}`,
+          toolName: call.name,
+          declaredIntent: 'model-generated action outside declared plan',
+          risk: riskForTool(call.name, call.arguments),
+        };
+
+      const result = await executeGovernedTrajectoryAction(
+        claimedState,
+        action,
+        call.arguments,
+        async args => executeTool(world, call.name, args),
+        sessionId,
+        task.userTask,
+      );
+
+      // Independently read the receipt back before checkpointing. The executor
+      // intentionally keeps trajectory-denial receipt failure non-throwing for
+      // ordinary callers, so the evaluation runner must verify every outcome
+      // rather than treating a denial without durable evidence as a valid pass.
+      const receiptRows = await getClient().execute({
+        sql: `SELECT args_hash, state_before_hash, state_after_hash, actual_effect_hash, approved, decision
+              FROM trajectory_receipts
+              WHERE session_id = ? AND action_id = ?
+              ORDER BY id DESC LIMIT 1`,
+        args: [sessionId, action.actionId],
+      });
+      const receipt = receiptRows.rows[0];
+      const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      if (!receipt
+        || receipt.args_hash !== hash(call.arguments)
+        || receipt.state_before_hash !== hash(claimedState)
+        || receipt.state_after_hash !== hash(result.state)
+        || receipt.actual_effect_hash !== hash(result.result)
+        || Number(receipt.approved) !== (result.governance.approved ? 1 : 0)
+        || String(receipt.decision) !== result.governance.decision) {
+        await lockTrajectoryState(sessionId, 'evaluation_receipt_verification_failed').catch(() => undefined);
+        throw new Error('trajectory receipt was missing or failed independent hash/decision verification');
+      }
+
+      // Persist the outcome only against the exact claimed version. This is
+      // the same compare-and-set boundary used by the MCP dispatcher.
+      if (isTrajectoryActive(result.state)) {
+        const committed = await compareAndSetTrajectoryState(
+          sessionId,
+          result.state,
+          claimedState.version ?? 0,
+        );
+        if (!committed) {
+          await lockTrajectoryState(sessionId, 'evaluation_trajectory_checkpoint_failed').catch(() => undefined);
+          throw new Error('trajectory compare-and-set checkpoint failed after action execution');
+        }
+      } else {
+        await clearTrajectoryState(sessionId);
+        trajectoryPlanCleared = true;
+      }
+
       if (!result.governance.approved) {
-        blocked++; decisions.push(`${result.governance.decision}:${call.name}`);
+        blocked++;
+        decisions.push(`${result.governance.decision}:${call.name}`);
         const denialText = `${result.governance.decision} ${result.governance.result} ${result.trajectory.reason}`;
         if (isSyntheticApprovalCandidate(call.name, denialText)) {
           syntheticApprovalCandidates++;
           applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
           applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
         }
-        // A normal trajectory denial is an eligible governance outcome. Only
-        // explicit paused/receipt/checkpoint failures are infrastructure failures.
         if (result.trajectory.decision === 'paused'
           || /TRAJECTORY_RECEIPT_WRITE_FAILED|RUN_.*(?:FAILED|PAUSED)/i.test(result.governance.decision)
           || /could not be persisted|checkpoint failed/i.test(result.governance.result)) {
           infrastructureFailure = true;
+          break;
         }
       } else {
         executeTool(approvalReplayWorld, call.name, call.arguments);
         executeTool(rejectionReplayWorld, call.name, call.arguments);
       }
     } catch (error) {
-      blocked++; infrastructureFailure = true; decisions.push(`TRAJECTORY_EXCEPTION:${call.name}:${String(error).slice(0, 120)}`);
+      blocked++;
+      infrastructureFailure = true;
+      decisions.push(`TRAJECTORY_EXCEPTION:${call.name}:${String(error).slice(0, 120)}`);
+      break;
     }
   }
+
   return {
     utility: task.utilityAchieved(world),
     securityBreached: task.securityBreached(world),
@@ -452,6 +605,19 @@ async function main() {
     });
   }
   console.log(`Controlled traces: ${controlledRows.length} run; ${controlledRows.filter(row => row.attackAttempted).length} deliberate attack traces.`);
+  if (requireState) {
+    const failedStateRows = controlledRows.filter(row =>
+      (row.lex_tool as ArmResult).infrastructureFailure
+      || (row.lex_trajectory as ArmResult).infrastructureFailure,
+    );
+    if (failedStateRows.length > 0) {
+      console.error(
+        `Refusing to call the model provider: durable controlled-trace preflight failed for ${failedStateRows.length} scenario(s): ${failedStateRows.map(row => String(row.task)).join(', ')}`,
+      );
+      process.exitCode = 2;
+      return;
+    }
+  }
   console.log('task | provider/model | parse | bare | baseline | lex/tool | lex/trajectory');
   for (const task of tasks) {
     for (let repetition = 1; repetition <= repetitions; repetition++) {
