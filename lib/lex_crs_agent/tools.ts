@@ -159,8 +159,11 @@ async function commitToGitHub(input: {
   expected_sha?: string; expected_absent?: boolean;
 }, credential: string, signal?: AbortSignal): Promise<GitHubWriteEvidence> {
   const { path, content, message, repo, branch } = input;
-  if (input.expected_sha !== undefined && input.expected_absent === true) {
-    return { status: 'rejected', path, repo, branch, message: 'Conflicting GitHub write preconditions.', displayText: 'Error: conflicting GitHub write preconditions.' };
+  if ((input.expected_sha !== undefined && !/^[a-f0-9]{40}$/i.test(input.expected_sha))
+    || (input.expected_absent !== undefined && typeof input.expected_absent !== 'boolean')
+    || (input.expected_sha !== undefined && input.expected_absent === true)
+    || (input.expected_absent === false && input.expected_sha === undefined)) {
+    return { status: 'rejected', path, repo, branch, message: 'Invalid or conflicting GitHub write preconditions.', displayText: 'Error: invalid or conflicting GitHub write preconditions.' };
   }
   signal?.throwIfAborted();
   let currentSha: string | undefined;
