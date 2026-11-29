@@ -203,7 +203,7 @@ export async function createPlanDraft(input: {
   if (!Array.isArray(input.writes) || input.writes.length < 1 || input.writes.length > MAX_WRITES) throw new Error('Plan requires 1–20 writes.');
   if (new Set(input.writes.map(item => item.path.toLocaleLowerCase('en-US'))).size > MAX_FILES) throw new Error('Plan may touch at most 10 unique files.');
   if (input.pr) {
-    if (input.pr.draft !== true || input.pr.base === 'main') throw new Error('Optional PR must be draft and must not target main.');
+    if (input.pr.draft !== true || input.pr.base === 'main' || input.pr.base === input.branch) throw new Error('Optional PR must be draft and must not target main or the plan branch.');
     branch(input.pr.base, 'PR base');
     if (!isSha256(input.pr.title_sha256) || !isSha256(input.pr.body_sha256)) throw new Error('PR title/body SHA-256 values are required.');
   }
