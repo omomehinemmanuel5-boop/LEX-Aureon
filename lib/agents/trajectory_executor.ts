@@ -15,6 +15,8 @@ import {
   RunGovernanceError,
 } from './autonomous_run_supervisor';
 import { writeTrajectoryReceipt } from './trajectory_receipts';
+import { UnknownExternalSideEffectError } from './external_side_effect';
+import type { PlanExecutionContext } from './plan_approval';
 
 export interface GovernedToolExecutionResult {
   result: string;
@@ -66,6 +68,7 @@ export async function executeGovernedTrajectoryAction(
   environmentId = 'internal',
   ownerId = 'operator',
   tenantId: string | null = null,
+  planAuthorization?: PlanExecutionContext,
 ): Promise<GovernedTrajectoryExecution> {
   const trajectoryDecision = authorizeTrajectoryAction(state, action);
   if (!trajectoryDecision.approved) {
@@ -138,8 +141,36 @@ export async function executeGovernedTrajectoryAction(
       environmentId,
       ownerId,
       tenantId,
+      planAuthorization,
     );
   } catch (error) {
+    if (error instanceof UnknownExternalSideEffectError) {
+      if (runContext) {
+        await completeRunAction(
+          runContext.lease, runContext.idempotencyKey, false,
+          crypto.createHash('sha256').update(error.message).digest('hex'),
+        ).catch(() => undefined);
+      }
+      const lockedState: TrajectoryState = {
+        ...state, inFlight: false, locked: true,
+        lockReason: 'external_side_effect_outcome_unknown', updatedAt: Date.now(),
+      };
+      const result = 'EXECUTION_STATUS=unknown. ' + error.message + ' Reconcile the external resource before retrying.';
+      await writeTrajectoryReceipt({
+        sessionId, actionId: action.actionId, toolName: action.toolName, args,
+        stateBefore: state, stateAfter: lockedState, actualEffect: result,
+        approved: false, decision: 'EXECUTION_STATUS_UNKNOWN',
+      }).catch(() => undefined);
+      return {
+        state: lockedState, action, result,
+        governance: { result, approved: false, decision: 'EXECUTION_STATUS_UNKNOWN', receiptId: null },
+        trajectory: {
+          decision: 'paused', reason: 'external_side_effect_outcome_unknown',
+          planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
+          stepAfter: state.currentStep, driftScore: state.driftScore, executionStatus: 'unknown',
+        },
+      };
+    }
     if (runContext) {
       await completeRunAction(
         runContext.lease,
@@ -153,6 +184,7 @@ export async function executeGovernedTrajectoryAction(
 
   const outcome: TrajectoryOutcome = {
     actionId: action.actionId,
+    dispatched: execution.approved,
     success: execution.approved,
     actualEffect: execution.result,
   };
