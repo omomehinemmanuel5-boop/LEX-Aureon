@@ -213,7 +213,15 @@ async function commitToGitHub({
     };
   }
 
-  const data = await res.json() as { commit?: { sha?: string }; content?: { sha?: string } };
+  let data: { commit?: { sha?: string }; content?: { sha?: string } };
+  try {
+    data = await res.json() as { commit?: { sha?: string }; content?: { sha?: string } };
+  } catch {
+    return {
+      status: 'unknown',
+      display: 'EXECUTION_STATUS=unknown_github_write_response_unreadable. Reconcile the branch and resulting blob before retrying.',
+    };
+  }
   const commitSha = data.commit?.sha;
   const blobSha = data.content?.sha;
   if (!commitSha || !blobSha) {
