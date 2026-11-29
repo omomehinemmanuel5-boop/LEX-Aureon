@@ -13,9 +13,9 @@ on:
   # provider quota (Gemini/Groq/Mistral/Jina) with no cost control. Manual
   # dispatch (workflow_dispatch above) still works for on-demand runs. Re-enable
   # this schedule block once quota is paid for.
-  pull_request:
-    branches: [ main ]
-    types: [ opened, synchronize, reopened ]
+  # Live provider-backed LexBench runs are intentionally manual-only.
+  # Pull-request validation uses the no-model synthetic and mocked CI gates;
+  # do not spend Gemini/Groq/Mistral/Jina quota on every PR update.
 
 # fix (2026-07-10) — CONCURRENCY GROUP WAS ON THE WRONG SCOPE, CANCELLING SHARDS:
 # the 2026-07-08 fix below moved `concurrency:` onto the per-shard matrix job
