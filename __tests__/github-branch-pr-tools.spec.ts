@@ -60,7 +60,7 @@ describe('validated GitHub branch and PR tools', () => {
     fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (method === 'PUT') return jsonResponse({ commit: { sha: 'commit-branch-test' } });
+      if (method === 'PUT') return jsonResponse({ commit: { sha: 'commit-branch-test' }, content: { sha: 'blob-branch-test' } });
       if (url.includes('/git/ref/heads/fix/exists')) return jsonResponse({ ref: 'refs/heads/fix/exists' });
       if (url.includes('/git/ref/heads/main')) return jsonResponse({ object: { sha: 'main-head-sha' } });
       if (url.endsWith('/git/refs') && method === 'POST') return jsonResponse({ ref: 'refs/heads/fix/new-branch' }, 201);
