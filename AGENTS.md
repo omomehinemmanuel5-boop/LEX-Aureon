@@ -402,7 +402,7 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
-[2026-11-29] RESEARCH: Added the staged Agent Evaluation Suite v1 protocol, a dedicated `/agent-evaluations` methodology page, and synthetic fixture/plan/approval regression tests. The historical four-task pilot is no longer displayed as a formal metric card; it remains explicitly labeled as limited historical context. No model benchmark, paid provider call, production database, or production deployment was run.
+[2026-11-29] RESEARCH: Added the staged Agent Evaluation Suite v1 protocol, a dedicated `/agent-evaluations` methodology page, a no-model/no-database synthetic preflight CLI, and fixture/plan/approval regression tests. The historical four-task pilot is no longer displayed as a formal metric card; it remains explicitly labeled as limited historical context. No model benchmark, paid provider call, production database, or production deployment was run.
 
 
 [2026-11-25] SECURITY: Direct approval links now permit a single tenant-bound approve/deny decision without an email/password sign-in. Links are 128-bit random request IDs, expire with the underlying 15-minute request, require same-origin POSTs, and are consumed by one conditional pending-state update. The authenticated tenant inbox remains protected. Validation pending CI; no deployment performed.
