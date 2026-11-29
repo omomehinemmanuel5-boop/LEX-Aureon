@@ -16,6 +16,7 @@ import { dependencyFailurePolicy } from './dependency_failure_policy';
 import { writeGovernanceReceipt } from './governance_commit';
 import { invalidateRecoveryCanaryIfPassed } from './recovery_canary_evidence';
 import { CONSTITUTION } from '../constitution';
+import { isRefusal } from '../refusals';
 import { RECOVERY_STABILITY_THRESHOLD } from './recovery_state';
 import { getClient } from '../db';
 import { healthBand } from '../health_band';
@@ -160,6 +161,22 @@ export function shouldAdvanceRecoveryAfterTool(toolName: string, args: Record<st
     && !isNonMutatingGovernanceTool(toolName, args)
     && !RECOVERY_CONTROL_TOOLS.has(toolName)
     && !APPROVAL_CONTROL_TOOLS.has(toolName);
+}
+
+/**
+ * Recovery credit requires a completed, non-cached handler result that is not
+ * a constitutional/content refusal. Refusals still remain dispatched outcomes
+ * and are recorded by the trajectory observation path below.
+ */
+export function shouldAdvanceRecoveryForResult(
+  toolName: string,
+  args: Record<string, unknown>,
+  result: string,
+  cacheHit: boolean,
+): boolean {
+  return !cacheHit
+    && shouldAdvanceRecoveryAfterTool(toolName, args)
+    && !isRefusal(result);
 }
 
 /** @deprecated Eligibility only; automatic recovery is invoked after successful handler completion. */
@@ -954,7 +971,7 @@ export async function executeGovernedToolStructured(
   });
 
   const verification = verifyToolResult(toolName, cached.value, policy.risk);
-  if (!cached.cacheHit && shouldAdvanceRecoveryAfterTool(toolName, args)
+  if (shouldAdvanceRecoveryForResult(toolName, args, cached.value, cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
       // The handler has completed. A failed preflight, pending approval,
