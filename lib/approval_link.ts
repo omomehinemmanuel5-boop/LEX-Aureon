@@ -47,25 +47,3 @@ export async function getApprovalRequestForLink(
   };
 }
 
-/**
- * Decide through possession of the unguessable request URL. The tenant binding
- * is enforced in the same conditional UPDATE as expiry and single-use status.
- * The caller cannot supply or select a tenant, owner, tool, or argument hash.
- */
-export async function decideApprovalRequestByLink(input: {
-  requestId: string;
-  decision: 'approved' | 'denied';
-  nowMs?: number;
-}): Promise<boolean> {
-  if (!/^[A-Za-z0-9_-]{22}$/.test(input.requestId)) return false;
-  const now = input.nowMs ?? Date.now();
-  await ensureApprovalRequestSchema();
-  const result = await getClient().execute({
-    sql: `UPDATE approval_requests
-          SET status = ?, decided_at = ?, decided_by = 'approval_link'
-          WHERE request_id = ? AND tenant_id IS NOT NULL
-            AND status = 'pending' AND expires_at > ?`,
-    args: [input.decision, now, input.requestId, now],
-  });
-  return (result.rowsAffected ?? 0) === 1;
-}
