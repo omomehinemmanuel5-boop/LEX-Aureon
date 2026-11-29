@@ -1697,7 +1697,7 @@ async function handlePost(req: Request) {
               && typeof rawEvidence.blobSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.blobSha)
             : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number'
               && Number.isInteger(rawEvidence.number) && typeof rawEvidence.url === 'string'
-              && typeof rawEvidence.headSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.headSha);
+              && rawEvidence.draft === true && typeof rawEvidence.headSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.headSha);
           const afterValues = after ? [after.C, after.R, after.S, after.M] : [];
           const afterValid = Boolean(after && afterValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
             && Math.abs(after.C + after.R + after.S - 1) <= 0.02
