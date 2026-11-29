@@ -32,7 +32,7 @@ export async function POST(
   if (!/^[A-Za-z0-9_-]{22}$/.test(requestId)) return page('Invalid approval link.', 400);
 
   const cookieHeader = req.headers.get('cookie');
-  let user;
+  let user: Awaited<ReturnType<typeof accountFromCookie>>;
   try { user = await accountFromCookie(cookieHeader); } catch {
     return page('Account verification is temporarily unavailable. No decision was recorded.', 503);
   }
