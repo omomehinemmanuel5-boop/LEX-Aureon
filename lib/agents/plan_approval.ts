@@ -316,7 +316,8 @@ export async function verifyPlanActivationContext(context: PlanActivationContext
 }): Promise<boolean> {
   if (!context || !activationContexts.has(context) || input.toolName !== 'activate_plan'
     || context.ownerId !== input.ownerId || context.tenantId !== input.tenantId || context.sessionId !== input.sessionId
-    || input.args.plan_id !== context.planId || input.args.manifest_hash !== context.manifestHash) return false;
+    || input.args.plan_id !== context.planId || input.args.manifest_hash !== context.manifestHash
+    || input.args.approval_request_id !== context.activationRequestId) return false;
   const plan = await getPlan(context.planId, context.ownerId, context.tenantId, context.sessionId);
   return Boolean(plan && plan.status === 'ACTIVATING' && plan.activationRequestId === context.activationRequestId
     && plan.manifestHash === context.manifestHash);
