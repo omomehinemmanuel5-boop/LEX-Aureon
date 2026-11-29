@@ -30,7 +30,7 @@ describe('isolated agent evaluation database preflight', () => {
     createClientMock.mockReturnValue({ execute: executeMock });
     executeMock.mockImplementation(async (query: string) => {
       if (query.startsWith('SELECT name')) {
-        return { rows: [{ name: 'z_traj' }, { name: 'trajectory_receipts' }] };
+        return { rows: [{ name: 'z_traj' }, { name: 'trajectory_state' }, { name: 'trajectory_receipts' }] };
       }
       return { rows: [{ evaluation_preflight: 1 }] };
     });
