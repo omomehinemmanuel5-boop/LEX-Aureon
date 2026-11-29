@@ -978,8 +978,8 @@ export async function reconcilePlan(input: {
     args: [plan.planId, input.stepIndex],
   });
   if (!reservationResult.rows.length) {
-    if (plan.status === 'ACTIVE' && state.currentStep === input.stepIndex && state.inFlight && !state.locked) {
-      return retireUnreservedPlanStep({ plan, state, stepIndex: input.stepIndex, reason: 'No durable reservation exists; the governed executor could not have obtained plan-scoped GitHub credentials.' });
+    if (plan.status === 'ACTIVE' && state.currentStep === input.stepIndex && !state.locked) {
+      return retireUnreservedPlanStep({ plan, state, stepIndex: input.stepIndex, reason: 'Operator retired the plan at a step boundary with no durable reservation; no plan-scoped GitHub handler could have run.' });
     }
     throw new Error('No durable reservation exists for this plan step.');
   }
