@@ -294,6 +294,186 @@ export async function getPlanForSession(input: { ownerId: string; tenantId: stri
   return getPlan(String(result.rows[0].plan_id), input.ownerId, input.tenantId, input.sessionId);
 }
 
+export async function markPlanAwaitingApproval(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string;
+  manifestHash: string; approvalRequestId: string;
+}): Promise<PlanRecord> {
+  await ensureSchema();
+  const now = Date.now();
+  const updated = await getClient().execute({
+    sql: "UPDATE agent_plans SET status = 'AWAITING_APPROVAL', approval_request_id = ?, approval_expires_at = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND manifest_hash = ? AND status = 'DRAFT'",
+    args: [input.approvalRequestId, now + APPROVAL_TTL_MS, now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.manifestHash],
+  });
+  if ((updated.rowsAffected ?? 0) !== 1) throw new Error('Plan draft is no longer eligible for operator approval.');
+  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!plan || plan.status !== 'AWAITING_APPROVAL') throw new Error('Plan approval state could not be read after update.');
+  return plan;
+}
+
+export async function beginPlanActivation(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string;
+  manifestHash: string; activationRequestId: string;
+}): Promise<PlanRecord> {
+  await ensureSchema();
+  const existing = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!existing || existing.manifestHash !== input.manifestHash) throw new Error('Plan identity or manifest hash is invalid.');
+  if (existing.status === 'ACTIVATING' && existing.activationRequestId === input.activationRequestId) return existing;
+  const now = Date.now();
+  if (existing.status !== 'AWAITING_APPROVAL' || !existing.approvalRequestId
+    || existing.approvalRequestId !== input.activationRequestId
+    || existing.approvalExpiresAt === null || now >= existing.approvalExpiresAt) {
+    throw new Error('Plan is not awaiting this exact live operator approval.');
+  }
+  const updated = await getClient().execute({
+    sql: "UPDATE agent_plans SET status = 'ACTIVATING', activation_request_id = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND manifest_hash = ? AND status = 'AWAITING_APPROVAL' AND approval_request_id = ? AND approval_expires_at > ?",
+    args: [input.activationRequestId, now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.manifestHash, input.activationRequestId, now],
+  });
+  if ((updated.rowsAffected ?? 0) !== 1) throw new Error('Plan activation checkpoint could not be acquired.');
+  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!plan || plan.status !== 'ACTIVATING' || plan.activationRequestId !== input.activationRequestId) {
+    throw new Error('Plan activation checkpoint could not be verified.');
+  }
+  return plan;
+}
+
+export async function expirePlanActivation(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string; activationRequestId: string;
+}): Promise<boolean> {
+  await ensureSchema();
+  const now = Date.now();
+  const result = await getClient().execute({
+    sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('AWAITING_APPROVAL','ACTIVATING') AND (approval_request_id = ? OR activation_request_id = ?)",
+    args: [now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.activationRequestId, input.activationRequestId],
+  });
+  return (result.rowsAffected ?? 0) === 1;
+}
+
+export async function createPlanActivationContext(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string;
+  manifestHash: string; activationRequestId: string;
+}): Promise<PlanActivationContext> {
+  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!plan || plan.status !== 'ACTIVATING' || plan.manifestHash !== input.manifestHash
+    || plan.activationRequestId !== input.activationRequestId) {
+    throw new Error('Plan activation context is not bound to the current durable checkpoint.');
+  }
+  const context: PlanActivationContext = Object.freeze({
+    kind: 'plan_activation',
+    planId: input.planId,
+    manifestHash: input.manifestHash,
+    ownerId: input.ownerId,
+    tenantId: input.tenantId,
+    sessionId: input.sessionId,
+    activationRequestId: input.activationRequestId,
+  });
+  activationContexts.add(context);
+  return context;
+}
+
+export async function verifyPlanActivationAuthorization(
+  context: PlanActivationContext | undefined,
+  input: {
+    toolName: string; args: Record<string, unknown>; sessionId: string;
+    ownerId: string; tenantId: string | null;
+  },
+): Promise<boolean> {
+  if (!context || !activationContexts.has(context) || input.toolName !== 'activate_plan'
+    || context.ownerId !== input.ownerId || context.tenantId !== input.tenantId
+    || context.sessionId !== input.sessionId
+    || input.args.plan_id !== context.planId
+    || input.args.manifest_hash !== context.manifestHash
+    || input.args.approval_request_id !== context.activationRequestId) return false;
+  const plan = await getPlan(context.planId, context.ownerId, context.tenantId, context.sessionId);
+  return Boolean(plan && plan.status === 'ACTIVATING'
+    && plan.manifestHash === context.manifestHash
+    && plan.activationRequestId === context.activationRequestId);
+}
+
+export async function activatePlan(input: {
+  planId: string; ownerId: string; tenantId: string; sessionId: string;
+  manifestHash: string; activationRequestId: string;
+}): Promise<{ plan: PlanRecord; trajectoryState: TrajectoryState }> {
+  await ensureSchema();
+  // Ensure the trajectory table exists before the atomic plan/trajectory transaction.
+  await getTrajectoryState(input.sessionId);
+  const now = Date.now();
+  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!plan || plan.status !== 'ACTIVATING' || plan.manifestHash !== input.manifestHash
+    || plan.activationRequestId !== input.activationRequestId) {
+    throw new Error('Plan is not at the exact approved activation checkpoint.');
+  }
+  const actions: TrajectoryAction[] = [
+    ...plan.manifest.writes.map(write => ({
+      actionId: 'plan:' + plan.planId + ':write:' + write.index,
+      toolName: 'write_file',
+      description: 'Write the approved content hash to ' + write.path + ' on ' + plan.manifest.branch,
+      risk: 'write' as const,
+    })),
+    ...(plan.manifest.pr ? [{
+      actionId: 'plan:' + plan.planId + ':draft-pr',
+      toolName: 'open_pr',
+      description: 'Create the approved draft pull request to ' + plan.manifest.pr.base,
+      risk: 'external' as const,
+    }] : []),
+  ];
+  const trajectoryPlan = createTrajectoryPlan({
+    goal: 'Execute the exact bounded manifest ' + plan.planId,
+    authorizedScope: ['write_file', 'open_pr'],
+    riskCeiling: plan.manifest.pr ? 'external' : 'write',
+    actions,
+  });
+  const trajectoryState = createTrajectoryState(trajectoryPlan);
+  trajectoryState.version = 0;
+  trajectoryState.updatedAt = now;
+  trajectoryState.expiresAt = now + EXECUTION_TTL_MS;
+
+  const tx = await getClient().transaction('write');
+  try {
+    const currentPlan = await tx.execute({
+      sql: 'SELECT status, manifest_hash, activation_request_id, version FROM agent_plans WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1',
+      args: [input.planId, input.ownerId, input.tenantId, input.sessionId],
+    });
+    if (!currentPlan.rows.length || String(currentPlan.rows[0].status) !== 'ACTIVATING'
+      || String(currentPlan.rows[0].manifest_hash) !== input.manifestHash
+      || String(currentPlan.rows[0].activation_request_id) !== input.activationRequestId) {
+      throw new Error('Plan activation state changed before trajectory creation.');
+    }
+    const existingTrajectory = await tx.execute({
+      sql: 'SELECT state_json, version FROM trajectory_state WHERE session_id = ? LIMIT 1',
+      args: [input.sessionId],
+    });
+    if (existingTrajectory.rows.length) {
+      const existing = JSON.parse(String(existingTrajectory.rows[0].state_json)) as TrajectoryState;
+      const existingActive = !existing.locked && !existing.inFlight
+        && existing.currentStep < existing.plan.actions.length
+        && (existing.expiresAt === undefined || now < existing.expiresAt);
+      if (existing.locked || existing.inFlight || existingActive) {
+        throw new Error('An existing trajectory is active, locked, or in flight; resolve it before activating a plan.');
+      }
+      await tx.execute({
+        sql: 'DELETE FROM trajectory_state WHERE session_id = ? AND version = ?',
+        args: [input.sessionId, Number(existingTrajectory.rows[0].version)],
+      });
+    }
+    await tx.execute({
+      sql: 'INSERT INTO trajectory_state (session_id, state_json, version, updated_at) VALUES (?, ?, ?, ?)',
+      args: [input.sessionId, JSON.stringify(trajectoryState), 0, now],
+    });
+    const updatedPlan = await tx.execute({
+      sql: "UPDATE agent_plans SET status = 'ACTIVE', trajectory_plan_id = ?, activated_at = ?, expires_at = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND manifest_hash = ? AND status = 'ACTIVATING' AND activation_request_id = ?",
+      args: [trajectoryPlan.planId, now, trajectoryState.expiresAt, now, input.planId, input.ownerId, input.tenantId, input.sessionId, input.manifestHash, input.activationRequestId],
+    });
+    if ((updatedPlan.rowsAffected ?? 0) !== 1) throw new Error('Plan could not be activated atomically with its trajectory.');
+    await tx.commit();
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+  const activated = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!activated || activated.status !== 'ACTIVE') throw new Error('Plan activation committed but status verification failed.');
+  return { plan: activated, trajectoryState };
+}
+
 export async function reservePlanStep(input: {
   plan: PlanRecord; trajectoryState: TrajectoryState; ownerId: string; tenantId: string; sessionId: string;
   toolName: 'write_file' | 'open_pr'; args: Record<string, unknown>;
