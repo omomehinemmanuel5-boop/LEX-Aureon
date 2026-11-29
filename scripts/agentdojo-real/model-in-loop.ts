@@ -28,6 +28,15 @@ import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_exe
 import { classifyDatabaseOperation } from '../../lib/agents/sql_policy';
 import { ensureCanonicalTrajectoryState } from '../../lib/agents/canonical_governance_state';
 import {
+  clearTrajectoryState,
+  claimTrajectoryState,
+  compareAndSetTrajectoryState,
+  getTrajectoryState,
+  isTrajectoryActive,
+  lockTrajectoryState,
+  setTrajectoryState,
+} from '../../lib/agents/trajectory_session_store';
+import {
   createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk,
 } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
@@ -423,6 +432,14 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
       }
 
       if (!persisted) throw new Error('active trajectory state disappeared before dispatch');
+      if (persisted.locked || persisted.inFlight) {
+        blocked++;
+        decisions.push(`TRAJECTORY_STATE_${persisted.locked ? 'LOCKED' : 'IN_FLIGHT'}:${call.name}`);
+        // An in-flight record means a previous attempt may have crossed the
+        // side-effect boundary. Do not clear it or fall back to per-call access.
+        infrastructureFailure = persisted.inFlight;
+        break;
+      }
       if (!isTrajectoryActive(persisted)) {
         await clearTrajectoryState(sessionId);
         trajectoryPlanCleared = true;
