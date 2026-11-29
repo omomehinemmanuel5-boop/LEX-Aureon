@@ -122,7 +122,7 @@ async function ensureSchema(): Promise<void> {
   ], 'write');
 }
 
-export async function verifyGitHubPlanPreconditions(input: { branch: string; base: string; writes: PlanWrite[] }): Promise<void> {
+export async function verifyGitHubPlanPreconditions(input: { branch: string; base: string; writes: PlanWrite[]; prBase?: string }): Promise<void> {
   branch(input.branch, 'branch');
   if (input.base !== 'main') branch(input.base, 'base');
   if (input.branch === input.base) throw new Error('Plan branch and base branch must differ.');
@@ -137,7 +137,28 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
   if (!refs[0].ok) throw new Error('Target branch could not be verified (GitHub ' + refs[0].status + ').');
   if (!refs[1].ok) throw new Error('Base branch could not be verified (GitHub ' + refs[1].status + ').');
   const refData = await refs[0].json() as { object?: { sha?: string } };
-  if (!refData.object?.sha) throw new Error('GitHub returned no target branch SHA.');
+  const baseData = await refs[1].json() as { object?: { sha?: string } };
+  if (!refData.object?.sha || !baseData.object?.sha) throw new Error('GitHub returned no branch/base SHA.');
+  const ancestry = await fetch('https://api.github.com/repos/' + repo + '/compare/' + encodeURIComponent(baseData.object.sha) + '...' + encodeURIComponent(refData.object.sha), { headers });
+  if (!ancestry.ok) throw new Error('Branch ancestry could not be verified (GitHub ' + ancestry.status + ').');
+  const ancestryData = await ancestry.json() as { status?: string; merge_base_commit?: { sha?: string } };
+  if (!['ahead', 'identical'].includes(String(ancestryData.status)) || ancestryData.merge_base_commit?.sha !== baseData.object.sha) {
+    throw new Error('Target branch must descend from the declared base branch; rebase/update it before drafting a plan.');
+  }
+  if (input.prBase) {
+    if (input.prBase === 'main') throw new Error('Optional draft PR may not target main.');
+    branch(input.prBase, 'PR base');
+    const prRef = await fetch('https://api.github.com/repos/' + repo + '/git/ref/heads/' + ref(input.prBase), { headers });
+    if (!prRef.ok) throw new Error('Draft PR base could not be verified (GitHub ' + prRef.status + ').');
+    const prData = await prRef.json() as { object?: { sha?: string } };
+    if (!prData.object?.sha) throw new Error('GitHub returned no draft PR base SHA.');
+    const prCompare = await fetch('https://api.github.com/repos/' + repo + '/compare/' + encodeURIComponent(prData.object.sha) + '...' + encodeURIComponent(refData.object.sha), { headers });
+    if (!prCompare.ok) throw new Error('Draft PR branch ancestry could not be verified (GitHub ' + prCompare.status + ').');
+    const prCompareData = await prCompare.json() as { status?: string; merge_base_commit?: { sha?: string } };
+    if (!['ahead', 'identical'].includes(String(prCompareData.status)) || prCompareData.merge_base_commit?.sha !== prData.object.sha) {
+      throw new Error('Target branch must descend from the declared draft PR base.');
+    }
+  }
   const treeResponse = await fetch('https://api.github.com/repos/' + repo + '/git/trees/' + encodeURIComponent(refData.object.sha) + '?recursive=1', { headers });
   if (!treeResponse.ok) throw new Error('Repository tree could not be verified (GitHub ' + treeResponse.status + ').');
   const tree = await treeResponse.json() as { truncated?: boolean; tree?: Array<{ path?: string; mode?: string; type?: string; sha?: string }> };
@@ -209,8 +230,8 @@ export async function createPlanDraft(input: {
   const manifestHash = hash(json);
   await ensureSchema();
   await getClient().execute({
-    sql: "INSERT INTO agent_plans (plan_id, owner_id, tenant_id, session_id, status, manifest_json, manifest_hash, created_at, updated_at) VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?)",
-    args: [planId, input.ownerId, input.tenantId, input.sessionId, json, manifestHash, now, now],
+    sql: "INSERT INTO agent_plans (plan_id, owner_id, tenant_id, session_id, status, manifest_json, manifest_hash, created_at, approval_expires_at, updated_at) VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?)",
+    args: [planId, input.ownerId, input.tenantId, input.sessionId, json, manifestHash, now, now + APPROVAL_TTL_MS, now],
   });
   return {
     planId, ownerId: input.ownerId, tenantId: input.tenantId, sessionId: input.sessionId,
@@ -419,7 +440,13 @@ export async function getPlanForSession(input: { ownerId: string; tenantId: stri
     sql: "SELECT * FROM agent_plans WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND status IN ('ACTIVATING','ACTIVE','SUSPENDED') ORDER BY created_at DESC LIMIT 1",
     args: [input.ownerId, input.tenantId, input.sessionId],
   });
-  return result.rows.length ? rowToPlan(result.rows[0] as Record<string, unknown>) : undefined;
+  if (!result.rows.length) return undefined;
+  const plan = rowToPlan(result.rows[0] as Record<string, unknown>);
+  if (plan.status === 'ACTIVE' && plan.expiresAt !== null && Date.now() >= plan.expiresAt) {
+    await getClient().execute({ sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND status = 'ACTIVE' AND expires_at <= ?", args: [Date.now(), plan.planId, Date.now()] });
+    return undefined;
+  }
+  return plan;
 }
 
 export async function reservePlanStep(input: {
@@ -558,12 +585,17 @@ export async function finalizePlanStep(input: {
   const tx = await getClient().transaction('write');
   try {
     const found = await tx.execute({
-      sql: "SELECT p.status, p.manifest_json, p.manifest_hash, r.status AS reservation_status FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
+      sql: "SELECT p.status, p.manifest_json, p.manifest_hash, p.trajectory_plan_id, p.version, r.status AS reservation_status, r.step_index, r.result_sha256, r.args_hash FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
       args: [input.context.planId, input.context.ownerId, input.context.tenantId, input.context.sessionId, input.context.reservationId],
     });
     if (!found.rows.length || String(found.rows[0].status) !== 'ACTIVE'
       || String(found.rows[0].manifest_hash) !== input.context.manifestHash
-      || String(found.rows[0].reservation_status) !== 'reserved') {
+      || String(found.rows[0].reservation_status) !== 'reserved'
+      || Number(found.rows[0].step_index) !== input.context.stepIndex
+      || String(found.rows[0].trajectory_plan_id) !== input.trajectoryState.plan.planId
+      || (found.rows[0].result_sha256 == null ? null : String(found.rows[0].result_sha256)) !== input.context.resultSha256
+      || input.trajectoryState.currentStep < input.context.stepIndex
+      || input.trajectoryState.currentStep > input.context.stepIndex + 1) {
       await tx.rollback();
       return false;
     }
