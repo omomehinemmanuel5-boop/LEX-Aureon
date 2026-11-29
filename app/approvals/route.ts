@@ -49,7 +49,8 @@ export async function GET(req: Request): Promise<Response> {
     return response('<h1>Account verification unavailable</h1><p>Lex could not verify your account session. No approval information was disclosed. Try again later.</p>', 503);
   }
   if (!user) {
-    return response('<h1>Owner sign-in required</h1><p>Sign in to your verified Lex owner account, then return to this approval link. The link alone cannot approve or deny an action.</p><p><a href="/keys">Sign in to Lex</a></p>');
+    const signInUrl = `/keys?return_to=${encodeURIComponent(`/approvals?id=${requestId}`)}`;
+    return response(`<h1>Owner sign-in required</h1><p>Sign in to your verified Lex owner account. Lex will return you to this exact approval request afterward. The link alone cannot approve or deny an action.</p><p><a href="${escapeHtml(signInUrl)}">Sign in to Lex</a></p>`);
   }
 
   try {
