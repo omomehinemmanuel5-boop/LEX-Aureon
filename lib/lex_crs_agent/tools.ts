@@ -75,6 +75,7 @@ import { advanceRecoveryPlane } from '../agents/recovery_runtime';
 import { requestClientRecoveryPulse } from '../agents/client_recovery_service';
 import { deriveRecoveryState, recoveryCapabilityAllowed, recoveryCanaryPredicateFailures, RECOVERY_STABILITY_THRESHOLD } from '../agents/recovery_state';
 import { validateTargetBranch, validateBaseBranch } from './tools/github_branch_validation';
+import { evaluateGitHubWritePrecondition } from './github_write_preconditions';
 
 const FRONTEND_REPO  = 'omomehinemmanuel5-boop/LEX-Aureon';
 const BENCHMARK_REPO = 'omomehinemmanuel5-boop/Lexaureon-Benchmark';
@@ -142,45 +143,102 @@ export async function search_code({
 // ── Shared GitHub commit logic. MCP dispatch applies the constitutional
 //    executor and action-bound authorization before invoking either registry
 //    alias; this function only performs the already-authorized GitHub write. ──
+export interface GitHubWriteEvidence {
+  commitSha: string;
+  blobSha: string;
+  path: string;
+  repo: string;
+  branch?: string;
+}
+
+export interface GitHubWriteResult {
+  status: 'committed' | 'rejected' | 'unknown';
+  display: string;
+  evidence?: GitHubWriteEvidence;
+}
+
+// Shared GitHub commit logic. The expected-state check is performed against
+// the live Contents API response immediately before the PUT. The typed result
+// preserves full commit/blob identities for future governed plan adapters.
 async function commitToGitHub({
-  path, content, message, repo, branch,
-}: { path: string; content: string; message: string; repo: string; branch?: string }, credential: string, signal?: AbortSignal): Promise<string> {
+  path, content, message, repo, branch, expectedSha, expectedAbsent,
+}: {
+  path: string; content: string; message: string; repo: string; branch?: string;
+  expectedSha?: string; expectedAbsent?: boolean;
+}, credential: string, signal?: AbortSignal): Promise<GitHubWriteResult> {
   signal?.throwIfAborted();
-  let sha: string | undefined;
   const existing = await ghFetch(`/repos/${repo}/contents/${path}${branch ? `?ref=${encodeURIComponent(branch)}` : ''}`, { signal }, credential);
+  let existingSha: string | undefined;
   if (existing.ok) {
-    const d = await existing.json() as { sha?: string };
-    sha = d.sha;
+    const current = await existing.json() as { sha?: string };
+    existingSha = current.sha;
   }
+  const precondition = evaluateGitHubWritePrecondition(
+    { ok: existing.ok, status: existing.status, sha: existingSha },
+    { expectedSha, expectedAbsent },
+  );
+  if (!precondition.allowed) {
+    return { status: 'rejected', display: `Error: ${precondition.reason}` };
+  }
+
   const body: Record<string, unknown> = {
     message: `[Lex CRS Agent] ${message}`,
     content: Buffer.from(content).toString('base64'),
   };
-  if (sha) body.sha = sha;
+  if (precondition.sha) body.sha = precondition.sha;
   if (branch !== undefined) body.branch = branch;
+
   // The caller's deadline may have elapsed while the current file was read;
   // never begin the mutating PUT after cancellation.
   signal?.throwIfAborted();
-  const res = await ghFetch(`/repos/${repo}/contents/${path}`, {
-    method: 'PUT', body: JSON.stringify(body), signal,
-  }, credential);
-  if (!res.ok) {
-    const err = await res.json() as { message?: string };
-    return `Error committing: ${err.message ?? res.status}`;
+  let res: Response;
+  try {
+    res = await ghFetch(`/repos/${repo}/contents/${path}`, {
+      method: 'PUT', body: JSON.stringify(body), signal,
+    }, credential);
+  } catch {
+    return {
+      status: 'unknown',
+      display: 'EXECUTION_STATUS=unknown_after_github_write_request. Reconcile the branch and resulting blob before retrying.',
+    };
   }
-  const d = await res.json() as { commit?: { sha?: string } };
-  return `✓ Committed: ${d.commit?.sha?.slice(0, 10)} — ${path} [${repo}]`;
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({})) as { message?: string };
+    const ambiguous = res.status >= 500;
+    return {
+      status: ambiguous ? 'unknown' : 'rejected',
+      display: ambiguous
+        ? `EXECUTION_STATUS=unknown_after_github_http_${res.status}. Reconcile the branch and resulting blob before retrying.`
+        : `Error committing: ${err.message ?? res.status}`,
+    };
+  }
+
+  const data = await res.json() as { commit?: { sha?: string }; content?: { sha?: string } };
+  const commitSha = data.commit?.sha;
+  const blobSha = data.content?.sha;
+  if (!commitSha || !blobSha) {
+    return {
+      status: 'unknown',
+      display: 'EXECUTION_STATUS=unknown_github_commit_identity_missing. Reconcile the branch and resulting blob before retrying.',
+    };
+  }
+  return {
+    status: 'committed',
+    display: `✓ Committed: ${commitSha.slice(0, 10)} — ${path} [${repo}]`,
+    evidence: { commitSha, blobSha, path, repo, ...(branch !== undefined ? { branch } : {}) },
+  };
 }
 
 // ── write_file (PURE) ─────────────────────────────────────────────────────────
 // Logic only. Governance is applied at the registry/dispatch level.
-export async function write_file(input: {
-  path: string; content: string; message: string; repo?: string; branch?: string; approval_token?: unknown;
-}, signal?: AbortSignal): Promise<string> {
-  const { path, content, message, repo = FRONTEND_REPO, branch, approval_token } = input;
+export async function write_file_with_evidence(input: {
+  path: string; content: string; message: string; repo?: string; branch?: string;
+  expected_sha?: string; expected_absent?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<GitHubWriteResult> {
+  const { path, content, message, repo = FRONTEND_REPO, branch, expected_sha, expected_absent, approval_token } = input;
   if (branch !== undefined) {
     const branchError = validateTargetBranch(branch);
-    if (branchError) return 'Error: invalid branch: ' + branchError;
+    if (branchError) return { status: 'rejected', display: 'Error: invalid branch: ' + branchError };
   }
   let credential: string;
   try {
@@ -190,9 +248,25 @@ export async function write_file(input: {
       args: input,
     });
   } catch (error) {
-    return `Error: ${error instanceof Error ? error.message : 'Lex privileged credential check failed.'}`;
+    return {
+      status: 'rejected',
+      display: `Error: ${error instanceof Error ? error.message : 'Lex privileged credential check failed.'}`,
+    };
   }
-  return commitToGitHub({ path, content, message, repo, ...(branch !== undefined ? { branch } : {}) }, credential, signal);
+  return commitToGitHub({
+    path, content, message, repo,
+    ...(branch !== undefined ? { branch } : {}),
+    ...(expected_sha !== undefined ? { expectedSha: expected_sha } : {}),
+    ...(expected_absent !== undefined ? { expectedAbsent: expected_absent } : {}),
+  }, credential, signal);
+}
+
+/** Public MCP compatibility wrapper; preserves the existing string response. */
+export async function write_file(input: {
+  path: string; content: string; message: string; repo?: string; branch?: string;
+  expected_sha?: string; expected_absent?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<string> {
+  return (await write_file_with_evidence(input, signal)).display;
 }
 
 /** Create a branch from the current head of main or an explicitly selected base branch. */
@@ -1463,10 +1537,10 @@ export const TOOL_REGISTRY: Record<string, (args: Record<string, unknown>, signa
   read_file:                (a) => read_file(a as { path: string; repo?: string }),
   list_directory:           (a) => list_directory(a as { path?: string; repo?: string }),
   search_code:              (a) => search_code(a as { query: string; repo?: string }),
-  write_file:               (a, signal) => write_file(a as { path: string; content: string; message: string; repo?: string; branch?: string }, signal),
+  write_file:               (a, signal) => write_file(a as { path: string; content: string; message: string; repo?: string; branch?: string; expected_sha?: string; expected_absent?: boolean }, signal),
   create_branch:            (a, signal) => create_branch(a as { branch: string; from_branch?: string }, signal),
   open_pr:                  (a, signal) => open_pr(a as { head: string; base?: string; title: string; body?: string }, signal),
-  write_file_governed:      (a, signal) => write_file(a as { path: string; content: string; message: string; repo?: string }, signal),
+  write_file_governed:      (a, signal) => write_file(a as { path: string; content: string; message: string; repo?: string; expected_sha?: string; expected_absent?: boolean }, signal),
   get_build_status:         () => get_build_status(),
   get_workflow_run:         (a) => get_workflow_run(a as { workflow?: string; run_id?: number; repo?: string }),
   get_workflow_log:         (a) => get_workflow_log(a as { job_id: number; repo?: string; maxChars?: number }),
@@ -1551,6 +1625,8 @@ export const TOOL_DEFINITIONS = [
         task_context: { type: 'string', description: 'Optional. Context for risk measurement.' },
         approval_request_id: { type: 'string', description: 'One-time human-approved exact-action request ID returned by request_approval.' },
         branch: { type: 'string', description: 'Optional target branch. Must start with govern/ or fix/. Invalid names are rejected before any GitHub request; omitted preserves default-branch behavior.' },
+        expected_sha: { type: 'string', description: 'Optional strict replace precondition: current file blob SHA must match exactly or the write is rejected.' },
+        expected_absent: { type: 'boolean', description: 'Optional strict create precondition: set true to require a confirmed 404 for this path before writing.' },
         ...REPO_PARAM,
       },
       required: ['path', 'content', 'message'],
