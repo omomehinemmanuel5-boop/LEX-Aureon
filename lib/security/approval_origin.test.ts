@@ -208,3 +208,34 @@ describe('Lex API-key origin validation', () => {
     expect(isTrustedApprovalOrigin(req)).toBe(false);
   });
 });
+
+
+describe('CSRF-verified embedded approval submissions', () => {
+  it('accepts a missing-Origin WebView form only after the caller verifies the session-bound CSRF proof', () => {
+    const req = new Request('https://lexaureon.com/approvals/link/id/approved', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
+    expect(isTrustedApprovalDecisionOrigin(req, true)).toBe(true);
+  });
+
+  it('continues rejecting explicit cross-origin values even with a valid CSRF proof', () => {
+    const req = new Request('https://lexaureon.com/approvals/link/id/approved', {
+      method: 'POST',
+      headers: { origin: 'https://attacker.example', 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedApprovalDecisionOrigin(req, true)).toBe(false);
+  });
+
+  it('rejects explicit cross-site Fetch Metadata even when Origin is omitted', () => {
+    const req = new Request('https://lexaureon.com/approvals/link/id/approved', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'sec-fetch-site': 'cross-site',
+      },
+    });
+    expect(isTrustedApprovalDecisionOrigin(req, true)).toBe(false);
+  });
+});
