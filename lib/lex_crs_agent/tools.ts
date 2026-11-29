@@ -1850,7 +1850,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'draft_plan',
-    description: 'Create a durable draft of a bounded Tier 1 write plan. This does not execute writes or grant authority. Every path, branch, expected prior blob state, resulting content hash, and commit-message hash is bound into an immutable manifest. Request operator approval for activate_plan only after reviewing the returned plan_id and manifest_hash.',
+    description: 'Create a durable draft of a bounded Tier 1 write plan (up to 20 ordered writes across at most 10 files). This does not execute writes or grant authority. Every path, branch, expected prior blob state, resulting content hash, and commit-message hash is bound into an immutable manifest. For a later replace of a path already written earlier in the same plan, set expected_before_sha to previous_step; runtime derives the exact SHA-1 from that earlier completed receipt. Request operator approval for activate_plan only after reviewing the returned plan_id and manifest_hash.',
     parameters: {
       type: 'object',
       properties: {
@@ -1864,7 +1864,7 @@ export const TOOL_DEFINITIONS = [
               index: { type: 'integer' },
               path: { type: 'string', description: 'Only docs/** and __tests__/** paths are permitted.' },
               op: { type: 'string', enum: ['create', 'replace'] },
-              expected_before_sha: { anyOf: [{ type: 'string' }, { type: 'null' }], description: 'Null for create; exact 40-character Git blob SHA-1 for replace.' },
+              expected_before_sha: { anyOf: [{ type: 'string' }, { type: 'null' }], description: 'Null for a first create; exact 40-character Git blob SHA-1 for a first replace; previous_step for a later replace of the same path, whose precondition is derived from the prior completed write receipt.' },
               result_sha256: { type: 'string', description: 'SHA-256 of the exact UTF-8 file content to be submitted later.' },
               message_sha256: { type: 'string', description: 'SHA-256 of the exact commit message to be submitted later.' },
             },
