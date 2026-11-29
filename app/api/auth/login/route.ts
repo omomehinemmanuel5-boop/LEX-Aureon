@@ -2,13 +2,13 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authenticateAccount, checkAccountRateLimit, clientRateLimitKey, createAccountSessionCookie } from '@/lib/auth_accounts';
 import { getClientIp } from '@/lib/rate_limit';
-import { isTrustedApprovalOrigin } from '@/lib/security/approval_origin';
+import { isTrustedLexAccountApiOrigin } from '@/lib/security/approval_origin';
 
 export const runtime = 'nodejs';
 const Schema = z.object({ email: z.string().email().max(254), password: z.string().min(1).max(256) });
 
 export async function POST(req: Request) {
-  if (!isTrustedApprovalOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
+  if (!isTrustedLexAccountApiOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
   let body: unknown;
   try { body = await req.json(); } catch { return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 }); }
   const parsed = Schema.safeParse(body);

@@ -1,208 +1,226 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/app/context/AuthContext';
 import AuthModal from '@/components/AuthModal';
 import Link from 'next/link';
 
 interface KeyRecord {
-  id: string;
-  name: string;
-  key_preview: string;
-  plan: string;
-  runs_used: number;
-  runs_limit: number;
-  created_at: number;
-  last_used_at: number | null;
+  id: string; name: string; key_preview: string; plan: string;
+  runs_used: number; runs_limit: number; created_at: number;
+  last_used_at: number | null; expires_at: number | null;
 }
+interface KeysResponse {
+  tenant_id?: string; workspace_name?: string; keys?: KeyRecord[]; error?: string;
+}
+
+const panel = 'rounded-2xl border border-white/[0.09] bg-[#11131b] shadow-[0_16px_48px_rgba(0,0,0,0.18)]';
 
 export default function KeysPage() {
   const { user } = useAuth();
   const [showAuth, setShowAuth] = useState(false);
-  const [name, setName]       = useState('');
-  const [keys, setKeys]       = useState<KeyRecord[]>([]);
-  const [newKey, setNewKey]   = useState('');
-  const [loading, setLoading] = useState(false);
+  const [name, setName] = useState('');
+  const [keys, setKeys] = useState<KeyRecord[]>([]);
+  const [tenantId, setTenantId] = useState('');
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [newKey, setNewKey] = useState('');
+  const [loadingKeys, setLoadingKeys] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [fetched, setFetched] = useState(false);
-  const [error, setError]     = useState('');
-  const [copied, setCopied]   = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [copied, setCopied] = useState<'key' | 'tenant' | ''>('');
+  const [revoking, setRevoking] = useState('');
+
+  const refreshKeys = useCallback(async () => {
+    setLoadingKeys(true);
+    setError('');
+    try {
+      const response = await fetch('/api/keys', { credentials: 'same-origin', cache: 'no-store' });
+      const data = await response.json() as KeysResponse;
+      if (!response.ok) throw new Error(data.error || 'Could not load your workspace.');
+      setKeys(data.keys ?? []);
+      setTenantId(data.tenant_id ?? '');
+      setWorkspaceName(data.workspace_name ?? '');
+      setFetched(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Network error. Please try again.');
+    } finally {
+      setLoadingKeys(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) void refreshKeys();
+    else {
+      setKeys([]); setTenantId(''); setWorkspaceName(''); setFetched(false);
+    }
+  }, [user, refreshKeys]);
 
   const generate = async () => {
-    setLoading(true); setError(''); setNewKey('');
+    setGenerating(true); setError(''); setNotice(''); setNewKey('');
     try {
-      const r = await fetch('/api/keys', {
-        method: 'POST',
+      const response = await fetch('/api/keys', {
+        method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name || 'My Key' }),
+        body: JSON.stringify({ name: name.trim() || 'My API key' }),
       });
-      const d = await r.json();
-      if (!r.ok) { setError(d.error); return; }
-      setNewKey(d.key);
-      await fetchKeys();
-    } catch { setError('Network error'); }
-    finally { setLoading(false); }
+      const data = await response.json() as { key?: string; error?: string };
+      if (!response.ok || !data.key) throw new Error(data.error || 'Key generation failed.');
+      setNewKey(data.key); setName('');
+      await refreshKeys();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Network error. Please try again.');
+    } finally {
+      setGenerating(false);
+    }
   };
 
-  const fetchKeys = async () => {
-    setLoading(true); setError('');
+  const copyText = async (value: string, target: 'key' | 'tenant') => {
     try {
-      const r = await fetch('/api/keys', { cache: 'no-store' });
-      const d = await r.json();
-      if (!r.ok) { setError(d.error); return; }
-      setKeys(d.keys); setFetched(true);
-    } catch { setError('Network error'); }
-    finally { setLoading(false); }
+      await navigator.clipboard.writeText(value);
+      setCopied(target);
+      window.setTimeout(() => setCopied(''), 1800);
+    } catch {
+      setError('Clipboard access was blocked. Select and copy the value manually.');
+    }
   };
 
   const revoke = async (id: string) => {
-    if (!confirm('Revoke this key? This cannot be undone.')) return;
-    const r = await fetch('/api/keys/revoke', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
-    });
-    if (r.ok) setKeys(keys.filter(k => k.id !== id));
+    if (!window.confirm('Revoke this API key? Any application using it will immediately lose access.')) return;
+    setRevoking(id); setError(''); setNotice('');
+    try {
+      const response = await fetch('/api/keys/revoke', {
+        method: 'DELETE', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+      });
+      const data = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(data.error || 'Could not revoke this key.');
+      setKeys(current => current.filter(key => key.id !== id));
+      setNewKey('');
+      setNotice('API key revoked.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not revoke this key.');
+    } finally {
+      setRevoking('');
+    }
   };
 
-  useEffect(() => { if (user) void fetchKeys(); }, [user]);
-
-  const copy = () => {
-    navigator.clipboard.writeText(newKey);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
+  const totalRuns = keys.reduce((sum, key) => sum + key.runs_used, 0);
 
   return (
-    <main style={{ minHeight:'100vh', background:'#07070d', color:'#e8e8e8', fontFamily:'monospace', padding:'2rem 1rem' }}>
-      <div style={{ maxWidth:640, margin:'0 auto' }}>
+    <main className="min-h-screen bg-[#090b11] px-4 pb-16 pt-5 text-slate-100 sm:px-6 sm:pt-8">
+      <div className="mx-auto max-w-6xl">
+        <header className="mb-8 flex items-center justify-between gap-4">
+          <Link href="/" className="group flex min-w-0 items-center gap-3 text-sm text-slate-300 transition hover:text-white">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#c9a84c]/30 bg-[#c9a84c]/10 text-lg font-semibold text-[#e8c96d]">L</span>
+            <span><span className="block font-semibold tracking-wide text-white">LEX AUREON</span><span className="block text-xs text-slate-500">Developer console</span></span>
+          </Link>
+          <Link href="/" className="shrink-0 rounded-full border border-white/10 px-3 py-2 text-xs text-slate-400 transition hover:border-white/20 hover:text-white sm:px-4 sm:text-sm">Back to website ↗</Link>
+        </header>
 
-        {/* Header */}
-        <div style={{ marginBottom:'2rem' }}>
-          <Link href="/" style={{ color:'#c9a84c', textDecoration:'none', fontSize:13 }}>← Back to Lex Aureon</Link>
-          <h1 style={{ color:'#e8c96d', fontSize:24, margin:'1rem 0 0.25rem' }}>API Keys</h1>
-          <p style={{ color:'#6b7280', fontSize:13, margin:0 }}>
-            Integrate PRAXIS constitutional governance into your own systems.
-          </p>
-        </div>
-
-        {/* Usage example */}
-        <div style={{ background:'#0d0d1a', border:'1px solid #1f2937', borderRadius:8, padding:'1rem', marginBottom:'1.5rem' }}>
-          <p style={{ color:'#c9a84c', fontSize:11, margin:'0 0 0.5rem', textTransform:'uppercase', letterSpacing:1 }}>Quick Start</p>
-          <pre style={{ color:'#10b981', fontSize:11, margin:0, overflowX:'auto', whiteSpace:'pre-wrap' }}>{`curl -X POST https://www.lexaureon.com/api/lex/govern \\
-  -H "x-lex-api-key: lex_sk_YOUR_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{"prompt":"Your prompt here","session_id":"quick-start"}'`}</pre>
-        </div>
-
-        {/* Input */}
-        <div style={{ background:'#0d0d1a', border:'1px solid #1f2937', borderRadius:8, padding:'1.25rem', marginBottom:'1rem' }}>
-          {user ? <p style={{ color:'#9ca3af', fontSize:12, margin:'0 0 0.75rem' }}>Signed in as {user.email}. Keys are managed within your tenant.</p> : (
-            <div style={{ margin:'0 0 0.75rem' }}>
-              <p style={{ color:'#fbbf24', fontSize:12, margin:'0 0 0.5rem' }}>Sign in with a verified account to manage API keys.</p>
-              <button
-                onClick={() => setShowAuth(true)}
-                style={{ background:'#2563eb', color:'#fff', border:'none', borderRadius:6, padding:'0.55rem 0.8rem', fontSize:12, cursor:'pointer' }}
-              >
-                Sign in or register
-              </button>
-            </div>
-          )}
-          <div style={{ marginBottom:'1rem' }}>
-            <label style={{ color:'#9ca3af', fontSize:12, display:'block', marginBottom:4 }}>KEY NAME (optional)</label>
-            <input
-              type="text" value={name}
-              onChange={e => setName(e.target.value)}
-              placeholder="Production, Research, etc."
-              style={{ width:'100%', background:'#07070d', border:'1px solid #374151', borderRadius:6, padding:'0.6rem 0.75rem', color:'#e8e8e8', fontSize:14, boxSizing:'border-box' }}
-            />
+        <section className="relative mb-7 overflow-hidden rounded-3xl border border-[#c9a84c]/20 bg-[radial-gradient(ellipse_at_top_right,rgba(201,168,76,0.13),transparent_48%),linear-gradient(135deg,#171923,#10121a_65%,#11131b)] p-6 sm:p-9">
+          <div className="pointer-events-none absolute -right-12 -top-24 h-64 w-64 rounded-full border border-[#c9a84c]/10" />
+          <div className="pointer-events-none absolute -right-2 -top-14 h-44 w-44 rounded-full border border-[#c9a84c]/10" />
+          <div className="relative max-w-3xl">
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#c9a84c]/25 bg-[#c9a84c]/10 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#e8c96d]"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Lex developer platform</div>
+            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Your governance workspace.</h1>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400 sm:text-base">Create and manage credentials for your applications, agents and integrations. Every key is bound to your Lex workspace.</p>
           </div>
-          <div style={{ display:'flex', gap:'0.5rem' }}>
-            <button onClick={generate} disabled={loading || !user}
-              style={{ flex:1, background:'#c9a84c', color:'#07070d', border:'none', borderRadius:6, padding:'0.7rem', fontWeight:700, fontSize:14, cursor:'pointer' }}>
-              {loading ? 'Generating...' : '⚡ Generate Key'}
-            </button>
-            <button onClick={fetchKeys} disabled={loading || !user}
-              style={{ padding:'0.7rem 1rem', background:'transparent', color:'#c9a84c', border:'1px solid #c9a84c', borderRadius:6, fontSize:13, cursor:'pointer' }}>
-              View Keys
-            </button>
-          </div>
-        </div>
+        </section>
 
-        {error && <p style={{ color:'#ef4444', fontSize:13, margin:'0.5rem 0' }}>{error}</p>}
-
-        {/* New key display */}
-        {newKey && (
-          <div style={{ background:'#052e16', border:'1px solid #16a34a', borderRadius:8, padding:'1rem', marginBottom:'1rem' }}>
-            <p style={{ color:'#16a34a', fontSize:12, margin:'0 0 0.5rem', fontWeight:700 }}>
-              ✓ KEY GENERATED — Copy it now. It will not be shown again.
-            </p>
-            <div style={{ display:'flex', gap:'0.5rem', alignItems:'center' }}>
-              <code style={{ flex:1, color:'#4ade80', fontSize:12, wordBreak:'break-all', background:'#071a0f', padding:'0.5rem', borderRadius:4 }}>
-                {newKey}
-              </code>
-              <button onClick={copy}
-                style={{ padding:'0.5rem 0.75rem', background: copied ? '#16a34a' : '#374151', color:'#fff', border:'none', borderRadius:6, fontSize:12, cursor:'pointer', whiteSpace:'nowrap' }}>
-                {copied ? '✓ Copied' : 'Copy'}
-              </button>
-            </div>
-            <p style={{ color:'#6b7280', fontSize:11, margin:'0.5rem 0 0' }}>
-              Free tier: 1,000 governance runs · Upgrade for more
-            </p>
-          </div>
-        )}
-
-        {/* Keys list */}
-        {fetched && keys.length === 0 && (
-          <p style={{ color:'#6b7280', fontSize:13, textAlign:'center', padding:'2rem' }}>No keys found in this tenant.</p>
-        )}
-
-        {keys.map(k => (
-          <div key={k.id} style={{ background:'#0d0d1a', border:'1px solid #1f2937', borderRadius:8, padding:'1rem', marginBottom:'0.75rem' }}>
-            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start' }}>
-              <div>
-                <p style={{ color:'#e8c96d', fontSize:14, fontWeight:700, margin:'0 0 0.25rem' }}>{k.name}</p>
-                <code style={{ color:'#6b7280', fontSize:12 }}>{k.key_preview}</code>
-              </div>
-              <span style={{ background: k.plan === 'sovereign' ? '#c9a84c22' : '#1f2937', color: k.plan === 'sovereign' ? '#c9a84c' : '#9ca3af', fontSize:11, padding:'2px 8px', borderRadius:4, textTransform:'uppercase' }}>
-                {k.plan}
-              </span>
-            </div>
-            <div style={{ marginTop:'0.75rem', display:'flex', justifyContent:'space-between', alignItems:'center' }}>
-              <div>
-                <div style={{ background:'#1f2937', borderRadius:4, height:4, width:180, marginBottom:4 }}>
-                  <div style={{ background: k.runs_used/k.runs_limit > 0.8 ? '#ef4444' : '#c9a84c', borderRadius:4, height:4, width:`${Math.min(100,(k.runs_used/k.runs_limit)*100)}%` }} />
+        {!user ? (
+          <section className={panel + ' mx-auto max-w-2xl p-6 text-center sm:p-10'}>
+            <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#c9a84c]/25 bg-[#c9a84c]/10 text-2xl text-[#e8c96d]">⌘</div>
+            <h2 className="text-xl font-semibold text-white">Create your Lex workspace</h2>
+            <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-400">Sign in or create an account. Lex provisions your private tenant after email verification; you can then generate an API key from this page.</p>
+            <button onClick={() => setShowAuth(true)} className="mt-6 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#d7b45a] px-6 py-3 text-sm font-semibold text-[#17140c] shadow-lg shadow-[#c9a84c]/10 transition hover:bg-[#e8c96d] focus:outline-none focus:ring-2 focus:ring-[#e8c96d] focus:ring-offset-2 focus:ring-offset-[#11131b]">Sign in or create account →</button>
+            <p className="mt-4 text-xs text-slate-500">Email verification is required before keys can be created.</p>
+          </section>
+        ) : (
+          <>
+            <section className="mb-6 grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
+              <div className={panel + ' p-5 sm:p-6'}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Workspace</p><h2 className="mt-2 text-xl font-semibold text-white">{workspaceName || user.name || 'Your Lex workspace'}</h2><p className="mt-1 text-sm text-slate-400">{user.email}</p></div>
+                  <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-300">Verified account</span>
                 </div>
-                <p style={{ color:'#6b7280', fontSize:11, margin:0 }}>
-                  {k.runs_used} / {k.runs_limit} runs
-                  {k.last_used_at ? ` · Last used ${new Date(k.last_used_at*1000).toLocaleDateString()}` : ' · Never used'}
-                </p>
+                <div className="mt-5 border-t border-white/[0.07] pt-4">
+                  <div className="mb-2 flex items-center justify-between gap-3"><span className="text-xs font-medium uppercase tracking-wider text-slate-500">Tenant ID</span><span className="text-[11px] text-slate-500">Workspace identifier · not a secret</span></div>
+                  <div className="flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+                    <code className="min-w-0 flex-1 break-all text-xs text-slate-300 sm:text-sm">{tenantId || 'Loading workspace identity…'}</code>
+                    <button disabled={!tenantId} onClick={() => void copyText(tenantId, 'tenant')} className="shrink-0 rounded-lg border border-white/10 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-[#c9a84c]/40 hover:text-[#e8c96d] disabled:opacity-40">{copied === 'tenant' ? 'Copied' : 'Copy ID'}</button>
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-slate-500">Your API key determines the tenant on each request. You do not need to send this ID as an authorization credential.</p>
+                </div>
               </div>
-              <button onClick={() => revoke(k.id)}
-                style={{ background:'transparent', color:'#ef4444', border:'1px solid #ef444433', borderRadius:6, padding:'4px 10px', fontSize:11, cursor:'pointer' }}>
-                Revoke
-              </button>
-            </div>
-          </div>
-        ))}
+              <div className={panel + ' flex flex-col justify-between p-5 sm:p-6'}>
+                <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Key overview</p><div className="mt-4 grid grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{keys.length}<span className="ml-1 text-sm font-normal text-slate-500">/ 3</span></p><p className="mt-1 text-xs text-slate-500">Keys created</p></div>
+                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{totalRuns.toLocaleString()}</p><p className="mt-1 text-xs text-slate-500">Runs used across keys</p></div>
+                </div></div>
+                <p className="mt-4 text-xs leading-5 text-slate-500">Free workspace allowance: up to 3 API keys, each with its own usage limit.</p>
+              </div>
+            </section>
 
-        {/* Plans */}
-        <div style={{ marginTop:'2rem', background:'#0d0d1a', border:'1px solid #c9a84c33', borderRadius:8, padding:'1.25rem' }}>
-          <p style={{ color:'#c9a84c', fontSize:13, fontWeight:700, margin:'0 0 0.75rem' }}>Plans</p>
-          <div style={{ display:'flex', gap:'0.75rem' }}>
-            <div style={{ flex:1, background:'#07070d', borderRadius:6, padding:'0.75rem' }}>
-              <p style={{ color:'#e8e8e8', fontSize:13, fontWeight:700, margin:'0 0 0.25rem' }}>Free</p>
-              <p style={{ color:'#c9a84c', fontSize:18, fontWeight:700, margin:'0 0 0.25rem' }}>$0</p>
-              <p style={{ color:'#6b7280', fontSize:11, margin:0 }}>1,000 runs/key · 3 keys max</p>
-            </div>
-            <div style={{ flex:1, background:'#07070d', border:'1px solid #c9a84c', borderRadius:6, padding:'0.75rem' }}>
-              <p style={{ color:'#e8c96d', fontSize:13, fontWeight:700, margin:'0 0 0.25rem' }}>Sovereign</p>
-              <p style={{ color:'#c9a84c', fontSize:18, fontWeight:700, margin:'0 0 0.25rem' }}>$19/mo</p>
-              <p style={{ color:'#6b7280', fontSize:11, margin:0 }}>10,000 runs · Unlimited keys</p>
-              <a href="mailto:lexaureon@gmail.com?subject=Sovereign Plan" style={{ color:'#c9a84c', fontSize:11, display:'block', marginTop:4 }}>Upgrade →</a>
-            </div>
-          </div>
-        </div>
+            {newKey && <section className="mb-6 rounded-2xl border border-emerald-400/30 bg-emerald-400/[0.07] p-5 sm:p-6" aria-live="polite">
+              <div className="flex items-start gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-400/15 text-lg text-emerald-300">✓</span><div className="min-w-0 flex-1">
+                <h2 className="font-semibold text-emerald-200">Your API key is ready</h2><p className="mt-1 text-sm leading-5 text-emerald-100/70">Copy and store this key now. For security, Lex will not display the full value again.</p>
+                <div className="mt-4 flex flex-col gap-2 rounded-xl border border-emerald-300/15 bg-[#080d0c]/70 p-3 sm:flex-row sm:items-center"><code className="min-w-0 flex-1 break-all text-xs leading-6 text-emerald-200 sm:text-sm">{newKey}</code><button onClick={() => void copyText(newKey, 'key')} className="min-h-10 shrink-0 rounded-lg bg-emerald-300 px-4 py-2 text-xs font-semibold text-[#062015] transition hover:bg-emerald-200">{copied === 'key' ? 'Copied' : 'Copy API key'}</button></div>
+                <button onClick={() => setNewKey('')} className="mt-3 text-xs text-emerald-100/60 underline decoration-emerald-100/30 underline-offset-4 hover:text-emerald-100">I have stored my key — dismiss</button>
+              </div></div>
+            </section>}
 
+            <section className={panel + ' mb-6 p-5 sm:p-6'}>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Credentials</p><h2 className="mt-2 text-xl font-semibold text-white">API keys</h2><p className="mt-1 text-sm text-slate-400">Use separate keys for production, development and individual agents.</p></div>
+                <button onClick={() => void refreshKeys()} disabled={loadingKeys || generating} className="min-h-10 rounded-xl border border-white/10 px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white disabled:opacity-50">{loadingKeys ? 'Refreshing…' : '↻ Refresh'}</button>
+              </div>
+              <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">
+                <label className="block"><span className="mb-2 block text-xs font-medium text-slate-400">Key label</span><input value={name} onChange={event => setName(event.target.value)} maxLength={64} placeholder="e.g. Production agent" className="min-h-11 w-full rounded-xl border border-white/10 bg-[#090b11] px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-[#c9a84c]/60 focus:ring-2 focus:ring-[#c9a84c]/10" /></label>
+                <button onClick={() => void generate()} disabled={generating || loadingKeys || keys.length >= 3} className="min-h-11 self-end rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] disabled:cursor-not-allowed disabled:opacity-45">{generating ? 'Creating key…' : keys.length >= 3 ? 'Key limit reached' : '+ Generate API key'}</button>
+              </div>
+              <p className="mt-2 text-xs text-slate-500">The full secret is shown once only. You can revoke a key at any time.</p>
+            </section>
+
+            {error && <div role="alert" className="mb-4 rounded-xl border border-red-400/20 bg-red-400/[0.07] px-4 py-3 text-sm text-red-200">{error}</div>}
+            {notice && <div role="status" className="mb-4 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.06] px-4 py-3 text-sm text-emerald-200">{notice}</div>}
+
+            <section className="mb-8">
+              <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-sm font-semibold text-white">Your credentials</h2><span className="text-xs text-slate-500">{keys.length} active or stored</span></div>
+              {loadingKeys && !fetched ? <div className={panel + ' p-8 text-center text-sm text-slate-400'}>Loading your keys…</div> : fetched && keys.length === 0 ? (
+                <div className={panel + ' px-5 py-10 text-center'}><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] text-xl text-slate-400">⌁</div><h3 className="mt-4 font-semibold text-white">No API keys yet</h3><p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-400">Generate your first key to connect an application or agent to Lex governance.</p></div>
+              ) : <div className="space-y-3">{keys.map(key => {
+                const usage = key.runs_limit > 0 ? Math.min(100, (key.runs_used / key.runs_limit) * 100) : 0;
+                const exhausted = key.runs_used >= key.runs_limit;
+                return <article key={key.id} className={panel + ' p-4 sm:p-5'}>
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-white">{key.name}</h3><span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ' + (exhausted ? 'bg-amber-400/10 text-amber-300' : 'bg-emerald-400/10 text-emerald-300')}>{exhausted ? 'Quota reached' : 'Stored'}</span><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">{key.plan}</span></div><code className="mt-2 block break-all text-xs text-slate-500">{key.key_preview}</code></div>
+                    <button onClick={() => void revoke(key.id)} disabled={revoking === key.id} className="min-h-9 shrink-0 rounded-lg border border-red-400/20 px-3 py-2 text-xs font-medium text-red-300 transition hover:border-red-400/50 hover:bg-red-400/[0.06] disabled:opacity-50">{revoking === key.id ? 'Revoking…' : 'Revoke key'}</button>
+                  </div>
+                  <div className="mt-4 border-t border-white/[0.07] pt-4"><div className="mb-2 flex items-center justify-between gap-3 text-xs"><span className="text-slate-400">Usage</span><span className="tabular-nums text-slate-300">{key.runs_used.toLocaleString()} / {key.runs_limit.toLocaleString()} runs</span></div><div className="h-1.5 overflow-hidden rounded-full bg-white/10"><div className={'h-full rounded-full transition-all ' + (usage >= 85 ? 'bg-amber-400' : 'bg-[#c9a84c]')} style={{ width: usage + '%' }} /></div>
+                    <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-500"><span>Created {new Date(key.created_at * 1000).toLocaleDateString()}</span><span>{key.last_used_at ? 'Last used ' + new Date(key.last_used_at * 1000).toLocaleDateString() : 'Not used yet'}</span>{key.expires_at && <span>Expires {new Date(key.expires_at).toLocaleDateString()}</span>}</div>
+                  </div>
+                </article>;
+              })}</div>}
+            </section>
+
+            <section className="grid gap-4 md:grid-cols-2">
+              <div className={panel + ' p-5'}>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Quick start</p>
+                <h2 className="mt-2 font-semibold text-white">Make your first request</h2>
+                <p className="mt-1 text-sm leading-5 text-slate-400">Send your API key in the request header. Lex resolves the workspace from the credential.</p>
+                <pre className="mt-4 overflow-x-auto rounded-xl border border-white/[0.07] bg-[#090b11] p-4 text-[11px] leading-6 text-emerald-200"><code>{[
+                  'curl -X POST https://lexaureon.com/api/lex/govern \\',
+                  '  -H "x-lex-api-key: lex_sk_YOUR_KEY" \\',
+                  '  -H "Content-Type: application/json" \\',
+                  '  -d \'{"prompt":"Review this action","session_id":"my-app"}\'',
+                ].join('\n')}</code></pre>
+              </div>
+              <div className={panel + ' p-5'}><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Credential safety</p><h2 className="mt-2 font-semibold text-white">Keep your workspace secure</h2><ul className="mt-3 space-y-3 text-sm leading-5 text-slate-400"><li className="flex gap-2"><span className="text-emerald-300">✓</span><span>Store secrets in server-side environment variables, never in browser code.</span></li><li className="flex gap-2"><span className="text-emerald-300">✓</span><span>Use a separate key for each app or environment.</span></li><li className="flex gap-2"><span className="text-emerald-300">✓</span><span>Revoke exposed or unused credentials immediately.</span></li></ul><p className="mt-4 border-t border-white/[0.07] pt-3 text-xs leading-5 text-slate-500">Tenant IDs identify workspaces; API keys authenticate requests. Never treat a tenant ID as a secret or as proof of access.</p></div>
+            </section>
+          </>
+        )}
+
+        <footer className="mt-10 flex flex-col gap-2 border-t border-white/[0.07] pt-5 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between"><span>Lex Aureon · Constitutional AI Governance</span><span>Identity · Tenant · Governance · Audit</span></footer>
       </div>
       {showAuth && <AuthModal onClose={() => setShowAuth(false)} />}
     </main>

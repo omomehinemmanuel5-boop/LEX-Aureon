@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin } from './approval_origin';
+import { describe, expect, it, vi } from 'vitest';
+import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAuthFormPost, isTrustedLexAccountApiOrigin, isTrustedLexKeyApiOrigin } from './approval_origin';
 
 describe('approval origin validation', () => {
   it.each(['https://lexaureon.com', 'https://www.lexaureon.com'])('accepts official Origin %s', origin => {
@@ -51,5 +51,160 @@ describe('approval origin validation', () => {
       },
     });
     expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
+  });
+});
+
+
+describe('OAuth form origin validation', () => {
+  const preview = 'https://lexaureonfrontendx-3du8zl771-emmanuel-s-projects-3e873a13.vercel.app';
+
+  it('accepts an exact same-origin OAuth form POST from a Lex Vercel preview', () => {
+    const req = new Request(preview + '/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: preview, 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(true);
+  });
+
+  it('accepts the official Lex origin', () => {
+    const req = new Request('https://www.lexaureon.com/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: 'https://www.lexaureon.com', 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(true);
+  });
+
+  it.each([
+    'https://evil.example',
+    'https://lexaureonfrontendx-evil.vercel.app',
+    'http://lexaureonfrontendx-3du8zl771-emmanuel-s-projects-3e873a13.vercel.app',
+  ])('rejects untrusted or non-HTTPS OAuth origins: %s', origin => {
+    const req = new Request(preview + '/oauth/authorize', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(false);
+  });
+
+  it('rejects a cross-origin request even if its Origin is otherwise an approved Lex origin', () => {
+    const req = new Request(preview + '/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: 'https://www.lexaureon.com', 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(false);
+  });
+
+  it('does not expand approval or account-management origin trust to preview deployments', () => {
+    const req = new Request(preview + '/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: preview, 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedApprovalOrigin(req)).toBe(false);
+    expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
+  });
+});
+
+
+describe('Lex account API origin validation', () => {
+  const preview = 'https://lexaureonfrontendx-git-fix-7e7799-emmanuel-s-projects-3e873a13.vercel.app';
+
+  it('accepts same-origin JSON account requests on an owned HTTPS preview', () => {
+    const req = new Request(preview + '/api/auth/register', {
+      method: 'POST',
+      headers: { origin: preview, 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexAccountApiOrigin(req)).toBe(true);
+  });
+
+  it('accepts official Lex account requests', () => {
+    const req = new Request('https://www.lexaureon.com/api/auth/register', {
+      method: 'POST',
+      headers: { origin: 'https://www.lexaureon.com', 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexAccountApiOrigin(req)).toBe(true);
+  });
+
+  it('accepts the exact runtime Vercel deployment origin even when its hostname is not covered by the legacy pattern', () => {
+    vi.stubEnv('VERCEL_URL', 'lexaureon-preview.example.vercel.app');
+    const preview = 'https://lexaureon-preview.example.vercel.app';
+    const req = new Request(preview + '/api/auth/register', {
+      method: 'POST',
+      headers: { origin: preview, 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexAccountApiOrigin(req)).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    'https://evil.example',
+    'https://lexaureonfrontendx-evil.vercel.app',
+    'http://lexaureonfrontendx-git-fix-7e7799-emmanuel-s-projects-3e873a13.vercel.app',
+  ])('rejects cross-origin, untrusted, or non-HTTPS account requests: %s', origin => {
+    const req = new Request(preview + '/api/auth/register', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexAccountApiOrigin(req)).toBe(false);
+  });
+
+  it('rejects requests without Origin and non-JSON content types', () => {
+    const missingOrigin = new Request(preview + '/api/auth/register', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+    });
+    const wrongContentType = new Request(preview + '/api/auth/register', {
+      method: 'POST', headers: { origin: preview, 'content-type': 'text/plain' },
+    });
+    expect(isTrustedLexAccountApiOrigin(missingOrigin)).toBe(false);
+    expect(isTrustedLexAccountApiOrigin(wrongContentType)).toBe(false);
+  });
+
+  it('does not grant preview-origin trust to approval endpoints', () => {
+    const req = new Request(preview + '/api/auth/register', {
+      method: 'POST', headers: { origin: preview, 'content-type': 'application/json' },
+    });
+    expect(isTrustedApprovalOrigin(req)).toBe(false);
+    expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
+  });
+});
+
+describe('Lex API-key origin validation', () => {
+  const preview = 'https://lexaureonfrontendx-git-fix-7e7799-emmanuel-s-projects-3e873a13.vercel.app';
+
+  it.each([preview, 'https://www.lexaureon.com'])('accepts same-origin JSON key creation on %s', origin => {
+    const req = new Request(origin + '/api/keys', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexKeyApiOrigin(req)).toBe(true);
+  });
+
+  it.each([
+    'https://evil.example',
+    'http://lexaureonfrontendx-git-fix-7e7799-emmanuel-s-projects-3e873a13.vercel.app',
+  ])('rejects untrusted or non-HTTPS key creation origins: %s', origin => {
+    const req = new Request(preview + '/api/keys', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexKeyApiOrigin(req)).toBe(false);
+  });
+
+  it('rejects missing Origin, non-JSON, and non-POST key requests', () => {
+    expect(isTrustedLexKeyApiOrigin(new Request(preview + '/api/keys', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+    }))).toBe(false);
+    expect(isTrustedLexKeyApiOrigin(new Request(preview + '/api/keys', {
+      method: 'POST', headers: { origin: preview, 'content-type': 'text/plain' },
+    }))).toBe(false);
+    expect(isTrustedLexKeyApiOrigin(new Request(preview + '/api/keys', {
+      method: 'GET', headers: { origin: preview, 'content-type': 'application/json' },
+    }))).toBe(false);
+  });
+
+  it('does not broaden approval-origin trust', () => {
+    const req = new Request(preview + '/api/keys', {
+      method: 'POST', headers: { origin: preview, 'content-type': 'application/json' },
+    });
+    expect(isTrustedApprovalOrigin(req)).toBe(false);
   });
 });

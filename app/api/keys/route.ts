@@ -2,14 +2,14 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { generateApiKey, getKeysByTenantId } from '@/lib/api_keys';
 import { accountFromCookie } from '@/lib/auth_accounts';
-import { isTrustedApprovalOrigin } from '@/lib/security/approval_origin';
+import { isTrustedLexKeyApiOrigin } from '@/lib/security/approval_origin';
 
 const KeyCreateSchema = z.object({
   name:  z.string().max(64).optional(),
 }).strict();
 
 export async function POST(req: Request) {
-  if (!isTrustedApprovalOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
+  if (!isTrustedLexKeyApiOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
   const user = await accountFromCookie(req.headers.get('cookie')).catch(() => null);
   if (!user) return NextResponse.json({ error: 'Verified account sign-in required.' }, { status: 401 });
   try {
@@ -50,7 +50,7 @@ export async function GET(req: Request) {
       plan: k.plan, runs_used: k.runs_used, runs_limit: k.runs_limit,
       created_at: k.created_at, last_used_at: k.last_used_at, expires_at: k.expires_at,
     }));
-    return NextResponse.json({ ok: true, keys: masked, total: masked.length });
+    return NextResponse.json({ ok: true, tenant_id: user.tenantId, workspace_name: user.name, keys: masked, total: masked.length });
   } catch (e) {
     return NextResponse.json({ error: String(e).slice(0, 200) }, { status: 500 });
   }

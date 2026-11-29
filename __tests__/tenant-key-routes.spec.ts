@@ -1,16 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { accountFromCookie, getKeysByTenantId, generateApiKey, revokeKeyForTenant, isTrustedApprovalOrigin } = vi.hoisted(() => ({
+const { accountFromCookie, getKeysByTenantId, generateApiKey, revokeKeyForTenant, isTrustedApprovalOrigin, isTrustedLexKeyApiOrigin } = vi.hoisted(() => ({
   accountFromCookie: vi.fn(),
   getKeysByTenantId: vi.fn(),
   generateApiKey: vi.fn(),
   revokeKeyForTenant: vi.fn(),
   isTrustedApprovalOrigin: vi.fn(),
+  isTrustedLexKeyApiOrigin: vi.fn(),
 }));
 
 vi.mock('@/lib/auth_accounts', () => ({ accountFromCookie }));
 vi.mock('@/lib/api_keys', () => ({ getKeysByTenantId, generateApiKey, revokeKeyForTenant }));
-vi.mock('@/lib/security/approval_origin', () => ({ isTrustedApprovalOrigin }));
+vi.mock('@/lib/security/approval_origin', () => ({ isTrustedApprovalOrigin, isTrustedLexKeyApiOrigin }));
 
 import { GET, POST } from '../app/api/keys/route';
 import { DELETE } from '../app/api/keys/revoke/route';
@@ -32,6 +33,7 @@ describe('tenant-scoped API key routes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     isTrustedApprovalOrigin.mockReturnValue(true);
+    isTrustedLexKeyApiOrigin.mockReturnValue(true);
     accountFromCookie.mockResolvedValue(account);
     getKeysByTenantId.mockResolvedValue([]);
     generateApiKey.mockResolvedValue(createdKey);
