@@ -15,9 +15,10 @@ export async function decideApprovalRequestForOwner(input: {
   const result = await getClient().execute({
     sql: `UPDATE approval_requests
           SET status = ?, decided_at = ?, decided_by = ?
-          WHERE request_id = ? AND owner_id = ? AND tenant_id = ?
+          WHERE request_id = ? AND tenant_id = ?
+            AND EXISTS (SELECT 1 FROM api_keys k WHERE k.id = approval_requests.owner_id AND k.tenant_id = ?)
             AND status = 'pending' AND expires_at > ?`,
-    args: [input.decision, now, `user:${input.ownerId}`, input.requestId, input.ownerId, input.tenantId, now],
+    args: [input.decision, now, `user:${input.ownerId}`, input.requestId, input.tenantId, input.tenantId, now],
   });
   return (result.rowsAffected ?? 0) === 1;
 }
