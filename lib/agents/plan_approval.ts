@@ -500,7 +500,8 @@ export async function reservePlanStep(input: {
   await ensureSchema();
   const plan = input.plan;
   const state = input.trajectoryState;
-  if (plan.status !== 'ACTIVE' || plan.ownerId !== input.ownerId || plan.tenantId !== input.tenantId
+  if (plan.status !== 'ACTIVE' || plan.manifest.repository !== PLAN_REPOSITORY
+    || plan.ownerId !== input.ownerId || plan.tenantId !== input.tenantId
     || plan.sessionId !== input.sessionId || plan.trajectoryPlanId !== state.plan.planId
     || state.locked || !state.inFlight) throw new Error('Active plan identity or trajectory claim does not match.');
   if (plan.expiresAt === null || Date.now() >= plan.expiresAt) throw new Error('Plan has expired.');
@@ -514,7 +515,7 @@ export async function reservePlanStep(input: {
   let resultSha256: string | null = null;
   if (write) {
     if (input.toolName !== 'write_file' || input.args.path !== write.path || input.args.branch !== plan.manifest.branch
-      || (typeof input.args.repo === 'string' && input.args.repo !== 'omomehinemmanuel5-boop/LEX-Aureon')
+      || (input.args.repo !== undefined && input.args.repo !== PLAN_REPOSITORY)
       || typeof input.args.content !== 'string' || hash(input.args.content) !== write.result_sha256
       || typeof input.args.message !== 'string' || hash(input.args.message) !== write.message_sha256) {
       throw new Error('Write does not match the exact approved path, branch, content hash, and message hash.');
@@ -523,19 +524,21 @@ export async function reservePlanStep(input: {
     resultSha256 = write.result_sha256;
     delete executionArgs.expected_sha;
     delete executionArgs.expected_absent;
-    executionArgs.repo = 'omomehinemmanuel5-boop/LEX-Aureon';
+    executionArgs.repo = PLAN_REPOSITORY;
     if (write.op === 'replace') executionArgs.expected_sha = write.expected_before_sha;
     else delete executionArgs.expected_sha;
     executionArgs.expected_absent = write.op === 'create';
   } else {
     if (index !== plan.manifest.writes.length) throw new Error('Plan cursor is outside the approved manifest action range.');
     const pr = plan.manifest.pr;
-    if (!pr || input.toolName !== 'open_pr' || input.args.head !== plan.manifest.branch
-      || input.args.base !== pr.base || input.args.draft !== true
+    if (!pr || input.toolName !== 'open_pr' || plan.manifest.repository !== PLAN_REPOSITORY
+      || (input.args.repo !== undefined && input.args.repo !== PLAN_REPOSITORY)
+      || input.args.head !== plan.manifest.branch || input.args.base !== pr.base || input.args.draft !== true
       || typeof input.args.title !== 'string' || typeof input.args.body !== 'string'
       || hash(input.args.title) !== pr.title_sha256 || hash(input.args.body) !== pr.body_sha256) {
       throw new Error('PR action does not match the exact approved draft PR manifest.');
     }
+    executionArgs.repo = PLAN_REPOSITORY;
     executionArgs.draft = true;
   }
   const argsHash = hash(stable(executionArgs));
