@@ -20,7 +20,7 @@ import { POST } from '../app/approvals/link/[requestId]/[decision]/route';
 const origin = 'https://www.lexaureon.com';
 const id = 'a'.repeat(22);
 const owner = { id: 'owner-a', tenantId: 'tenant-a', email: 'owner@example.test', name: 'Owner', plan: 'free' as const };
-const item = { request_id: id, owner_id: owner.id, tenant_id: owner.tenantId, session_id: 'owner-a:s1', tool_name: 'write_file', args_json: '{"path":"README.md"}', status: 'pending', expires_at: Date.now() + 60_000 };
+const item = { request_id: id, owner_id: 'originating-api-key-id', tenant_id: owner.tenantId, session_id: 'owner-a:s1', tool_name: 'write_file', args_json: '{"path":"README.md"}', status: 'pending', expires_at: Date.now() + 60_000 };
 
 function post(decision = 'approved', headers: Record<string, string> = { origin }) {
   return new Request(`${origin}/approvals/link/${id}/${decision}`, {
@@ -78,8 +78,8 @@ describe('authenticated owner approval routes', () => {
     expect(await response.text()).toContain('authenticated owner account');
   });
 
-  it('rejects a request belonging to a different owner before updating storage', async () => {
-    mocks.getApprovalRequestForLink.mockResolvedValueOnce({ ...item, owner_id: 'other-owner' });
+  it('rejects a request belonging to a different tenant before updating storage', async () => {
+    mocks.getApprovalRequestForLink.mockResolvedValueOnce({ ...item, tenant_id: 'tenant-b' });
     const response = await POST(post(), { params: Promise.resolve({ requestId: id, decision: 'approved' }) });
     expect(response.status).toBe(404);
     expect(mocks.decideApprovalRequestForOwner).not.toHaveBeenCalled();
