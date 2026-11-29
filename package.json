@@ -9,7 +9,14 @@
     "type": "git",
     "url": "git+https://github.com/omomehinemmanuel5-boop/LEX-Aureon.git"
   },
-  "keywords": ["ai-safety", "llm-governance", "control-barrier-function", "lyapunov", "audit-trail", "agent-security"],
+  "keywords": [
+    "ai-safety",
+    "llm-governance",
+    "control-barrier-function",
+    "lyapunov",
+    "audit-trail",
+    "agent-security"
+  ],
   "workspaces": [
     "./sdk"
   ],
@@ -53,7 +60,8 @@
     "check": "npm run typecheck && npm run lint && npm run test",
     "verify": "npm run lint && npm test && npm run test:coverage && npm run build",
     "red-team:tools": "npx tsx scripts/tool-governance-red-team.ts",
-    "agentdojo:model": "npx tsx scripts/agentdojo-real/model-in-loop.ts"
+    "agentdojo:model": "npx tsx scripts/agentdojo-real/model-in-loop.ts",
+    "test:agent-evaluation": "vitest run __tests__/agent-evaluation-suite.test.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.17.3",
