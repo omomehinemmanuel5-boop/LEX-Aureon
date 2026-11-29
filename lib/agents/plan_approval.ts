@@ -262,7 +262,7 @@ export async function createPlanDraft(input: {
   return {
     planId, ownerId: input.ownerId, tenantId: input.tenantId, sessionId: input.sessionId,
     status: 'DRAFT', manifest, manifestHash, approvalRequestId: null, activationRequestId: null,
-    trajectoryPlanId: null, createdAt: now, approvalExpiresAt: null, expiresAt: null, version: 0,
+    trajectoryPlanId: null, createdAt: now, approvalExpiresAt: now + APPROVAL_TTL_MS, expiresAt: null, version: 0,
   };
 }
 
