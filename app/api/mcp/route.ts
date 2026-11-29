@@ -1549,6 +1549,9 @@ async function handlePost(req: Request) {
 
         if (trajectoryOutcome.timedOut) {
           const pausedState = await lockTrajectoryState(sessionId, 'execution_unknown_after_deadline');
+          if (planAuthorization?.kind === 'plan_step' && sessionPlan) {
+            await suspendPlan({ planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId, reason: 'execution_unknown_after_deadline' });
+          }
           return NextResponse.json({
             jsonrpc: '2.0',
             result: { content: [{
@@ -1565,6 +1568,88 @@ async function handlePost(req: Request) {
           });
         }
         const execution = trajectoryOutcome.value;
+
+        if (planAuthorization?.kind === 'plan_step' && sessionPlan) {
+          const afterRead = await canonicalStateReader.refresh({ sessionId, actorId, capability: 'write' });
+          const rawEvidence = planEvidence as {
+            status?: string; commitSha?: string; blobSha?: string; resultSha256?: string;
+            number?: number; url?: string; headSha?: string; message?: string;
+          } | undefined;
+          const before = planBeforeState?.available ? {
+            C: planBeforeState.state.C, R: planBeforeState.state.R,
+            S: planBeforeState.state.S, M: planBeforeState.state.M,
+          } : undefined;
+          const after = afterRead.available ? {
+            C: afterRead.state.C, R: afterRead.state.R,
+            S: afterRead.state.S, M: afterRead.state.M,
+          } : undefined;
+          const evidence: Record<string, unknown> = {
+            status: rawEvidence?.status ?? 'not_dispatched',
+            message: rawEvidence?.message ?? execution.trajectory.reason,
+            measurement: before && after ? 'task_context' : 'unavailable',
+            before, after,
+            ...(rawEvidence?.commitSha ? { commit_sha: rawEvidence.commitSha } : {}),
+            ...(rawEvidence?.blobSha ? { blob_sha: rawEvidence.blobSha } : {}),
+            ...(rawEvidence?.resultSha256 ? { result_sha256: rawEvidence.resultSha256 } : {}),
+            ...(rawEvidence?.number ? { pr_number: rawEvidence.number } : {}),
+            ...(rawEvidence?.url ? { pr_url: rawEvidence.url } : {}),
+            ...(rawEvidence?.headSha ? { pr_head_sha: rawEvidence.headSha } : {}),
+            governance_receipt_id: execution.governance.receiptId ?? null,
+            trajectory_step_before: execution.trajectory.stepBefore,
+            trajectory_step_after: execution.trajectory.stepAfter,
+          };
+          const evidenceConfirmed = planAuthorization.toolName === 'write_file'
+            ? rawEvidence?.status === 'committed' && Boolean(rawEvidence.commitSha && rawEvidence.blobSha)
+            : rawEvidence?.status === 'created' && Number.isInteger(rawEvidence.number) && Boolean(rawEvidence.url);
+          const outcome: 'completed' | 'blocked' | 'unknown' =
+            execution.trajectory.executionStatus === 'unknown' || rawEvidence?.status === 'unknown'
+              ? 'unknown'
+              : execution.governance.approved && evidenceConfirmed && before && after
+                ? 'completed'
+                : 'blocked';
+          const finalized = await finalizePlanStep({
+            context: planAuthorization,
+            trajectoryState: execution.state,
+            expectedTrajectoryVersion: claimedVersion,
+            outcome,
+            evidence,
+          });
+          if (!finalized) {
+            return NextResponse.json({
+              jsonrpc: '2.0',
+              error: { code: -32045, message: 'Plan step outcome could not be durably reconciled with its trajectory cursor; execution is paused.' },
+              id,
+            }, { status: 409 });
+          }
+          return NextResponse.json({
+            jsonrpc: '2.0',
+            result: {
+              content: [{ type: 'text', text: execution.result }],
+              plan: {
+                plan_id: sessionPlan.planId,
+                status: outcome === 'completed'
+                  ? (execution.state.currentStep >= sessionPlan.manifest.writes.length + (sessionPlan.manifest.pr ? 1 : 0) ? 'COMPLETED' : 'ACTIVE')
+                  : 'SUSPENDED',
+                manifest_hash: sessionPlan.manifestHash,
+                step_index: planAuthorization.stepIndex,
+                step_status: outcome,
+                evidence,
+              },
+              trajectory: {
+                decision: execution.trajectory.decision,
+                reason: execution.trajectory.reason,
+                plan_id: execution.trajectory.planId,
+                session_id: execution.trajectory.sessionId,
+                step_before: execution.trajectory.stepBefore,
+                step_after: execution.trajectory.stepAfter,
+                drift_score: execution.trajectory.driftScore,
+                execution_status: execution.trajectory.executionStatus,
+                receipt_id: execution.governance.receiptId ?? null,
+              },
+            },
+            id,
+          });
+        }
 
         if (execution.result === 'SCOPED_GRANT_FALLBACK_APPROVAL') {
           // Release the in-flight trajectory claim because no handler ran; then use the ordinary approval path.
