@@ -1532,6 +1532,20 @@ async function handlePost(req: Request) {
               return evidence.displayText;
             };
           } catch (error) {
+            const planStatus = await getPlanStatus({
+              planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
+            }).catch(() => undefined);
+            const hasStaleReservation = isRecord(planStatus)
+              && Array.isArray(planStatus.steps)
+              && planStatus.steps.some(step => isRecord(step)
+                && step.index === claimedState.currentStep
+                && (step.status === 'reserved' || step.status === 'unknown'));
+            if (planAuthorization?.kind === 'plan_step' || hasStaleReservation) {
+              await suspendPlan({
+                planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
+                reason: 'plan_step_reservation_or_preflight_interrupted',
+              });
+            }
             await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
             return mcpToolResult(id, {
               status: 'denied', decision: 'PLAN_STEP_MISMATCH',
