@@ -87,6 +87,11 @@ jobs:
           NEXT_PUBLIC_SITE_URL: https://lexaureon.com
         run: npm run agent-eval:governance
 
+      - name: Agent evaluation durable libSQL state and receipt integration (local isolated database)
+        env:
+          NODE_ENV: test
+        run: npm run agent-eval:state-backed
+
       - name: Security invariant harness (seeded trajectories + write boundary)
         if: always()
         run: |
