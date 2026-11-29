@@ -1093,6 +1093,12 @@ async function handlePost(req: Request) {
             if (!draft || draft.status !== 'DRAFT' || draft.manifestHash !== manifestHash) {
               return 'Error: activate_plan approval must reference an existing draft and its exact manifest_hash.';
             }
+            exactArgs.plan_summary = {
+              plan_id: draft.planId, manifest_hash: draft.manifestHash,
+              branch: draft.manifest.branch, base: draft.manifest.base,
+              writes: draft.manifest.writes.map(write => ({ ...write })),
+              pr: draft.manifest.pr ?? null,
+            };
           }
           const created = await createApprovalRequest({ ownerId, tenantId: tenantId ?? '', sessionId, toolName: requestedTool, args: exactArgs });
           if (requestedTool === 'activate_plan') {
@@ -1180,6 +1186,17 @@ async function handlePost(req: Request) {
         if (!planId || !manifestHash || !activationRequestId) {
           return invalidParams(id ?? null, 'plan_id, manifest_hash, and the exact approval_request_id are required.');
         }
+        const activationPlan = await getPlan(planId, ownerId, tenantId ?? '', sessionId);
+        if (!activationPlan || activationPlan.manifestHash !== manifestHash
+          || !['AWAITING_APPROVAL', 'ACTIVATING'].includes(activationPlan.status)) {
+          return mcpToolResult(id, { status: 'denied', reason: 'Plan manifest is not awaiting this activation.' });
+        }
+        toolArgs.plan_summary = {
+          plan_id: activationPlan.planId, manifest_hash: activationPlan.manifestHash,
+          branch: activationPlan.manifest.branch, base: activationPlan.manifest.base,
+          writes: activationPlan.manifest.writes.map(write => ({ ...write })),
+          pr: activationPlan.manifest.pr ?? null,
+        };
         const approvalState = await getApprovalRequestStatus({
           requestId: activationRequestId, ownerId, tenantId: tenantId ?? '', sessionId,
           toolName: 'activate_plan', args: toolArgs,
