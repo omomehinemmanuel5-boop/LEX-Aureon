@@ -1665,7 +1665,7 @@ async function handlePost(req: Request) {
           const afterRead = await canonicalStateReader.refresh({ sessionId, actorId, capability: 'write' }).catch(() => undefined);
           const rawEvidence = planEvidence as {
             status?: string; commitSha?: string; blobSha?: string; resultSha256?: string;
-            number?: number; url?: string; headSha?: string; message?: string;
+            number?: number; url?: string; headSha?: string; draft?: boolean; message?: string;
           } | undefined;
           const before = planBeforeState?.available ? {
             C: planBeforeState.state.C, R: planBeforeState.state.R,
@@ -1686,6 +1686,7 @@ async function handlePost(req: Request) {
             ...(rawEvidence?.number ? { pr_number: rawEvidence.number } : {}),
             ...(rawEvidence?.url ? { pr_url: rawEvidence.url } : {}),
             ...(rawEvidence?.headSha ? { pr_head_sha: rawEvidence.headSha } : {}),
+            ...(rawEvidence?.draft !== undefined ? { pr_draft: rawEvidence.draft } : {}),
             governance_receipt_id: execution.governance.receiptId ?? null,
             trajectory_step_before: execution.trajectory.stepBefore,
             trajectory_step_after: execution.trajectory.stepAfter,
