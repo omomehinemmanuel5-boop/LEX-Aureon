@@ -85,7 +85,7 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
 
   it.each([
     ['action-id mutation', { actionId: 'forged-action-id' }, 'trajectory_step_mismatch'],
-    ['tool substitution', { toolName: 'delete_file' }, 'risk_ceiling_exceeded'],
+    ['tool substitution', { toolName: 'delete_file' }, 'action_outside_authorized_scope'],
     ['risk escalation', { risk: 'destructive' as const }, 'risk_ceiling_exceeded'],
   ])('denies %s before the governed executor or tool handler runs', async (_label, overrides, reason) => {
     const world = freshWorld({ 'README.md': '# Synthetic project' });
