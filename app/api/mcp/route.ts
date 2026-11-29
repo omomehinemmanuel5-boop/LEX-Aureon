@@ -8,13 +8,13 @@ import { sigmaWithinBound } from '@/lib/agents/sigma_decay';
  */
 
 import { NextResponse } from 'next/server';
-import { TOOL_DEFINITIONS, TOOL_REGISTRY, advance_recovery_plane as runRecoveryPlaneTool } from '@/lib/lex_crs_agent/tools';
+import { TOOL_DEFINITIONS, TOOL_REGISTRY, advance_recovery_plane as runRecoveryPlaneTool, write_file_with_evidence } from '@/lib/lex_crs_agent/tools';
 import { PATCH_FILE_DEFINITION, patch_file, preview_patch_file } from '@/lib/lex_crs_agent/tools/patch_file';
 import { executeGovernedTool, executeGovernedToolStructured } from '@/lib/agents/constitutional_tool_executor';
-import { executeGovernedTrajectoryAction, trajectoryActionId } from '@/lib/agents/trajectory_executor';
+import { executeGovernedTrajectoryAction, trajectoryActionId, UnknownExternalSideEffectError } from '@/lib/agents/trajectory_executor';
 import { bindGovernanceToolSession } from '@/lib/agents/governance_tool_session';
 import type { TrajectoryAction } from '@/lib/agents/trajectory_governance';
-import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState, isTrajectoryActive } from '@/lib/agents/trajectory_session_store';
+import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState, isTrajectoryActive, isTrajectoryExpired } from '@/lib/agents/trajectory_session_store';
 import { getAutonomousRun } from '@/lib/agents/autonomous_run_supervisor';
 import type { AutonomousRunContext } from '@/lib/agents/trajectory_executor';
 import { validateApiKey, validateAndConsumeKey, consumeApiKeyById, getApiKeyById } from '@/lib/api_keys';
@@ -1347,7 +1347,18 @@ async function handlePost(req: Request) {
       ]);
       const trajectoryBypass = TRAJECTORY_META_TOOLS.has(toolName)
         || TRAJECTORY_DIAGNOSTIC_TOOLS.has(dispatchToolName);
-      const trajectoryState = trajectoryBypass ? undefined : await getTrajectoryState(sessionId);
+      let trajectoryState = trajectoryBypass ? undefined : await getTrajectoryState(sessionId);
+      if (trajectoryState && isTrajectoryExpired(trajectoryState)) {
+        if (trajectoryState.inFlight) {
+          return NextResponse.json({
+            jsonrpc: '2.0',
+            error: { code: -32043, message: 'Trajectory expired while a claimed action is still unresolved; wait for reconciliation before retrying.' },
+            id,
+          }, { status: 409 });
+        }
+        await clearTrajectoryState(sessionId);
+        trajectoryState = undefined;
+      }
       if (runContext && (!trajectoryState || !isTrajectoryActive(trajectoryState))) {
         return NextResponse.json({ jsonrpc: '2.0', error: { code: -32042, message: 'Long-horizon actions require an active trajectory checkpoint' }, id });
       }
@@ -1396,11 +1407,21 @@ async function handlePost(req: Request) {
         };
 
         const trajectoryController = new AbortController();
+        const trajectoryToolFn: ToolHandler = dispatchToolName === 'write_file'
+          ? async (handlerArgs, signal) => {
+            const write = await write_file_with_evidence(
+              handlerArgs as Parameters<typeof write_file_with_evidence>[0],
+              signal,
+            );
+            if (write.status === 'unknown') throw new UnknownExternalSideEffectError(write.display);
+            return write.display;
+          }
+          : toolFn;
         const trajectoryOutcome = await withDeadline(executeGovernedTrajectoryAction(
           claimedState,
           attemptedAction,
           toolArgs,
-          toolFn,
+          trajectoryToolFn,
           sessionId,
           args.task_context as string | undefined,
           runContext,
@@ -1462,7 +1483,16 @@ async function handlePost(req: Request) {
           });
         }
 
-        if (isTrajectoryActive(execution.state)) {
+        if (execution.trajectory.executionStatus === 'unknown') {
+          const committed = await compareAndSetTrajectoryState(sessionId, execution.state, claimedVersion);
+          if (!committed) {
+            return NextResponse.json({
+              jsonrpc: '2.0',
+              error: { code: -32043, message: 'Unknown external write outcome could not be checkpointed; inspect the stored trajectory before retrying.' },
+              id,
+            }, { status: 409 });
+          }
+        } else if (isTrajectoryActive(execution.state)) {
           const committed = await compareAndSetTrajectoryState(sessionId, execution.state, claimedVersion);
           if (!committed) {
             return NextResponse.json({
