@@ -1095,7 +1095,7 @@ async function handlePost(req: Request) {
             }
             exactArgs.plan_summary = {
               plan_id: draft.planId, manifest_hash: draft.manifestHash,
-              branch: draft.manifest.branch, base: draft.manifest.base,
+              repository: draft.manifest.repository, branch: draft.manifest.branch, base: draft.manifest.base,
               writes: draft.manifest.writes.map(write => ({ ...write })),
               pr: draft.manifest.pr ?? null,
             };
@@ -1170,7 +1170,7 @@ async function handlePost(req: Request) {
           });
           return JSON.stringify({
             status: draft.status, plan_id: draft.planId, manifest_hash: draft.manifestHash,
-            branch: draft.manifest.branch, base: draft.manifest.base,
+            repository: draft.manifest.repository, branch: draft.manifest.branch, base: draft.manifest.base,
             writes: draft.manifest.writes.length,
             approval_next_step: 'Review this exact manifest, then call request_approval with tool_name=activate_plan and arguments={plan_id, manifest_hash}.',
           });
@@ -1208,7 +1208,7 @@ async function handlePost(req: Request) {
         }
         toolArgs.plan_summary = {
           plan_id: activationPlan.planId, manifest_hash: activationPlan.manifestHash,
-          branch: activationPlan.manifest.branch, base: activationPlan.manifest.base,
+          repository: activationPlan.manifest.repository, branch: activationPlan.manifest.branch, base: activationPlan.manifest.base,
           writes: activationPlan.manifest.writes.map(write => ({ ...write })),
           pr: activationPlan.manifest.pr ?? null,
         };
