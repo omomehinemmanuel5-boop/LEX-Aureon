@@ -35,6 +35,15 @@ const sha1b = 'b'.repeat(40);
 const sha1c = 'c'.repeat(40);
 const sha1d = 'd'.repeat(40);
 
+const stubBranchHeadSequence = (heads: string[]) => {
+  let index = 0;
+  const original = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+    object: { sha: heads[Math.min(index++, heads.length - 1)] },
+  }), { status: 200, headers: { 'content-type': 'application/json' } })));
+  return () => vi.stubGlobal('fetch', original);
+};
+
 describe('bounded plan runtime — durable libSQL integration', () => {
   let clientA: Client;
   let clientB: Client;
@@ -77,6 +86,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       result_sha256: sha256(secondContent), message_sha256: sha256(secondMessage),
     };
 
+    const restoreFetch = stubBranchHeadSequence(['e'.repeat(40), sha1a]);
     clients.current = clientA;
     const draft = await createPlanDraft({
       ownerId, tenantId, sessionId,
@@ -233,6 +243,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       args: reservationSecond.executionArgs,
       sessionId, ownerId, tenantId,
     })).toBe(false);
+    restoreFetch();
   });
 
   it('retires an unreserved plan at an explicit operator-confirmed step boundary', async () => {
@@ -288,6 +299,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     const tenantId = 'plan-tenant';
     const sessionId = 'plan-session-reconcile';
     const content = 'exact already-committed content';
+    const restoreInitialFetch = stubBranchHeadSequence(['e'.repeat(40)]);
     const write: PlanWrite = {
       index: 0,
       path: 'docs/plan-reconcile.md',
@@ -364,6 +376,9 @@ describe('bounded plan runtime — durable libSQL integration', () => {
           files: [{ filename: write.path, sha: blobSha }],
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
+      if (url.includes('/git/ref/heads/fix/plan-reconcile')) {
+        return new Response(JSON.stringify({ object: { sha: commitSha } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
       return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
     }));
 
@@ -373,6 +388,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       afterMeasurement: { C: 0.39, R: 0.31, S: 0.3, M: 0.3 },
     });
     vi.stubGlobal('fetch', originalFetch);
+    restoreInitialFetch();
     expect(result.status).toBe('reconciled');
     expect(result.receipt_persisted).toBe(true);
     expect((await getPlan(draft.planId, ownerId, tenantId, sessionId))?.status).toBe('COMPLETED');
