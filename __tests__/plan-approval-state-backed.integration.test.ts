@@ -20,6 +20,7 @@ import {
   getPlanStatus,
   markPlanAwaitingApproval,
   reservePlanStep,
+  reconcilePlan,
   verifyPlanActivationAuthorization,
   verifyPlanExecutionContext,
   type PlanWrite,
@@ -172,4 +173,52 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       sessionId, ownerId, tenantId,
     })).toBe(false);
   });
+
+  it('retires an unreserved plan at an explicit operator-confirmed step boundary', async () => {
+    const ownerId = 'plan-owner-cancel';
+    const tenantId = 'plan-tenant';
+    const sessionId = 'plan-session-cancel';
+    const write: PlanWrite = {
+      index: 0,
+      path: 'docs/plan-cancel.md',
+      op: 'create',
+      expected_before_sha: null,
+      result_sha256: sha256('cancelled content'),
+      message_sha256: sha256('cancelled message'),
+    };
+    clients.current = clientA;
+    const draft = await createPlanDraft({
+      ownerId, tenantId, sessionId,
+      branch: 'fix/plan-cancel',
+      base: 'main',
+      writes: [write],
+    });
+    await markPlanAwaitingApproval({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, approvalRequestId: 'approval-plan-cancel',
+    });
+    await beginPlanActivation({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, activationRequestId: 'approval-plan-cancel',
+    });
+    await activatePlan({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, activationRequestId: 'approval-plan-cancel',
+    });
+    const state = await getTrajectoryState(sessionId);
+    const aged = { ...state!, updatedAt: Date.now() - 31_000 };
+    await clientA.execute({
+      sql: 'UPDATE trajectory_state SET state_json = ?, updated_at = ? WHERE session_id = ? AND version = ?',
+      args: [JSON.stringify(aged), aged.updatedAt, sessionId, aged.version],
+    });
+
+    const result = await reconcilePlan({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      stepIndex: 0, confirmExecutionStopped: true, operatorAuthorized: true,
+    });
+    expect(result.status).toBe('retired_unreserved_step');
+    expect((await getPlan(draft.planId, ownerId, tenantId, sessionId))?.status).toBe('EXPIRED');
+    expect(await getTrajectoryState(sessionId)).toBeUndefined();
+  });
+
 });
