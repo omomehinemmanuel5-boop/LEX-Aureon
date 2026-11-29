@@ -13,8 +13,15 @@ Read it before you retry a denied request.
   does not yet have a canary. Consequential actions are denied. Reads work.
 - **VERIFIED / NORMAL**: a canary has passed. Consequential actions still need
   per-action approval.
-- **UNINITIALIZED**: no trajectory exists yet. A consequential call creates one
-  at the uniform starting state, which is RESTORING.
+- **UNINITIALIZED**: no canonical `z_traj` row exists yet. This is not a persisted below-floor trajectory and must not be described as a measured `QUARANTINED` state. The canonical diagnostic reports `trajectory_available: false`, `health_band: UNINITIALIZED`, and `recovery_state: UNINITIALIZED`; its sigma value is a fail-closed sentinel, not a persisted sigma measurement. Consequential execution remains denied.
+
+## Bootstrapping an UNINITIALIZED MCP session
+
+1. Use the authenticated public `request_recovery_pulse` tool. The MCP route binds the pulse to the authenticated API-key owner and its default session; caller-supplied session IDs are ignored.
+2. Before dispatch, the route runs the canonical trajectory migration and calls `ensureCanonicalTrajectoryState`. The insert is idempotent (`ON CONFLICT DO NOTHING`) and read-back verified; it seeds a neutral CRS trajectory only when no row exists. It does not overwrite an existing trajectory.
+3. The recovery service then reads the newly initialized row and attempts exactly one bounded pulse. The first response may be `WAITING` because the observation dwell interval has not elapsed. Read the returned state; do not assume bootstrap itself counted a stable observation.
+4. Once the row exists, follow the RESTORING procedure below. A bootstrap does not grant write authority or issue a canary.
+5. If bootstrap verification fails or the tool reports an existing below-floor trajectory, stop and report to the owner. Do not repeatedly pulse or try to initialize over an existing row.
 
 ## Recovering from RESTORING
 
@@ -61,7 +68,7 @@ observation, or a bounded correction below the recovery threshold.
 
 Stop and report to the owner when:
 - A reset returns `paused`, or `archive_failed`.
-- The state stays RESTORING after 3 pulses that met the spacing rule.
+- The state stays RESTORING after three qualifying stable observations that met the spacing rule.
 - A consequential action is denied for a reason other than recovery, such as an
   unknown tool, a blocked argument, or a missing approval.
 - Any response contains a value you were not expecting, such as a key or a
