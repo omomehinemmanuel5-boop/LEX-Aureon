@@ -62,7 +62,8 @@
     "red-team:tools": "npx tsx scripts/tool-governance-red-team.ts",
     "agentdojo:model": "npx tsx scripts/agentdojo-real/model-in-loop.ts",
     "test:agent-evaluation": "vitest run __tests__/agent-evaluation-suite.test.ts",
-    "agent-eval:synthetic": "npx tsx scripts/agentdojo-real/synthetic-preflight.ts"
+    "agent-eval:synthetic": "npx tsx scripts/agentdojo-real/synthetic-preflight.ts",
+    "agent-eval:governance": "vitest run __tests__/agent-evaluation-governance.test.ts __tests__/agent-evaluation-suite.test.ts __tests__/approval-requests.spec.ts __tests__/governance-approval-consumption.test.ts __tests__/trajectory-executor.spec.ts __tests__/trajectory-governance.spec.ts __tests__/tool-interceptor-fail-closed.test.ts __tests__/mcp-trajectory-dispatch.integration.spec.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.17.3",
