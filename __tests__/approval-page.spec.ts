@@ -23,7 +23,7 @@ describe('authenticated owner approval page', () => {
     mocks.accountFromCookie.mockResolvedValue(owner);
     mocks.createApprovalCsrfToken.mockReturnValue('signed-session-csrf-token');
     mocks.getApprovalRequestForLink.mockResolvedValue({
-      request_id: id, owner_id: owner.id, tenant_id: owner.tenantId,
+      request_id: id, owner_id: 'originating-api-key-id', tenant_id: owner.tenantId,
       session_id: 'owner-a:s1', tool_name: 'write_file',
       args_json: JSON.stringify({ path: 'README.md', api_key: 'must-not-render' }),
       status: 'pending', created_at: 1_800_000_000_000, expires_at: Date.now() + 60_000,
@@ -68,7 +68,7 @@ describe('authenticated owner approval page', () => {
 
   it('does not disclose a request to a different tenant or owner', async () => {
     mocks.getApprovalRequestForLink.mockResolvedValueOnce({
-      request_id: id, owner_id: 'other-owner', tenant_id: 'tenant-a',
+      request_id: id, owner_id: 'other-tenant-api-key', tenant_id: 'tenant-b',
       session_id: 's', tool_name: 'write_file', args_json: '{}',
       status: 'pending', created_at: 1, expires_at: Date.now() + 60_000,
     });
