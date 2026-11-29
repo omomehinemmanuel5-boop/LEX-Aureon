@@ -19,7 +19,7 @@ The ID change is a continuity change, **not** a recovery or authorization grant.
 
 The MCP route calls `ensureCanonicalTrajectoryState(sessionId)` during admission. That function uses `INSERT ... ON CONFLICT DO NOTHING` to seed a missing `z_traj` row with neutral CRS values (`C=R=S=1/3`), zero velocity, `n_stable=0`, `sigma_viol=0`, and a bootstrap drift label. It does not overwrite a pre-existing row.
 
-This differs from a direct canonical-state read when no row exists: the diagnostic fallback reports `health_band: "UNINITIALIZED"`, `recovery_state: "QUARANTINED"`, `trajectory_available: false`, `n_stable: 0`, `sigma_viol: 1`, and consequential authorization denied. That fallback is not a persisted trajectory and is not evidence of a passing canary. `advanceRecoveryPlane` itself returns `UNINITIALIZED` if it is called before a trajectory exists; the MCP route's admission bootstrap is a separate operation.
+A direct canonical-state read when no row exists reports `health_band: "UNINITIALIZED"`, `recovery_state: "UNINITIALIZED"`, `trajectory_available: false`, `n_stable: 0`, and consequential authorization denied. The numeric sigma field is a fail-closed sentinel and is explicitly marked unavailable (`sigma_viol_available: false`); it is not a persisted sigma measurement or evidence of a below-floor quarantine. `advanceRecoveryPlane` itself returns `UNINITIALIZED` if called before a trajectory exists; the authenticated MCP route's admission bootstrap is a separate, idempotent operation that runs before the client recovery service.
 
 For an existing stable-ID trajectory, `ON CONFLICT DO NOTHING` preserves its current state and history. That is why the selected production row must be inspected before treating the merge as operationally validated.
 
