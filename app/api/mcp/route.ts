@@ -1086,7 +1086,21 @@ async function handlePost(req: Request) {
           if (rate.storageError) throw new Error('Approval request admission is unavailable.');
           if (!rate.allowed) return 'Error: approval request rate limit reached; try again later.';
           const exactArgs = { ...proposedArgs, session_id: sessionId };
+          if (requestedTool === 'activate_plan') {
+            const planId = typeof exactArgs.plan_id === 'string' ? exactArgs.plan_id : '';
+            const manifestHash = typeof exactArgs.manifest_hash === 'string' ? exactArgs.manifest_hash : '';
+            const draft = planId ? await getPlan(planId, ownerId, tenantId ?? '', sessionId) : undefined;
+            if (!draft || draft.status !== 'DRAFT' || draft.manifestHash !== manifestHash) {
+              return 'Error: activate_plan approval must reference an existing draft and its exact manifest_hash.';
+            }
+          }
           const created = await createApprovalRequest({ ownerId, tenantId: tenantId ?? '', sessionId, toolName: requestedTool, args: exactArgs });
+          if (requestedTool === 'activate_plan') {
+            await markPlanAwaitingApproval({
+              planId: String(exactArgs.plan_id), ownerId, tenantId: tenantId ?? '', sessionId,
+              manifestHash: String(exactArgs.manifest_hash), approvalRequestId: created.requestId,
+            });
+          }
           return JSON.stringify({
             request_id: created.requestId,
             expires_at: new Date(created.expiresAt).toISOString(),
