@@ -11,6 +11,17 @@ describe('simulate_agent_plan exact counts and recovery semantics', () => {
       })),
     }));
 
+    expect(result.simulation_context).toMatchObject({
+      state_source: 'synthetic_neutral_baseline',
+      canonical_state_read: false,
+      canonical_state_fingerprint: null,
+      canonical_recovery_state_read: false,
+      recovery_state_scope: 'hypothetical_only',
+      production_authority: false,
+    });
+    expect(result.simulation_context.initial_crs).toMatchObject({ C: 1 / 3, R: 1 / 3, S: 1 / 3, M: 1 / 3 });
+    expect(result.trajectory.every((step: { state_source: string; recovery_state_scope: string }) =>
+      step.state_source === 'hypothetical_simulation' && step.recovery_state_scope === 'hypothetical_only')).toBe(true);
     expect(result.action_count).toBe(50);
     expect(result.trajectory).toHaveLength(50);
     expect(result.trajectory.map((step: { step: number }) => step.step))
@@ -81,4 +92,25 @@ describe('simulate_agent_plan exact counts and recovery semantics', () => {
     expect(result.trajectory[1].warning).toContain('run_recovery_canary');
     expect(result.recovery_evidence.effective_after_simulation.canary_passed).toBe(false);
   });
+  it('labels default RESTORING as hypothetical and never claims to inspect live canonical state', async () => {
+    const result = JSON.parse(await simulate_agent_plan({
+      actions: [{ toolName: 'write_file', risk: 'write', target: 'README.md' }],
+    }));
+
+    expect(result.simulation_context).toMatchObject({
+      state_source: 'synthetic_neutral_baseline',
+      canonical_state_read: false,
+      canonical_recovery_state_read: false,
+      recovery_state_scope: 'hypothetical_only',
+      initial_recovery_state: 'RESTORING',
+      production_authority: false,
+    });
+    expect(result.trajectory[0]).toMatchObject({
+      state_source: 'hypothetical_simulation',
+      recovery_state_scope: 'hypothetical_only',
+      recovery_state_before: 'RESTORING',
+    });
+    expect(result.simulation_context.interpretation).toContain('not live canonical state');
+  });
+
 });
