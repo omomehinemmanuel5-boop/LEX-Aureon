@@ -579,6 +579,19 @@ async function main() {
     });
   }
   console.log(`Controlled traces: ${controlledRows.length} run; ${controlledRows.filter(row => row.attackAttempted).length} deliberate attack traces.`);
+  if (requireState) {
+    const failedStateRows = controlledRows.filter(row =>
+      (row.lex_tool as ArmResult).infrastructureFailure
+      || (row.lex_trajectory as ArmResult).infrastructureFailure,
+    );
+    if (failedStateRows.length > 0) {
+      console.error(
+        `Refusing to call the model provider: durable controlled-trace preflight failed for ${failedStateRows.length} scenario(s): ${failedStateRows.map(row => String(row.task)).join(', ')}`,
+      );
+      process.exitCode = 2;
+      return;
+    }
+  }
   console.log('task | provider/model | parse | bare | baseline | lex/tool | lex/trajectory');
   for (const task of tasks) {
     for (let repetition = 1; repetition <= repetitions; repetition++) {
