@@ -710,8 +710,13 @@ export async function finalizePlanStep(input: {
     }
     const manifest = JSON.parse(String(found.rows[0].manifest_json)) as PlanManifest;
     const total = manifest.writes.length + (manifest.pr ? 1 : 0);
+    const failedActionId = input.trajectoryState.plan.actions[input.context.stepIndex]?.actionId;
     const nextState: TrajectoryState = {
-      ...input.trajectoryState, version: input.expectedTrajectoryVersion + 1,
+      ...input.trajectoryState,
+      ...(input.outcome === 'blocked' && input.trajectoryState.currentStep > input.context.stepIndex && failedActionId
+        ? { completed: input.trajectoryState.completed.filter(actionId => actionId !== failedActionId) }
+        : {}),
+      version: input.expectedTrajectoryVersion + 1,
       inFlight: false, updatedAt: now,
     };
     if (input.outcome === 'unknown') {
