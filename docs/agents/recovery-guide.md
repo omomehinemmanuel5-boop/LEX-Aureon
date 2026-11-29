@@ -25,20 +25,17 @@ Read it before you retry a denied request.
 
 ## Recovering from RESTORING
 
-1. Check the state with `get_constitutional_state` (read-only; it does not
-   count as an observation).
-2. Request a recovery pulse with `request_recovery_pulse`. It takes no
-   arguments. The server binds the session.
-3. Wait at least 5 seconds before the next pulse. After one breach, wait 10
-   seconds. After two or more breaches, wait 15 seconds.
-4. Repeat until `n_stable` reaches 3 of 3 and velocity is below 0.02.
-5. The server then issues the recovery canary automatically on the next governed
-   read. Check `get_constitutional_state` for `canary_passed: true`.
-6. Retry the consequential action. It will still need the owner's per-action
-   approval.
+1. Inspect the authenticated session with `get_constitutional_state`. A read is diagnostic only; it does not count as a stability observation.
+2. If the user asks for recovery, the connected AI should coordinate the sequence rather than asking the user to repeat completed steps. Call `request_recovery_pulse` once and inspect its structured result.
+3. A pulse is exactly one bounded server-side operation. The MCP tool is not a background scheduler and must not loop, sleep inside the server, or fabricate observations.
+4. If the response is `WAITING`, do not immediately retry. Respect the dwell time enforced by the server: at least 5 seconds normally, 10 seconds after one breach, and 15 seconds after multiple breaches. If the active MCP turn cannot safely span that wait, explain the remaining wait and the exact next action; do not claim the recovery is progressing unattended.
+5. After every `ADVANCED` response, re-read canonical state before deciding whether another pulse is eligible. Only qualifying time-separated observations count toward `n_stable`.
+6. Stop when the canonical state reports `NORMAL` with `canary_passed: true`, or immediately on `BLOCKED`, `UNAVAILABLE`, below-floor state, hard lock, ownership/binding failure, or inconsistent canonical measurements.
+7. A passing canary is evidence only. Retry a consequential action only through the normal authorization and per-action approval pipeline.
 
-A pulse never grants write authority. It only records a time-separated
-observation, or a bounded correction below the recovery threshold.
+**Cost and scheduling constraint:** the current Vercel Hobby deployment supports daily cron scheduling, not the 5s/10s/15s intervals required by recovery. Therefore no background scheduler is enabled in this client workflow. Do not promise unattended recovery after the MCP turn ends, and do not introduce a paid scheduler or plan upgrade without explicit approval.
+
+A pulse never grants write authority. It records at most one bounded correction or one time-separated observation.
 
 ## Recovering from QUARANTINED
 
