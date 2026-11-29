@@ -24,6 +24,7 @@ import { advanceRecoveryPlane, shouldAdvanceRecoveryPlane } from './recovery_run
 import { approvalArgsHash, consumeApprovalRequest, getApprovalRequestStatus, releaseConsumedApprovalRequest } from '../approval_requests';
 import { consumeScopedGrant } from '../scoped_grants';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
+import { isRefusal } from '../refusals';
 import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
 import type { ToolCallDecision } from './types';
 import { EXECUTOR_READ_TOOLS, NON_MUTATING_GOVERNANCE_TOOLS } from './tool_policy';
@@ -161,6 +162,16 @@ export function shouldAdvanceRecoveryAfterTool(toolName: string, args: Record<st
     && !isNonMutatingGovernanceTool(toolName, args)
     && !RECOVERY_CONTROL_TOOLS.has(toolName)
     && !APPROVAL_CONTROL_TOOLS.has(toolName);
+}
+
+/** Refusals remain trajectory observations but never earn automatic recovery credit. */
+export function shouldAdvanceRecoveryForResult(
+  toolName: string,
+  args: Record<string, unknown>,
+  result: string,
+  cacheHit = false,
+): boolean {
+  return !cacheHit && shouldAdvanceRecoveryAfterTool(toolName, args) && !isRefusal(result);
 }
 
 /** @deprecated Eligibility only; automatic recovery is invoked after successful handler completion. */
@@ -1026,7 +1037,7 @@ export async function executeGovernedToolStructured(
   });
 
   const verification = verifyToolResult(toolName, cached.value, policy.risk);
-  if (!cached.cacheHit && shouldAdvanceRecoveryAfterTool(toolName, args)
+  if (shouldAdvanceRecoveryForResult(toolName, args, cached.value, cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
       // The handler has completed. A failed preflight, pending approval,
