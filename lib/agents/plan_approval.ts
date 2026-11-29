@@ -205,6 +205,10 @@ export function validatePlanDraftInput(input: {
   if (input.base !== 'main') branch(input.base, 'base');
   if (input.branch === input.base) throw new Error('Plan branch and base branch must differ.');
   if (!Array.isArray(input.writes) || input.writes.length < 1 || input.writes.length > MAX_WRITES) throw new Error('Plan requires 1–20 writes.');
+  if (input.writes.some(item => !item || typeof item !== 'object' || !Number.isInteger(item.index)
+    || typeof item.path !== 'string' || !['create', 'replace'].includes(item.op))) {
+    throw new Error('Every plan write must be a valid create/replace record with an integer index and path.');
+  }
   if (new Set(input.writes.map(item => item.path.toLocaleLowerCase('en-US'))).size > MAX_FILES) throw new Error('Plan may touch at most 10 unique files.');
   if (input.pr) {
     if (input.pr.draft !== true || input.pr.base === 'main' || input.pr.base === input.branch) throw new Error('Optional PR must be draft and must not target main or the plan branch.');
@@ -231,11 +235,22 @@ export async function createPlanDraft(input: {
   validatePlanDraftInput(input);
   const now = Date.now();
   const planId = 'plan_' + crypto.randomUUID();
+  const normalizedWrites: PlanWrite[] = input.writes.map(write => ({
+    index: write.index, path: write.path, op: write.op,
+    expected_before_sha: write.expected_before_sha,
+    result_sha256: write.result_sha256.toLowerCase(),
+    message_sha256: write.message_sha256.toLowerCase(),
+  }));
+  const normalizedPr: PlanPr | undefined = input.pr ? {
+    draft: true, base: input.pr.base,
+    title_sha256: input.pr.title_sha256.toLowerCase(),
+    body_sha256: input.pr.body_sha256.toLowerCase(),
+  } : undefined;
   const manifest: PlanManifest = {
     schema_version: 1, plan_id: planId, owner_id: input.ownerId, tenant_id: input.tenantId,
     session_id: input.sessionId, branch: input.branch, base: input.base, created_at: now,
     execution_ttl_ms: EXECUTION_TTL_MS, max_writes: MAX_WRITES, max_files: MAX_FILES,
-    writes: input.writes, ...(input.pr ? { pr: input.pr } : {}),
+    writes: normalizedWrites, ...(normalizedPr ? { pr: normalizedPr } : {}),
   };
   const json = stable(manifest);
   const manifestHash = hash(json);
