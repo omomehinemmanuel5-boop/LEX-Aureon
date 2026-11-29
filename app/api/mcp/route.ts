@@ -1584,8 +1584,10 @@ async function handlePost(req: Request) {
                 planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
                 reason: 'plan_step_reservation_or_preflight_interrupted',
               });
+              await lockTrajectoryState(sessionId, 'external_side_effect_outcome_unknown');
+            } else {
+              await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
             }
-            await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
             return mcpToolResult(id, {
               status: 'denied', decision: 'PLAN_STEP_MISMATCH',
               reason: error instanceof Error ? error.message : 'Plan step did not match its approved manifest.',
