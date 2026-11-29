@@ -40,6 +40,14 @@ export interface GovernedTrajectoryExecution {
   };
 }
 
+/** Signals that an external side effect may have committed but cannot yet be verified. */
+export class UnknownExternalSideEffectError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnknownExternalSideEffectError';
+  }
+}
+
 export interface AutonomousRunContext {
   lease: RunLease;
   idempotencyKey: string;
@@ -143,6 +151,32 @@ export async function executeGovernedTrajectoryAction(
         false,
         crypto.createHash('sha256').update(String(error)).digest('hex'),
       ).catch(() => undefined);
+    }
+    if (error instanceof UnknownExternalSideEffectError) {
+      const pausedState: TrajectoryState = {
+        ...state,
+        locked: true,
+        inFlight: false,
+        lockReason: 'external_side_effect_outcome_unknown',
+        updatedAt: Date.now(),
+      };
+      const result = `${error.message}\\nTRAJECTORY PAUSED: the external write outcome is unknown. Reconcile the target branch and blob before any retry.`;
+      await writeTrajectoryReceipt({
+        sessionId, actionId: action.actionId, toolName: action.toolName, args,
+        stateBefore: state, stateAfter: pausedState, actualEffect: result,
+        approved: true, decision: 'EXECUTION_STATUS_UNKNOWN',
+      }).catch(() => undefined);
+      return {
+        state: pausedState,
+        action,
+        result,
+        governance: { result, approved: true, decision: 'EXECUTION_STATUS_UNKNOWN', receiptId: null },
+        trajectory: {
+          decision: 'paused', reason: 'external_side_effect_outcome_unknown',
+          planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
+          stepAfter: state.currentStep, driftScore: state.driftScore, executionStatus: 'unknown',
+        },
+      };
     }
     throw error;
   }
