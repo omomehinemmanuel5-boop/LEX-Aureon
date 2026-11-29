@@ -7,8 +7,10 @@ export interface EvaluationPreflight {
 
 export function evaluationDatabaseCredentials(): { url?: string; token?: string } {
   return {
-    url: process.env.TURSO_EVAL_DATABASE_URL ?? process.env.TURSO_DATABASE_URL,
-    token: process.env.TURSO_EVAL_AUTH_TOKEN ?? process.env.TURSO_AUTH_TOKEN,
+    // Never fall back to canonical application credentials: that could silently
+    // direct an evaluation at production. A dedicated evaluation pair is mandatory.
+    url: process.env.TURSO_EVAL_DATABASE_URL,
+    token: process.env.TURSO_EVAL_AUTH_TOKEN,
   };
 }
 
@@ -31,7 +33,7 @@ export async function runEvaluationPreflight(): Promise<EvaluationPreflight> {
   if (!url || !token) {
     return {
       ok: false,
-      checks: [{ name: 'credentials', ok: false, detail: 'TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN (or canonical equivalents) are required for a state-backed evaluation' }],
+      checks: [{ name: 'credentials', ok: false, detail: 'TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN are required; canonical application credentials are not accepted' }],
     };
   }
   checks.push({ name: 'credentials', ok: true, detail: 'database credentials are present' });
