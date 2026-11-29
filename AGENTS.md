@@ -402,6 +402,9 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-11-29] FIX/TRAJECTORY: Unknown GitHub write outcomes now pause and durably lock the active trajectory without consuming its step; the MCP route preserves that checkpoint for reconciliation. Expired, non-in-flight trajectories are retired before ordinary dispatch, while expired in-flight work remains blocked pending reconciliation. Added executor and MCP dispatch regression coverage. No merge, deployment, environment change, recovery-threshold change, OAuth change, or migration performed.
+
+
 [2026-11-25] SECURITY: Direct approval links now permit a single tenant-bound approve/deny decision without an email/password sign-in. Links are 128-bit random request IDs, expire with the underlying 15-minute request, require same-origin POSTs, and are consumed by one conditional pending-state update. The authenticated tenant inbox remains protected. Validation pending CI; no deployment performed.
 
 
