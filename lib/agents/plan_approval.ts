@@ -706,6 +706,56 @@ function validCanonicalMeasurement(value: unknown): value is { C: number; R: num
   return Math.abs(c + r + s - 1) <= 0.02 && Math.abs(m - Math.min(c, r, s)) <= 0.02;
 }
 
+async function closeUnappliedPlanStep(input: {
+  plan: PlanRecord; state: TrajectoryState; reservationId: string; stepIndex: number; reason: string;
+}): Promise<Record<string, unknown>> {
+  const now = Date.now();
+  const tx = await getClient().transaction('write');
+  try {
+    const latestState = await tx.execute({
+      sql: 'SELECT version, state_json FROM trajectory_state WHERE session_id = ? LIMIT 1',
+      args: [input.plan.sessionId],
+    });
+    const latestReservation = await tx.execute({
+      sql: 'SELECT status FROM plan_step_reservations WHERE reservation_id = ? AND plan_id = ? LIMIT 1',
+      args: [input.reservationId, input.plan.planId],
+    });
+    if (!latestState.rows.length || !latestReservation.rows.length
+      || Number(latestState.rows[0].version) !== Number(input.state.version ?? 0)
+      || !['reserved', 'unknown'].includes(String(latestReservation.rows[0].status))) {
+      throw new Error('Plan state changed while confirming that the external side effect was not applied.');
+    }
+    const deleted = await tx.execute({
+      sql: 'DELETE FROM trajectory_state WHERE session_id = ? AND version = ?',
+      args: [input.plan.sessionId, input.state.version ?? 0],
+    });
+    if ((deleted.rowsAffected ?? 0) !== 1) throw new Error('Trajectory checkpoint could not be retired safely.');
+    const reservation = await tx.execute({
+      sql: "UPDATE plan_step_reservations SET status = 'failed', evidence_json = ?, completed_at = ? WHERE reservation_id = ? AND plan_id = ? AND status IN ('reserved','unknown')",
+      args: [stable({ status: 'not_applied', reason: input.reason, operator_reconciled_at: now }), now, input.reservationId, input.plan.planId],
+    });
+    if ((reservation.rowsAffected ?? 0) !== 1) throw new Error('Unapplied plan reservation could not be retired.');
+    const plan = await tx.execute({
+      sql: "UPDATE agent_plans SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE plan_id = ? AND manifest_hash = ? AND status IN ('ACTIVE','SUSPENDED')",
+      args: [now, input.plan.planId, input.plan.manifestHash],
+    });
+    if ((plan.rowsAffected ?? 0) !== 1) throw new Error('Plan could not be closed after confirming no external effect.');
+    await tx.commit();
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+  return {
+    status: 'not_applied',
+    plan_id: input.plan.planId,
+    plan_status: 'EXPIRED',
+    step_index: input.stepIndex,
+    trajectory_cleared: true,
+    reason: input.reason,
+    next_step: 'The interrupted plan was retired, not retried. Draft a new plan if the work is still required.',
+  };
+}
+
 /**
  * Operator-only reconciliation. It never replays a write: it advances only
  * when GitHub proves the exact manifest result already exists and the matching
@@ -768,6 +818,9 @@ export async function reconcilePlan(input: {
     const write = plan.manifest.writes[input.stepIndex];
     const url = 'https://api.github.com/repos/' + repo + '/contents/' + write.path.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(plan.manifest.branch);
     const contentResponse = await fetch(url, { headers });
+    if (contentResponse.status === 404 && write.op === 'create' && write.expected_before_sha === null) {
+      return closeUnappliedPlanStep({ plan, state, reservationId: String(reservation.reservation_id), stepIndex: input.stepIndex, reason: 'GitHub confirms the create target is still absent; no write was applied.' });
+    }
     if (!contentResponse.ok) {
       return { status: 'unresolved', reason: 'The expected GitHub file is not currently observable (HTTP ' + contentResponse.status + '). No retry was attempted.' };
     }
@@ -776,6 +829,9 @@ export async function reconcilePlan(input: {
       return { status: 'unresolved', reason: 'GitHub did not return verifiable file content and blob identity.' };
     }
     const currentContent = Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8');
+    if (write.op === 'replace' && file.sha.toLowerCase() === String(write.expected_before_sha).toLowerCase()) {
+      return closeUnappliedPlanStep({ plan, state, reservationId: String(reservation.reservation_id), stepIndex: input.stepIndex, reason: 'GitHub confirms the original blob is unchanged; no replacement was applied.' });
+    }
     if (hash(currentContent) !== write.result_sha256) {
       return { status: 'unresolved', reason: 'The current GitHub file content does not match the approved result SHA-256. The plan remains blocked.' };
     }
@@ -817,6 +873,9 @@ export async function reconcilePlan(input: {
       && typeof pr.body === 'string' && hash(pr.body) === prManifest.body_sha256
       && Number.isInteger(pr.number) && typeof pr.html_url === 'string' && isSha1(pr.head?.sha),
     );
+    if (matches.length === 0 && pullRequests.length === 0) {
+      return closeUnappliedPlanStep({ plan, state, reservationId: String(reservation.reservation_id), stepIndex: input.stepIndex, reason: 'GitHub confirms no pull request exists for the approved head/base pair; no PR was created.' });
+    }
     if (matches.length !== 1) return { status: 'unresolved', reason: 'GitHub did not return exactly one draft PR matching the approved branch, base, title, and body hashes.' };
     externalEvidence = {
       status: 'created', pr_number: matches[0].number, pr_url: matches[0].html_url,
