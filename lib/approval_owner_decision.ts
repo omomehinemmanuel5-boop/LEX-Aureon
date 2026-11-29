@@ -17,8 +17,15 @@ export async function decideApprovalRequestForOwner(input: {
           SET status = ?, decided_at = ?, decided_by = ?
           WHERE request_id = ? AND tenant_id = ?
             AND EXISTS (SELECT 1 FROM api_keys k WHERE k.id = approval_requests.owner_id AND k.tenant_id = ?)
+            AND EXISTS (
+              SELECT 1 FROM tenant_members m
+              JOIN account_users u ON u.id = ? AND u.tenant_id = m.tenant_id
+              WHERE m.tenant_id = approval_requests.tenant_id
+                AND m.actor_id = 'user:' || ? AND m.role = 'owner'
+                AND m.status = 'active' AND u.email_verified = 1
+            )
             AND status = 'pending' AND expires_at > ?`,
-    args: [input.decision, now, `user:${input.ownerId}`, input.requestId, input.tenantId, input.tenantId, now],
+    args: [input.decision, now, `user:${input.ownerId}`, input.requestId, input.tenantId, input.tenantId, input.ownerId, input.ownerId, now],
   });
   return (result.rowsAffected ?? 0) === 1;
 }
