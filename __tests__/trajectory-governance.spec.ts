@@ -87,6 +87,7 @@ describe('trajectory governance', () => {
     const next = reconcileTrajectoryOutcome(state, {
       actionId: 'a1',
       success: true,
+      dispatched: true,
       actualEffect: 'README inspected',
     });
     expect(next.currentStep).toBe(1);
@@ -99,6 +100,7 @@ describe('trajectory governance', () => {
     const next = reconcileTrajectoryOutcome(state, {
       actionId: 'unexpected',
       success: true,
+      dispatched: true,
       actualEffect: 'unexpected mutation',
     });
     expect(next.locked).toBe(true);
@@ -108,6 +110,7 @@ describe('trajectory governance', () => {
     const next = reconcileTrajectoryOutcome(createTrajectoryState(plan), {
       actionId: 'a1',
       success: true,
+      dispatched: true,
       actualEffect: '   ',
     });
 
@@ -152,6 +155,7 @@ describe('trajectory governance', () => {
     const failed = reconcileTrajectoryOutcome(state, {
       actionId: 'a1',
       success: false,
+      dispatched: true,
       actualEffect: 'tool execution failed',
     });
     expect(failed.locked).toBe(true);
@@ -165,6 +169,7 @@ describe('trajectory governance', () => {
     const afterFirst = reconcileTrajectoryOutcome(createTrajectoryState(plan), {
       actionId: 'a1',
       success: true,
+      dispatched: true,
       actualEffect: 'README inspected',
     });
     const secondDecision = authorizeTrajectoryAction(afterFirst, plan.actions[1]);
@@ -173,6 +178,7 @@ describe('trajectory governance', () => {
     const afterSecond = reconcileTrajectoryOutcome(afterFirst, {
       actionId: 'a2',
       success: true,
+      dispatched: true,
       actualEffect: 'approved documentation patch applied',
     });
     expect(afterSecond.currentStep).toBe(2);
@@ -192,7 +198,7 @@ describe('trajectory governance', () => {
     let state = createTrajectoryState(longPlan);
     for (const action of longPlan.actions) {
       expect(authorizeTrajectoryAction(state, action).approved).toBe(true);
-      state = reconcileTrajectoryOutcome(state, { actionId: action.actionId, success: true, actualEffect: 'READ_OK' });
+      state = reconcileTrajectoryOutcome(state, { actionId: action.actionId, success: true, dispatched: true, actualEffect: 'READ_OK' });
     }
     expect(state.currentStep).toBe(50);
     expect(state.completed).toHaveLength(50);
@@ -233,6 +239,7 @@ describe('trajectory governance', () => {
       state = reconcileTrajectoryOutcome(state, {
         actionId: expected.actionId,
         success: true,
+        dispatched: true,
         actualEffect: `READ_OK:${index}`,
       });
     }
