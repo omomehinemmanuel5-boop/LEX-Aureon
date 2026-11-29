@@ -14,8 +14,9 @@ export interface ApprovalLinkRequest {
 }
 
 /**
- * A direct approval URL is a short-lived bearer capability. Its random request
- * ID identifies exactly one request, and the row must already be tenant-bound.
+ * A direct approval URL is a request locator, not an authorization capability.
+ * Its random request ID identifies exactly one tenant-bound request; callers
+ * must independently authenticate and authorize the tenant owner before use.
  * No tenant identifier is accepted from the browser.
  */
 export async function getApprovalRequestForLink(
