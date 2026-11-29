@@ -1513,16 +1513,20 @@ async function handlePost(req: Request) {
         const claimedVersion = claimedState.version ?? 0;
         if (sessionPlan && (dispatchToolName === 'write_file' || dispatchToolName === 'open_pr')) {
           try {
-            const reservation = await reservePlanStep({
-              plan: sessionPlan, trajectoryState: claimedState,
-              ownerId, tenantId: tenantId ?? '', sessionId,
-              toolName: dispatchToolName, args: toolArgs,
-            });
-            toolArgs = reservation.executionArgs;
-            planAuthorization = reservation.context;
             planBeforeState = await canonicalStateReader.refresh({
               sessionId, actorId, capability: 'write',
             });
+            const beforeMeasurement = planBeforeState.available ? {
+              C: planBeforeState.state.C, R: planBeforeState.state.R,
+              S: planBeforeState.state.S, M: planBeforeState.state.M,
+            } : undefined;
+            const reservation = await reservePlanStep({
+              plan: sessionPlan, trajectoryState: claimedState,
+              ownerId, tenantId: tenantId ?? '', sessionId,
+              toolName: dispatchToolName, args: toolArgs, beforeMeasurement,
+            });
+            toolArgs = reservation.executionArgs;
+            planAuthorization = reservation.context;
             toolFn = async (handlerArgs, signal) => {
               const evidence = dispatchToolName === 'write_file'
                 ? await write_file_with_evidence(handlerArgs as Parameters<typeof write_file_with_evidence>[0], signal)
