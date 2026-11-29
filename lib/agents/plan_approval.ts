@@ -1187,6 +1187,9 @@ export async function reconcilePlan(input: {
     const commit = await commitResponse.json() as { files?: Array<{ filename?: string; sha?: string }> };
     const changedFile = commit.files?.find(item => item.filename === write.path && item.sha?.toLowerCase() === file.sha?.toLowerCase());
     if (!changedFile) return { status: 'unresolved', reason: 'The latest path commit does not prove the observed blob identity.' };
+    if (await readGitHubBranchHead(plan.manifest.branch) !== latestSha.toLowerCase()) {
+      return { status: 'unresolved', reason: 'The approved branch head moved after the unresolved write; the plan remains blocked.' };
+    }
     externalEvidence = {
       status: 'committed', commit_sha: latestSha, blob_sha: file.sha,
       result_sha256: write.result_sha256, path: write.path, branch: plan.manifest.branch,
@@ -1205,8 +1208,17 @@ export async function reconcilePlan(input: {
       number?: number; html_url?: string; title?: string; body?: string; draft?: boolean;
       head?: { ref?: string; sha?: string }; base?: { ref?: string };
     }>;
+    const expectedHead = await expectedBranchHeadForStep(plan, input.stepIndex);
+    const [currentHead, currentBase] = await Promise.all([
+      readGitHubBranchHead(plan.manifest.branch), readGitHubBranchHead(prManifest.base),
+    ]);
+    if (currentHead !== expectedHead || !isSha1(plan.manifest.pr_base_head_sha)
+      || currentBase !== plan.manifest.pr_base_head_sha.toLowerCase()) {
+      return { status: 'unresolved', reason: 'Approved branch or PR base head drifted; the draft PR cannot be reconciled safely.' };
+    }
     const matches = pullRequests.filter(pr =>
-      pr.draft === true && pr.head?.ref === plan.manifest.branch && pr.base?.ref === prManifest.base
+      pr.draft === true && pr.head?.ref === plan.manifest.branch && pr.head?.sha?.toLowerCase() === expectedHead
+      && pr.base?.ref === prManifest.base
       && typeof pr.title === 'string' && hash(pr.title) === prManifest.title_sha256
       && hash(typeof pr.body === 'string' ? pr.body : '') === prManifest.body_sha256
       && Number.isInteger(pr.number) && typeof pr.html_url === 'string' && isSha1(pr.head?.sha),
