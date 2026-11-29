@@ -21,7 +21,7 @@ vi.mock('../lib/agents/canonical_governance_state', () => ({ readCanonicalGovern
 vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall, interceptToolCallDeferred: interceptToolCall, commitDeferredInterceptorDecision: async (d: { approved: boolean }) => d }));
 vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash }));
 
-import { write_file, create_branch, open_pr, TOOL_DEFINITIONS } from '../lib/lex_crs_agent/tools';
+import { write_file, write_file_with_evidence, create_branch, open_pr, TOOL_DEFINITIONS } from '../lib/lex_crs_agent/tools';
 import { patch_file, PATCH_FILE_DEFINITION } from '../lib/lex_crs_agent/tools/patch_file';
 import { validateTargetBranch } from '../lib/lex_crs_agent/tools/github_branch_validation';
 import { getToolCapability } from '../lib/agents/tool_capability_registry';
@@ -60,7 +60,7 @@ describe('validated GitHub branch and PR tools', () => {
     fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (method === 'PUT') return jsonResponse({ commit: { sha: 'commit-branch-test' }, content: { sha: 'blob-branch-test' } });
+      if (method === 'PUT') return jsonResponse({ commit: { sha: 'a'.repeat(40) }, content: { sha: 'b'.repeat(40) } });
       if (url.includes('/git/ref/heads/fix/exists')) return jsonResponse({ ref: 'refs/heads/fix/exists' });
       if (url.includes('/git/ref/heads/main')) return jsonResponse({ object: { sha: 'main-head-sha' } });
       if (url.endsWith('/git/refs') && method === 'POST') return jsonResponse({ ref: 'refs/heads/fix/new-branch' }, 201);
@@ -97,6 +97,21 @@ describe('validated GitHub branch and PR tools', () => {
     expect(validateTargetBranch('fix/has space')).toContain('spaces');
     expect(validateTargetBranch('fix/with' + String.fromCharCode(10) + 'newline')).toContain('control');
     expect(validateTargetBranch('fix/' + 'x'.repeat(97))).toContain('100 characters');
+  });
+
+  it('exposes full commit and blob SHAs through the typed governed write adapter', async () => {
+    const result = await write_file_with_evidence({
+      path: 'docs/typed-evidence.md',
+      content: 'typed evidence',
+      message: 'test typed write evidence',
+      branch: 'fix/typed-evidence',
+      expected_absent: true,
+    });
+
+    expect(result.status).toBe('committed');
+    expect(result.evidence?.commitSha).toBe('a'.repeat(40));
+    expect(result.evidence?.blobSha).toBe('b'.repeat(40));
+    expect(result.evidence?.path).toBe('docs/typed-evidence.md');
   });
 
   it('writes to the requested branch using the contents API branch field and branch-specific SHA lookup', async () => {
