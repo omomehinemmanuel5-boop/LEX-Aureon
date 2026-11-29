@@ -1491,6 +1491,35 @@ async function handlePost(req: Request) {
         // The claim is persisted before the side effect. A concurrent request
         // therefore cannot execute this same declared step a second time.
         const claimedVersion = claimedState.version ?? 0;
+        if (sessionPlan && (dispatchToolName === 'write_file' || dispatchToolName === 'open_pr')) {
+          try {
+            const reservation = await reservePlanStep({
+              plan: sessionPlan, trajectoryState: claimedState,
+              ownerId, tenantId: tenantId ?? '', sessionId,
+              toolName: dispatchToolName, args: toolArgs,
+            });
+            toolArgs = reservation.executionArgs;
+            planAuthorization = reservation.context;
+            planBeforeState = await canonicalStateReader.refresh({
+              sessionId, actorId, capability: 'write',
+            });
+            toolFn = async (handlerArgs, signal) => {
+              const evidence = dispatchToolName === 'write_file'
+                ? await write_file_with_evidence(handlerArgs as Parameters<typeof write_file_with_evidence>[0], signal)
+                : await open_pr_with_evidence(handlerArgs as Parameters<typeof open_pr_with_evidence>[0], signal);
+              planEvidence = evidence;
+              if (evidence.status === 'unknown') throw new UnknownExternalSideEffectError(evidence.message);
+              return evidence.displayText;
+            };
+          } catch (error) {
+            await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
+            return mcpToolResult(id, {
+              status: 'denied', decision: 'PLAN_STEP_MISMATCH',
+              reason: error instanceof Error ? error.message : 'Plan step did not match its approved manifest.',
+              execution_granted: false,
+            });
+          }
+        }
         const expected = claimedState.plan.actions[claimedState.currentStep];
         const attemptedCapability = getToolCapability(dispatchToolName);
         const attemptedAction: TrajectoryAction = {
@@ -1515,6 +1544,7 @@ async function handlePost(req: Request) {
           ownerId,
           ownerId,
           tenantId,
+          planAuthorization?.kind === 'plan_step' ? planAuthorization : undefined,
         ), 30_000, trajectoryController);
 
         if (trajectoryOutcome.timedOut) {
