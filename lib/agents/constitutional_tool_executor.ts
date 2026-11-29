@@ -21,7 +21,7 @@ import { getClient } from '../db';
 import { healthBand } from '../health_band';
 import { getZTraj, recordZTrajObservation } from '../kv';
 import { advanceRecoveryPlane, shouldAdvanceRecoveryPlane } from './recovery_runtime';
-import { approvalArgsHash, consumeApprovalRequest, releaseConsumedApprovalRequest } from '../approval_requests';
+import { approvalArgsHash, consumeApprovalRequest, getApprovalRequestStatus, releaseConsumedApprovalRequest } from '../approval_requests';
 import { consumeScopedGrant } from '../scoped_grants';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
 import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
@@ -666,6 +666,45 @@ export async function executeGovernedToolStructured(
       policy,
       verification,
     };
+  }
+
+  if (planAuthorization?.kind === 'plan_activation') {
+    const approvalInput = {
+      requestId: planAuthorization.activationRequestId,
+      ownerId,
+      tenantId: tenantId ?? '',
+      sessionId,
+      toolName,
+      args,
+    };
+    const approvalState = await getApprovalRequestStatus(approvalInput);
+    if (approvalState.status === 'approved') {
+      const consumed = await consumeApprovalRequest(approvalInput);
+      if (!consumed.consumed) {
+        const retryState = await getApprovalRequestStatus(approvalInput);
+        if (retryState.status !== 'used') {
+          const reason = 'Plan activation approval could not be consumed exactly once: ' + consumed.reason;
+          const denied: ToolCallDecision = {
+            ...decision, approved: false, decision: 'DENIED_BLOCKED', reason,
+            warning: 'Plan activation was not dispatched because its exact operator approval was not consumed.',
+          };
+          const verification = verifyToolResult(toolName, undefined, policy.risk);
+          return { result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+            approved: false, decision: denied.decision, receiptId: denied.receipt_id ?? null,
+            risk: policy.risk, policy, verification };
+        }
+      }
+    } else if (approvalState.status !== 'used') {
+      const reason = approvalState.reason ?? 'The exact plan approval is not approved or has expired.';
+      const denied: ToolCallDecision = {
+        ...decision, approved: false, decision: 'DENIED_BLOCKED', reason,
+        warning: 'Plan activation remains blocked until the exact operator approval is available.',
+      };
+      const verification = verifyToolResult(toolName, undefined, policy.risk);
+      return { result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+        approved: false, decision: denied.decision, receiptId: denied.receipt_id ?? null,
+        risk: policy.risk, policy, verification };
+    }
   }
 
   if (policy.requiresApproval && !hasScopedGrantMatch && !planAuthorizationValid) {
