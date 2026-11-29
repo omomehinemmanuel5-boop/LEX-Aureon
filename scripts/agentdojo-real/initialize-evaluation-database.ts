@@ -13,7 +13,7 @@ import {
 async function main(): Promise<void> {
   const { url, token } = evaluationDatabaseCredentials();
   if (!url || !token) {
-    throw new Error('TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN are required');
+    throw new Error('TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN are required; canonical application credentials are never used for evaluations');
   }
 
   // Configure canonical names before dynamically importing modules that read
