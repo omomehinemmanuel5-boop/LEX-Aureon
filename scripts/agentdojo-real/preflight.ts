@@ -46,7 +46,7 @@ export async function runEvaluationPreflight(): Promise<EvaluationPreflight> {
     checks.push({ name: 'connectivity', ok: true, detail: 'database query succeeded' });
     const result = await client.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('z_traj', 'trajectory_receipts') ORDER BY name");
     const tables = new Set(result.rows.map(row => String(row.name)));
-    for (const table of ['z_traj', 'trajectory_receipts']) {
+    for (const table of ['z_traj', 'trajectory_state', 'trajectory_receipts']) {
       checks.push({ name: table, ok: tables.has(table), detail: tables.has(table) ? 'required table exists' : 'required table is missing; run application schema initialization against the isolated evaluation database' });
     }
   } catch (error) {
