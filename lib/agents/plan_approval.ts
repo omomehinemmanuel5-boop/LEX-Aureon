@@ -10,7 +10,7 @@ export interface PlanWrite {
   index: number;
   path: string;
   op: 'create' | 'replace';
-  expected_before_sha: string | null;
+  expected_before_sha: string | null | 'previous_step';
   result_sha256: string;
   message_sha256: string;
 }
@@ -48,6 +48,7 @@ export interface PlanExecutionContext {
   readonly ownerId: string; readonly tenantId: string; readonly sessionId: string;
   readonly stepIndex: number; readonly toolName: 'write_file' | 'open_pr';
   readonly argsHash: string; readonly reservationId: string; readonly resultSha256: string | null;
+  readonly expectedBeforeSha: string | null;
 }
 export interface PlanActivationContext {
   readonly kind: 'plan_activation'; readonly planId: string; readonly manifestHash: string;
@@ -217,16 +218,21 @@ export function validatePlanDraftInput(input: {
     branch(input.pr.base, 'PR base');
     if (!isSha256(input.pr.title_sha256) || !isSha256(input.pr.body_sha256)) throw new Error('PR title/body SHA-256 values are required.');
   }
-  const paths = new Set<string>();
+  const priorPaths = new Map<string, string>();
   input.writes.forEach((write, index) => {
     if (write.index !== index) throw new Error('Write indices must be contiguous and zero-based.');
     path(write.path);
     const folded = write.path.toLocaleLowerCase('en-US');
-    if (paths.has(folded)) throw new Error('Duplicate or case-fold-colliding plan path.');
-    paths.add(folded);
+    const priorPath = priorPaths.get(folded);
+    if (priorPath && priorPath !== write.path) throw new Error('Case-fold-colliding plan paths are not allowed.');
     if (!isSha256(write.result_sha256) || !isSha256(write.message_sha256)) throw new Error('Every write must bind content and commit-message SHA-256.');
-    if (write.op === 'create' && write.expected_before_sha !== null) throw new Error('Create must bind expected absence.');
-    if (write.op === 'replace' && !isSha1(write.expected_before_sha)) throw new Error('Replace must bind expected Git blob SHA-1.');
+    if (!priorPath) {
+      if (write.op === 'create' && write.expected_before_sha !== null) throw new Error('First create must bind expected absence.');
+      if (write.op === 'replace' && !isSha1(write.expected_before_sha)) throw new Error('First replace must bind expected Git blob SHA-1.');
+    } else if (write.op !== 'replace' || write.expected_before_sha !== 'previous_step') {
+      throw new Error('A repeated path must be a replace bound to the immediately preceding approved step for that path.');
+    }
+    priorPaths.set(folded, write.path);
   });
 }
 
