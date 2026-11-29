@@ -319,6 +319,51 @@ describe('trajectory-aware MCP dispatch', () => {
     expect(state!.plan.actions).toHaveLength(2);
   });
 
+  it('retires an expired trajectory before routing the next ordinary request', async () => {
+    await declare_trajectory_plan({
+      goal: 'Expired plan retirement',
+      authorized_scope: ['read_file'],
+      risk_ceiling: 'read',
+      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' }],
+      session_id: sessionId,
+    });
+    const expired = await getTrajectoryState(sessionId);
+    expect(expired).toBeDefined();
+    await setTrajectoryState(sessionId, { ...expired!, expiresAt: Date.now() - 1, inFlight: false });
+
+    await call('read_file', { path: 'README.md', session_id: sessionId });
+
+    expect(await getTrajectoryState(sessionId)).toBeUndefined();
+    expect(executeGovernedTrajectoryAction).not.toHaveBeenCalled();
+    expect(executeGovernedTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists an unknown external side-effect state as locked instead of clearing it', async () => {
+    await declare_trajectory_plan({
+      goal: 'Unknown write reconciliation',
+      authorized_scope: ['read_file'],
+      risk_ceiling: 'read',
+      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' }],
+      session_id: sessionId,
+    });
+
+    executeGovernedTrajectoryAction.mockImplementationOnce(async (state, action) => ({
+      state: { ...state, locked: true, inFlight: false, lockReason: 'external_side_effect_outcome_unknown' },
+      result: 'EXECUTION_STATUS=unknown; reconcile before retry',
+      action,
+      governance: { result: 'unknown', approved: true, decision: 'EXECUTION_STATUS_UNKNOWN', receiptId: null },
+      trajectory: { decision: 'paused', reason: 'external_side_effect_outcome_unknown', planId: state.plan.planId, sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep, driftScore: state.driftScore, executionStatus: 'unknown' },
+    }));
+
+    await call('read_file', { path: 'README.md', session_id: sessionId });
+
+    expect(await getTrajectoryState(sessionId)).toMatchObject({
+      currentStep: 0, completed: [], locked: true, inFlight: false,
+      lockReason: 'external_side_effect_outcome_unknown',
+    });
+    expect(executeGovernedTool).not.toHaveBeenCalled();
+  });
+
   it('allows safe diagnostics through a locked plan without consuming or clearing it', async () => {
     await declare_trajectory_plan({
       goal: 'Recover a locked plan',
