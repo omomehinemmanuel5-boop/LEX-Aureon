@@ -1069,7 +1069,8 @@ export async function reconcilePlan(input: {
       return { status: 'unresolved', reason: 'GitHub did not return verifiable file content and blob identity.' };
     }
     const currentContent = Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8');
-    if (write.op === 'replace' && file.sha.toLowerCase() === String(write.expected_before_sha).toLowerCase()) {
+    const expectedBeforeSha = await resolveExpectedBeforeSha(plan, input.stepIndex, write);
+    if (write.op === 'replace' && file.sha.toLowerCase() === String(expectedBeforeSha).toLowerCase()) {
       return closeUnappliedPlanStep({ plan, state, reservationId: String(reservation.reservation_id), stepIndex: input.stepIndex, reason: 'GitHub confirms the original blob is unchanged; no replacement was applied.' });
     }
     if (hash(currentContent) !== write.result_sha256) {
