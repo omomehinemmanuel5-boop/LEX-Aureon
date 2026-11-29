@@ -1612,7 +1612,7 @@ async function handlePost(req: Request) {
               });
               await lockTrajectoryState(sessionId, 'external_side_effect_outcome_unknown');
             } else if (error instanceof Error
-              && /does not match|not accepted|Only the next manifest write/i.test(error.message)) {
+              && /does not match|not accepted|Only the next manifest write|branch head drifted|base branch head drifted/i.test(error.message)) {
               await suspendPlanForManifestMismatch({
                 plan: sessionPlan,
                 stepIndex: claimedState.currentStep,
