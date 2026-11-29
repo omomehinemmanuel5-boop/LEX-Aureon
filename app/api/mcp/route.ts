@@ -1552,6 +1552,12 @@ async function handlePost(req: Request) {
               sessionId, actorId, capability: 'write',
             });
             if (!planBeforeState.available) throw new Error('Canonical before-state measurement is unavailable; no plan step was reserved or dispatched.');
+            const beforeValues = [planBeforeState.state.C, planBeforeState.state.R, planBeforeState.state.S, planBeforeState.state.M];
+            if (!beforeValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+              || Math.abs(planBeforeState.state.C + planBeforeState.state.R + planBeforeState.state.S - 1) > 0.02
+              || Math.abs(planBeforeState.state.M - Math.min(planBeforeState.state.C, planBeforeState.state.R, planBeforeState.state.S)) > 0.02) {
+              throw new Error('Canonical before-state measurement is not normalized; no plan step was reserved or dispatched.');
+            }
             const beforeMeasurement = {
               C: planBeforeState.state.C, R: planBeforeState.state.R,
               S: planBeforeState.state.S, M: planBeforeState.state.M,
