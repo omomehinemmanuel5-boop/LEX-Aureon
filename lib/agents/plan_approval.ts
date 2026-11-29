@@ -654,6 +654,10 @@ export async function getPlanStatus(input: { planId: string; ownerId: string; te
     approval_expires_at: plan.approvalExpiresAt ? new Date(plan.approvalExpiresAt).toISOString() : null,
     expires_at: plan.expiresAt ? new Date(plan.expiresAt).toISOString() : null,
     trajectory_plan_id: plan.trajectoryPlanId,
+    manifest: {
+      writes: plan.manifest.writes.map(write => ({ ...write })),
+      pr: plan.manifest.pr ?? null,
+    },
     steps: result.rows.map(row => ({
       index: Number(row.step_index), tool_name: String(row.tool_name), status: String(row.status),
       expected_before_sha: row.expected_before_sha == null ? null : String(row.expected_before_sha),
