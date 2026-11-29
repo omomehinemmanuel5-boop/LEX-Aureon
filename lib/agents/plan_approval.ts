@@ -163,6 +163,17 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
     if (!['ahead', 'identical'].includes(String(prCompareData.status)) || prCompareData.merge_base_commit?.sha !== prData.object.sha) {
       throw new Error('Target branch must descend from the declared draft PR base.');
     }
+    const existingPulls = new URL('https://api.github.com/repos/' + repo + '/pulls');
+    existingPulls.searchParams.set('head', 'omomehinemmanuel5-boop:' + input.branch);
+    existingPulls.searchParams.set('base', input.prBase);
+    existingPulls.searchParams.set('state', 'open');
+    existingPulls.searchParams.set('per_page', '100');
+    const existingPullsResponse = await fetch(existingPulls, { headers });
+    if (!existingPullsResponse.ok) throw new Error('Existing draft PR state could not be verified (GitHub ' + existingPullsResponse.status + ').');
+    const existingPullsData = await existingPullsResponse.json() as Array<{ head?: { ref?: string }; base?: { ref?: string } }>;
+    if (existingPullsData.some(pr => pr.head?.ref === input.branch && pr.base?.ref === input.prBase)) {
+      throw new Error('An open pull request already exists for this head/base pair; do not create a duplicate.');
+    }
   }
   const treeResponse = await fetch('https://api.github.com/repos/' + repo + '/git/trees/' + encodeURIComponent(refData.object.sha) + '?recursive=1', { headers });
   if (!treeResponse.ok) throw new Error('Repository tree could not be verified (GitHub ' + treeResponse.status + ').');
