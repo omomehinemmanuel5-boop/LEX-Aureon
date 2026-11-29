@@ -1603,6 +1603,7 @@ export const TOOL_REGISTRY: Record<string, (args: Record<string, unknown>, signa
   },
   log_decision:              (a) => log_decision(a as { decision: string; reasoning: string; evidence?: string; commit_sha?: string; component: string }),
   narrate_origin:            (a) => narrate_origin(a as { component?: string }),
+  reconcile_plan:           async () => 'Error: reconcile_plan requires authenticated operator route context.',
   draft_plan:               async () => 'Error: draft_plan requires authenticated MCP route context.',
   activate_plan:            async () => 'Error: activate_plan requires authenticated MCP route context.',
   get_plan_status:          async () => 'Error: get_plan_status requires authenticated MCP route context.',
@@ -1828,6 +1829,19 @@ export const TOOL_DEFINITIONS = [
       properties: {
         component: { type: 'string', description: 'Optional. Scope to one subsystem, e.g. "tool_crs" or "audit". Omit for the full recent history across all components.' },
       },
+    },
+  },
+  {
+    name: 'reconcile_plan',
+    description: 'Operator-only recovery operation for a suspended or in-flight plan step with an unknown GitHub outcome. It never replays a write or PR. Use only after the original execution has stopped; it either confirms the exact committed result and advances the existing trajectory cursor, proves no effect occurred and retires the plan, or leaves the plan blocked for manual investigation.',
+    parameters: {
+      type: 'object',
+      properties: {
+        plan_id: { type: 'string' },
+        step_index: { type: 'integer', minimum: 0 },
+        confirm_execution_stopped: { type: 'boolean', enum: [true], description: 'Explicit operator confirmation that the original execution is no longer running.' },
+      },
+      required: ['plan_id', 'step_index', 'confirm_execution_stopped'],
     },
   },
   {
