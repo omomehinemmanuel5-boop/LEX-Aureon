@@ -311,7 +311,7 @@ export async function reservePlanStep(input: {
   if (input.args.approval_token !== undefined || input.args.approval_request_id !== undefined) {
     throw new Error('Plan steps use the approved manifest; per-action approval metadata is not accepted.');
   }
-  let executionArgs = { ...input.args };
+  const executionArgs = { ...input.args };
   let expectedBeforeSha: string | null = null;
   let resultSha256: string | null = null;
   if (write) {
