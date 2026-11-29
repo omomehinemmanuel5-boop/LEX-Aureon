@@ -1651,7 +1651,7 @@ async function handlePost(req: Request) {
           });
         }
 
-        if (execution.result === 'SCOPED_GRANT_FALLBACK_APPROVAL') {
+        if (!planAuthorization && execution.result === 'SCOPED_GRANT_FALLBACK_APPROVAL') {
           // Release the in-flight trajectory claim because no handler ran; then use the ordinary approval path.
           if (isTrajectoryActive(execution.state)) {
             await compareAndSetTrajectoryState(sessionId, execution.state, claimedVersion);
