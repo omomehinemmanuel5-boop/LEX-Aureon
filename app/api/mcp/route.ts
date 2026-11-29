@@ -1153,7 +1153,10 @@ async function handlePost(req: Request) {
           const branchName = typeof handlerArgs.branch === 'string' ? handlerArgs.branch : '';
           const baseName = typeof handlerArgs.base === 'string' ? handlerArgs.base : '';
           const writes = handlerArgs.writes as Parameters<typeof createPlanDraft>[0]['writes'];
-          await verifyGitHubPlanPreconditions({ branch: branchName, base: baseName, writes });
+          await verifyGitHubPlanPreconditions({
+            branch: branchName, base: baseName, writes,
+            prBase: isRecord(handlerArgs.pr) && typeof handlerArgs.pr.base === 'string' ? handlerArgs.pr.base : undefined,
+          });
           const draft = await createPlanDraft({
             ownerId, tenantId: tenantId ?? '', sessionId,
             branch: branchName, base: baseName, writes,
