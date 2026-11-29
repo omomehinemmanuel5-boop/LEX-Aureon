@@ -141,7 +141,7 @@ The model-in-the-loop runner currently performs fixed-plan replay. A complete ad
 Fixture and pure-logic regression tests:
 
 ```bash
-npm test -- --run __tests__/agent-evaluation-suite.test.ts
+npm run test:agent-evaluation
 ```
 
 Small model pilot after the synthetic suite passes:
