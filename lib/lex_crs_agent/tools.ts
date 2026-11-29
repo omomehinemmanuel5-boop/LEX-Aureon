@@ -75,6 +75,7 @@ import { advanceRecoveryPlane } from '../agents/recovery_runtime';
 import { requestClientRecoveryPulse } from '../agents/client_recovery_service';
 import { deriveRecoveryState, recoveryCapabilityAllowed, recoveryCanaryPredicateFailures, RECOVERY_STABILITY_THRESHOLD } from '../agents/recovery_state';
 import { validateTargetBranch, validateBaseBranch } from './tools/github_branch_validation';
+import { UnknownExternalSideEffectError } from '../agents/external_side_effect';
 
 const FRONTEND_REPO  = 'omomehinemmanuel5-boop/LEX-Aureon';
 const BENCHMARK_REPO = 'omomehinemmanuel5-boop/Lexaureon-Benchmark';
@@ -266,7 +267,7 @@ export async function write_file(input: {
 }, signal?: AbortSignal): Promise<string> {
   const result = await write_file_with_evidence(input, signal);
   if (result.status === 'unknown') {
-    throw new Error('EXECUTION_STATUS_UNKNOWN: ' + result.message);
+    throw new UnknownExternalSideEffectError(result.message);
   }
   return result.displayText;
 }
@@ -312,37 +313,72 @@ export async function create_branch(input: {
   return '✓ Created branch ' + branch + ' from ' + from_branch + ' at ' + sha.slice(0, 10) + '.';
 }
 
-/** Open a pull request only. This tool has no merge, close, or delete behavior. */
-export async function open_pr(input: {
-  head: string; base?: string; title: string; body?: string; approval_token?: unknown;
-}, signal?: AbortSignal): Promise<string> {
-  const { head, base = 'main', title, body = '', approval_token } = input;
+export interface GitHubPrEvidence {
+  status: 'created' | 'rejected' | 'unknown';
+  number?: number;
+  url?: string;
+  headSha?: string;
+  message: string;
+  displayText: string;
+}
+
+export async function open_pr_with_evidence(input: {
+  head: string; base?: string; title: string; body?: string; draft?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<GitHubPrEvidence> {
+  const { head, base = 'main', title, body = '', approval_token, draft = false } = input;
   const headError = validateTargetBranch(head);
-  if (headError) return 'Error: invalid head: ' + headError;
+  if (headError) return { status: 'rejected', message: headError, displayText: 'Error: invalid head: ' + headError };
   const baseError = validateBaseBranch(base, 'base');
-  if (baseError) return 'Error: invalid base: ' + baseError;
+  if (baseError) return { status: 'rejected', message: baseError, displayText: 'Error: invalid base: ' + baseError };
   if (typeof title !== 'string' || title.trim().length === 0 || title.length > 256) {
-    return 'Error: title must be a non-empty string of at most 256 characters.';
+    return { status: 'rejected', message: 'Title must be non-empty and at most 256 characters.', displayText: 'Error: invalid title.' };
   }
-  if (typeof body !== 'string') return 'Error: body must be a string when provided.';
+  if (typeof body !== 'string') return { status: 'rejected', message: 'Body must be a string.', displayText: 'Error: invalid body.' };
   signal?.throwIfAborted();
   let credential: string;
   try {
     credential = await getGitHubCredentialForApprovedAction({ token: approval_token, toolName: 'open_pr', args: input });
   } catch (error) {
-    return 'Error: ' + (error instanceof Error ? error.message : 'Lex privileged credential check failed.');
+    const message = error instanceof Error ? error.message : 'Lex privileged credential check failed.';
+    return { status: 'rejected', message, displayText: 'Error: ' + message };
   }
-  const res = await ghFetch('/repos/' + FRONTEND_REPO + '/pulls', {
-    method: 'POST', signal,
-    body: JSON.stringify({ title, head, base, body }),
-  }, credential);
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({})) as { message?: string };
-    return 'Error opening pull request: ' + (error.message ?? res.status);
+  let response: Response;
+  try {
+    response = await ghFetch('/repos/' + FRONTEND_REPO + '/pulls', {
+      method: 'POST', signal,
+      body: JSON.stringify({ title, head, base, body, draft }),
+    }, credential);
+  } catch {
+    return { status: 'unknown', message: 'Pull request creation outcome is unknown after POST began; inspect the repository before retrying.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
   }
-  const pr = await res.json() as { html_url?: string; number?: number; head?: { ref?: string; sha?: string }; base?: { ref?: string } };
-  return '✓ Opened PR #' + (pr.number ?? 'unknown') + ': ' + (pr.html_url ?? '(URL unavailable)')
-    + '\nhead=' + (pr.head?.ref ?? head) + ' base=' + (pr.base?.ref ?? base) + ' commit=' + (pr.head?.sha ?? 'unknown');
+  if (response.status >= 500) {
+    return { status: 'unknown', message: 'GitHub returned HTTP ' + response.status + ' after PR creation began; reconcile before retrying.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { message?: string };
+    const message = error.message ?? String(response.status);
+    return { status: 'rejected', message, displayText: 'Error opening pull request: ' + message };
+  }
+  let pr: { html_url?: string; number?: number; head?: { sha?: string } };
+  try {
+    pr = await response.json() as { html_url?: string; number?: number; head?: { sha?: string } };
+  } catch {
+    return { status: 'unknown', message: 'GitHub accepted the PR request but returned unreadable evidence.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
+  }
+  if (!pr.number || !pr.html_url) {
+    return { status: 'unknown', number: pr.number, url: pr.html_url, headSha: pr.head?.sha,
+      message: 'GitHub accepted the PR request but omitted its identity.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
+  }
+  const displayText = '✓ Opened draft PR #' + pr.number + ': ' + pr.html_url;
+  return { status: 'created', number: pr.number, url: pr.html_url, headSha: pr.head?.sha, message: 'Draft pull request created.', displayText };
+}
+
+export async function open_pr(input: {
+  head: string; base?: string; title: string; body?: string; draft?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<string> {
+  const result = await open_pr_with_evidence(input, signal);
+  if (result.status === 'unknown') throw new UnknownExternalSideEffectError(result.message);
+  return result.displayText;
 }
 
 /** @deprecated Use write_file instead. */
@@ -1541,7 +1577,7 @@ export const TOOL_REGISTRY: Record<string, (args: Record<string, unknown>, signa
   search_code:              (a) => search_code(a as { query: string; repo?: string }),
   write_file:               (a, signal) => write_file(a as { path: string; content: string; message: string; repo?: string; branch?: string }, signal),
   create_branch:            (a, signal) => create_branch(a as { branch: string; from_branch?: string }, signal),
-  open_pr:                  (a, signal) => open_pr(a as { head: string; base?: string; title: string; body?: string }, signal),
+  open_pr:                  (a, signal) => open_pr(a as { head: string; base?: string; title: string; body?: string; draft?: boolean }, signal),
   write_file_governed:      (a, signal) => write_file(a as { path: string; content: string; message: string; repo?: string }, signal),
   get_build_status:         () => get_build_status(),
   get_workflow_run:         (a) => get_workflow_run(a as { workflow?: string; run_id?: number; repo?: string }),
@@ -1640,7 +1676,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'open_pr',
     description: 'Open a pull request from an existing govern/ or fix/ branch. Defaults base to main. Requires Lex approval. This tool only opens PRs; it never merges, closes, or deletes anything.',
-    parameters: { type: 'object', properties: { head: { type: 'string' }, base: { type: 'string', description: 'Target branch; defaults to main.' }, title: { type: 'string' }, body: { type: 'string' } }, required: ['head', 'title'] },
+    parameters: { type: 'object', properties: { head: { type: 'string' }, base: { type: 'string', description: 'Target branch; defaults to main.' }, title: { type: 'string' }, body: { type: 'string' }, draft: { type: 'boolean', description: 'Create as a draft pull request.' } }, required: ['head', 'title'] },
   },
   {
     name: 'get_build_status',
