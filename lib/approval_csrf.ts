@@ -54,6 +54,7 @@ export function verifyApprovalCsrfToken(input: {
 }): boolean {
   if (!/^[A-Za-z0-9_-]{1,2048}\.[A-Za-z0-9_-]{43}$/.test(input.token)) return false;
   const [payload, suppliedSignature] = input.token.split('.');
+  if (!payload || !suppliedSignature) return false;
   try {
     const expectedSignature = sign(payload);
     const supplied = Buffer.from(suppliedSignature);
