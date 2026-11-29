@@ -1682,11 +1682,16 @@ async function handlePost(req: Request) {
           };
           const evidenceConfirmed = planAuthorization.toolName === 'write_file'
             ? rawEvidence?.status === 'committed' && Boolean(rawEvidence.commitSha && rawEvidence.blobSha)
-            : rawEvidence?.status === 'created' && Number.isInteger(rawEvidence.number) && Boolean(rawEvidence.url);
+            : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number' && Number.isInteger(rawEvidence.number)
+              && Boolean(rawEvidence.url && rawEvidence.headSha);
+          const afterValues = after ? [after.C, after.R, after.S, after.M] : [];
+          const afterValid = Boolean(after && afterValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+            && Math.abs(after.C + after.R + after.S - 1) <= 0.02
+            && Math.abs(after.M - Math.min(after.C, after.R, after.S)) <= 0.02);
           const outcome: 'completed' | 'blocked' | 'unknown' =
             execution.trajectory.executionStatus === 'unknown' || rawEvidence?.status === 'unknown'
               ? 'unknown'
-              : execution.governance.approved && evidenceConfirmed && before && after
+              : execution.governance.approved && evidenceConfirmed && before && afterValid
                 ? 'completed'
                 : execution.governance.approved && evidenceConfirmed
                   ? 'unknown'
