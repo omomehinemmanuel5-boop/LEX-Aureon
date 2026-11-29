@@ -306,7 +306,8 @@ export async function getPlanForSession(input: { ownerId: string; tenantId: stri
     args: [input.ownerId, input.tenantId, input.sessionId],
   });
   if (!result.rows.length) return undefined;
-  return getPlan(String(result.rows[0].plan_id), input.ownerId, input.tenantId, input.sessionId);
+  const plan = await getPlan(String(result.rows[0].plan_id), input.ownerId, input.tenantId, input.sessionId);
+  return plan && ['ACTIVATING', 'ACTIVE', 'SUSPENDED'].includes(plan.status) ? plan : undefined;
 }
 
 export async function markPlanAwaitingApproval(input: {
