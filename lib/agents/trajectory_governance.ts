@@ -34,8 +34,8 @@ export interface TrajectoryOutcome {
   actualEffect: string;
   beforeHash?: string;
   afterHash?: string;
-  /** False means the constitutional executor denied before invoking the handler. */
-  dispatched?: boolean;
+  /** Explicitly distinguishes a pre-dispatch denial from a handler outcome. */
+  dispatched: boolean;
 }
 
 export interface TrajectoryState {
