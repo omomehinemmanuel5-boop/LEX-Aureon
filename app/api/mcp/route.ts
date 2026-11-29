@@ -35,7 +35,7 @@ import { negotiateMcpHandshakeVersion } from '@/lib/mcp_protocol';
 import { resolveAccessToken } from '@/lib/mcp_oauth';
 import { toolAnnotations } from '@/lib/mcp_tool_annotations';
 import { createApprovalRequest, getApprovalRequestStatus } from '@/lib/approval_requests';
-import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, expirePlanActivation, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
+import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
@@ -1592,6 +1592,16 @@ async function handlePost(req: Request) {
                 reason: 'plan_step_reservation_or_preflight_interrupted',
               });
               await lockTrajectoryState(sessionId, 'external_side_effect_outcome_unknown');
+            } else if (error instanceof Error
+              && /does not match|not accepted|Only the next manifest write/i.test(error.message)) {
+              await suspendPlanForManifestMismatch({
+                plan: sessionPlan,
+                stepIndex: claimedState.currentStep,
+                toolName: dispatchToolName as 'write_file' | 'open_pr',
+                args: toolArgs,
+                expectedTrajectoryVersion: claimedVersion,
+                reason: error.message,
+              });
             } else {
               await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
             }
