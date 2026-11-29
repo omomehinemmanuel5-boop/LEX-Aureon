@@ -695,3 +695,213 @@ export async function suspendPlan(input: { planId: string; ownerId: string; tena
     });
   }
 }
+
+
+function validCanonicalMeasurement(value: unknown): value is { C: number; R: number; S: number; M: number } {
+  if (!value || typeof value !== 'object') return false;
+  const state = value as Record<string, unknown>;
+  const values = [state.C, state.R, state.S, state.M];
+  if (!values.every(item => typeof item === 'number' && Number.isFinite(item) && item >= 0 && item <= 1)) return false;
+  const c = Number(state.C), r = Number(state.R), s = Number(state.S), m = Number(state.M);
+  return Math.abs(c + r + s - 1) <= 0.02 && Math.abs(m - Math.min(c, r, s)) <= 0.02;
+}
+
+/**
+ * Operator-only reconciliation. It never replays a write: it advances only
+ * when GitHub proves the exact manifest result already exists and the matching
+ * commit/PR identity can be recovered.
+ */
+export async function reconcilePlan(input: {
+  planId: string;
+  ownerId: string;
+  tenantId: string;
+  sessionId: string;
+  stepIndex: number;
+  confirmExecutionStopped: boolean;
+  operatorAuthorized: boolean;
+  afterMeasurement?: { C: number; R: number; S: number; M: number };
+}): Promise<Record<string, unknown>> {
+  if (!input.operatorAuthorized) throw new Error('Plan reconciliation is restricted to an authenticated operator.');
+  if (input.confirmExecutionStopped !== true) throw new Error('Explicit confirmation that the original execution has stopped is required.');
+  await ensureSchema();
+  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!plan || !['ACTIVE', 'SUSPENDED'].includes(plan.status) || !plan.trajectoryPlanId) {
+    throw new Error('Only an active or suspended plan with a durable trajectory link can be reconciled.');
+  }
+  const state = await getTrajectoryState(input.sessionId);
+  if (!state || state.plan.planId !== plan.trajectoryPlanId || state.currentStep !== input.stepIndex
+    || (!state.inFlight && !state.locked)) {
+    throw new Error('Reconciliation requires the exact in-flight or locked current trajectory step.');
+  }
+  if (state.locked && !['external_side_effect_outcome_unknown', 'plan_step_outcome_unknown', 'execution_unknown_after_deadline'].includes(String(state.lockReason))) {
+    throw new Error('This trajectory lock is not an unknown external side effect and cannot be cleared by plan reconciliation.');
+  }
+  if (!state.updatedAt || Date.now() - state.updatedAt < 30_000) {
+    throw new Error('Wait at least 30 seconds after the last trajectory checkpoint before reconciling.');
+  }
+  const reservationResult = await getClient().execute({
+    sql: "SELECT reservation_id, status, evidence_json, result_sha256 FROM plan_step_reservations WHERE plan_id = ? AND step_index = ? LIMIT 1",
+    args: [plan.planId, input.stepIndex],
+  });
+  if (!reservationResult.rows.length) throw new Error('No durable reservation exists for this trajectory step.');
+  const reservation = reservationResult.rows[0] as Record<string, unknown>;
+  if (!['reserved', 'unknown'].includes(String(reservation.status))) {
+    throw new Error('Only an unresolved reserved/unknown plan step can be reconciled.');
+  }
+  let priorEvidence: Record<string, unknown> = {};
+  try { priorEvidence = reservation.evidence_json ? JSON.parse(String(reservation.evidence_json)) as Record<string, unknown> : {}; } catch { priorEvidence = {}; }
+  const before = priorEvidence.before;
+  const after = input.afterMeasurement;
+  if (!validCanonicalMeasurement(before) || !validCanonicalMeasurement(after)) {
+    throw new Error('Reconciliation requires real normalized before/after canonical measurements; no placeholder receipt is permitted.');
+  }
+
+  const headers = {
+    Authorization: 'Bearer ' + env.GITHUB_TOKEN,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  if (!env.GITHUB_TOKEN) throw new Error('GitHub credential is unavailable; reconciliation failed closed.');
+  const repo = 'omomehinemmanuel5-boop/LEX-Aureon';
+  let externalEvidence: Record<string, unknown>;
+  if (input.stepIndex < plan.manifest.writes.length) {
+    const write = plan.manifest.writes[input.stepIndex];
+    const url = 'https://api.github.com/repos/' + repo + '/contents/' + write.path.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(plan.manifest.branch);
+    const contentResponse = await fetch(url, { headers });
+    if (!contentResponse.ok) {
+      return { status: 'unresolved', reason: 'The expected GitHub file is not currently observable (HTTP ' + contentResponse.status + '). No retry was attempted.' };
+    }
+    const file = await contentResponse.json() as { sha?: string; content?: string; encoding?: string };
+    if (!isSha1(file.sha) || typeof file.content !== 'string' || file.encoding !== 'base64') {
+      return { status: 'unresolved', reason: 'GitHub did not return verifiable file content and blob identity.' };
+    }
+    const currentContent = Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8');
+    if (hash(currentContent) !== write.result_sha256) {
+      return { status: 'unresolved', reason: 'The current GitHub file content does not match the approved result SHA-256. The plan remains blocked.' };
+    }
+    const commitsUrl = new URL('https://api.github.com/repos/' + repo + '/commits');
+    commitsUrl.searchParams.set('path', write.path);
+    commitsUrl.searchParams.set('sha', plan.manifest.branch);
+    commitsUrl.searchParams.set('per_page', '5');
+    const commitsResponse = await fetch(commitsUrl, { headers });
+    if (!commitsResponse.ok) return { status: 'unresolved', reason: 'GitHub commit history could not be verified.' };
+    const commits = await commitsResponse.json() as Array<{ sha?: string }>;
+    const latestSha = commits[0]?.sha;
+    if (!isSha1(latestSha)) return { status: 'unresolved', reason: 'No verifiable commit was found for the plan path.' };
+    const commitResponse = await fetch('https://api.github.com/repos/' + repo + '/commits/' + latestSha, { headers });
+    if (!commitResponse.ok) return { status: 'unresolved', reason: 'The latest path commit could not be inspected.' };
+    const commit = await commitResponse.json() as { files?: Array<{ filename?: string; sha?: string }> };
+    const changedFile = commit.files?.find(item => item.filename === write.path && item.sha?.toLowerCase() === file.sha?.toLowerCase());
+    if (!changedFile) return { status: 'unresolved', reason: 'The latest path commit does not prove the observed blob identity.' };
+    externalEvidence = {
+      status: 'committed', commit_sha: latestSha, blob_sha: file.sha,
+      result_sha256: write.result_sha256, path: write.path, branch: plan.manifest.branch,
+    };
+  } else {
+    const prManifest = plan.manifest.pr;
+    if (!prManifest) throw new Error('The current plan cursor is outside the manifest action range.');
+    const pullUrl = new URL('https://api.github.com/repos/' + repo + '/pulls');
+    pullUrl.searchParams.set('head', 'omomehinemmanuel5-boop:' + plan.manifest.branch);
+    pullUrl.searchParams.set('base', prManifest.base);
+    pullUrl.searchParams.set('state', 'all');
+    pullUrl.searchParams.set('per_page', '20');
+    const pullResponse = await fetch(pullUrl, { headers });
+    if (!pullResponse.ok) return { status: 'unresolved', reason: 'GitHub draft PR state could not be verified.' };
+    const pullRequests = await pullResponse.json() as Array<{
+      number?: number; html_url?: string; title?: string; body?: string; draft?: boolean;
+      head?: { ref?: string; sha?: string }; base?: { ref?: string };
+    }>;
+    const matches = pullRequests.filter(pr =>
+      pr.draft === true && pr.head?.ref === plan.manifest.branch && pr.base?.ref === prManifest.base
+      && typeof pr.title === 'string' && hash(pr.title) === prManifest.title_sha256
+      && typeof pr.body === 'string' && hash(pr.body) === prManifest.body_sha256
+      && Number.isInteger(pr.number) && typeof pr.html_url === 'string' && isSha1(pr.head?.sha),
+    );
+    if (matches.length !== 1) return { status: 'unresolved', reason: 'GitHub did not return exactly one draft PR matching the approved branch, base, title, and body hashes.' };
+    externalEvidence = {
+      status: 'created', pr_number: matches[0].number, pr_url: matches[0].html_url,
+      pr_head_sha: matches[0].head?.sha, branch: plan.manifest.branch, base: prManifest.base,
+    };
+  }
+
+  const nextState: TrajectoryState = {
+    ...state,
+    currentStep: input.stepIndex + 1,
+    completed: state.completed.includes(state.plan.actions[input.stepIndex].actionId)
+      ? state.completed : [...state.completed, state.plan.actions[input.stepIndex].actionId],
+    locked: false,
+    inFlight: false,
+    lockReason: undefined,
+    version: (state.version ?? 0) + 1,
+    updatedAt: Date.now(),
+  };
+  const totalSteps = plan.manifest.writes.length + (plan.manifest.pr ? 1 : 0);
+  const nextStatus: PlanStatus = nextState.currentStep >= totalSteps ? 'COMPLETED' : 'ACTIVE';
+  const evidence = {
+    ...priorEvidence,
+    ...externalEvidence,
+    measurement: 'task_context',
+    before,
+    after,
+    reconciled_by_operator: true,
+    reconciled_at: new Date().toISOString(),
+  };
+  const tx = await getClient().transaction('write');
+  try {
+    const latestState = await tx.execute({
+      sql: 'SELECT state_json, version FROM trajectory_state WHERE session_id = ? LIMIT 1',
+      args: [input.sessionId],
+    });
+    const latestReservation = await tx.execute({
+      sql: 'SELECT status FROM plan_step_reservations WHERE reservation_id = ? AND plan_id = ? LIMIT 1',
+      args: [String(reservation.reservation_id), plan.planId],
+    });
+    if (!latestState.rows.length || !latestReservation.rows.length
+      || Number(latestState.rows[0].version) !== Number(state.version ?? 0)
+      || !['reserved', 'unknown'].includes(String(latestReservation.rows[0].status))) {
+      throw new Error('Plan/trajectory state changed during reconciliation; no state was advanced.');
+    }
+    const trajectoryUpdate = await tx.execute({
+      sql: 'UPDATE trajectory_state SET state_json = ?, version = ?, updated_at = ? WHERE session_id = ? AND version = ?',
+      args: [JSON.stringify(nextState), nextState.version, nextState.updatedAt, input.sessionId, state.version ?? 0],
+    });
+    if ((trajectoryUpdate.rowsAffected ?? 0) !== 1) throw new Error('Trajectory reconciliation compare-and-set failed.');
+    const reservationUpdate = await tx.execute({
+      sql: "UPDATE plan_step_reservations SET status = 'completed', evidence_json = ?, completed_at = ? WHERE reservation_id = ? AND plan_id = ? AND status IN ('reserved','unknown')",
+      args: [stable(evidence), nextState.updatedAt, String(reservation.reservation_id), plan.planId],
+    });
+    if ((reservationUpdate.rowsAffected ?? 0) !== 1) throw new Error('Plan reservation could not be reconciled exactly once.');
+    const planUpdate = await tx.execute({
+      sql: "UPDATE agent_plans SET status = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND manifest_hash = ? AND status IN ('ACTIVE','SUSPENDED')",
+      args: [nextStatus, nextState.updatedAt, plan.planId, plan.manifestHash],
+    });
+    if ((planUpdate.rowsAffected ?? 0) !== 1) throw new Error('Plan lifecycle changed during reconciliation.');
+    await tx.commit();
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+  let receiptPersisted = true;
+  try {
+    await writeTrajectoryReceipt({
+      receiptId: 'PLAN-RECONCILED-' + crypto.randomUUID(),
+      sessionId: input.sessionId,
+      actionId: state.plan.actions[input.stepIndex].actionId,
+      toolName: state.plan.actions[input.stepIndex].toolName,
+      args: { plan_id: plan.planId, step_index: input.stepIndex, manifest_hash: plan.manifestHash },
+      stateBefore: state,
+      stateAfter: nextState,
+      actualEffect: 'Operator reconciled the exact already-applied GitHub side effect; no replay was performed.',
+      approved: true,
+      decision: 'PLAN_STEP_RECONCILED',
+    });
+  } catch {
+    receiptPersisted = false;
+  }
+  return {
+    status: 'reconciled', plan_id: plan.planId, plan_status: nextStatus,
+    step_index: input.stepIndex, trajectory_step_after: nextState.currentStep,
+    external_evidence: externalEvidence, receipt_persisted: receiptPersisted,
+    message: 'The observed external effect was reconciled. No write or PR was replayed.',
+  };
+}
