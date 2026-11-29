@@ -510,8 +510,10 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
       const state = canonical.state;
       const nextStep = !canonical.available
         ? 'Canonical storage is unavailable; execution remains fail-closed.'
-        : state.M < CONSTITUTION.TAU_FLOOR
-          ? 'Quarantined below the hard floor; only operator recovery diagnostics are actionable.'
+        : !state.trajectoryAvailable
+          ? 'UNINITIALIZED: no canonical z_traj record exists for this session. No recovery observation has been counted. The authenticated MCP recovery-pulse route bootstraps and verifies a neutral trajectory before attempting one bounded pulse; consequential execution remains denied.'
+          : state.M < CONSTITUTION.TAU_FLOOR
+            ? 'QUARANTINED: an initialized canonical trajectory is below the hard floor. Client recovery pulses cannot mutate below-floor state; use the documented owner reset procedure if the response explicitly offers it.'
           : state.M < CONSTITUTION.TAU_RECOVERY
             ? 'Continue bounded recovery-plane observations until M reaches the recovery threshold.'
             : !sigmaWithinBound(state.sigmaViol)
@@ -526,6 +528,7 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
       return JSON.stringify({
         session_id: state.sessionId,
         available: canonical.available,
+        canonical_state_status: !canonical.available ? 'UNAVAILABLE' : state.trajectoryAvailable ? 'INITIALIZED' : 'UNINITIALIZED',
         C: state.C,
         R: state.R,
         S: state.S,
@@ -537,6 +540,7 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
         velocity: state.velocity,
         stability_threshold: RECOVERY_STABILITY_THRESHOLD,
         sigma_viol: state.sigmaViol,
+        sigma_viol_available: state.sigmaViolAvailable ?? state.trajectoryAvailable,
         canary_passed: state.canaryPassed === true,
         canary_receipt_id: state.canaryReceiptId ?? null,
         state_version: state.version,
@@ -554,6 +558,7 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
           velocity: state.velocity,
           stability_threshold: RECOVERY_STABILITY_THRESHOLD,
           sigma_viol: state.sigmaViol,
+          sigma_viol_available: state.sigmaViolAvailable ?? state.trajectoryAvailable,
           canary_passed: state.canaryPassed === true,
           state_fingerprint: state.stateFingerprint ?? null,
         },
@@ -1613,7 +1618,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_constitutional_state',
-    description: 'Get this session’s live canonical CRS, recovery state, stability/sigma thresholds, exact state fingerprint, canary status, and the next recovery step.',
+    description: 'Get this session’s live canonical CRS, explicit INITIALIZED/UNINITIALIZED/UNAVAILABLE status, recovery state, stability/sigma thresholds, exact state fingerprint, canary status, and the next recovery step. Missing z_traj is not reported as a persisted QUARANTINED trajectory.',
     parameters: { type: 'object', properties: { session_id: { type: 'string', description: 'Governance session to inspect.' } } },
   },
   {
