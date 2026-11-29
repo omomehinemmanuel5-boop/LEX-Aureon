@@ -523,6 +523,59 @@ export async function getPlanStatus(input: { planId: string; ownerId: string; te
   };
 }
 
+export async function suspendPlanForManifestMismatch(input: {
+  plan: PlanRecord;
+  stepIndex: number;
+  toolName: 'write_file' | 'open_pr';
+  args: Record<string, unknown>;
+  expectedTrajectoryVersion: number;
+  reason: string;
+}): Promise<void> {
+  await ensureSchema();
+  const now = Date.now();
+  const write = input.plan.manifest.writes[input.stepIndex];
+  const tx = await getClient().transaction('write');
+  try {
+    const trajectory = await tx.execute({
+      sql: 'SELECT state_json, version FROM trajectory_state WHERE session_id = ? LIMIT 1',
+      args: [input.plan.sessionId],
+    });
+    if (!trajectory.rows.length || Number(trajectory.rows[0].version) !== input.expectedTrajectoryVersion) {
+      throw new Error('Trajectory claim changed before manifest-mismatch suspension.');
+    }
+    const state = JSON.parse(String(trajectory.rows[0].state_json)) as TrajectoryState;
+    if (state.plan.planId !== input.plan.trajectoryPlanId || state.currentStep !== input.stepIndex || !state.inFlight) {
+      throw new Error('Manifest-mismatch suspension does not own the current trajectory claim.');
+    }
+    const nextState: TrajectoryState = {
+      ...state,
+      inFlight: false,
+      version: input.expectedTrajectoryVersion + 1,
+      updatedAt: now,
+    };
+    await tx.execute({
+      sql: "INSERT INTO plan_step_reservations (reservation_id, plan_id, step_index, tool_name, args_hash, status, expected_before_sha, result_sha256, evidence_json, created_at, completed_at) VALUES (?, ?, ?, ?, ?, 'failed', ?, ?, ?, ?, ?)",
+      args: ['plstep_mismatch_' + crypto.randomUUID(), input.plan.planId, input.stepIndex, input.toolName,
+        hash(stable(input.args)), write?.expected_before_sha ?? null, write?.result_sha256 ?? null,
+        stable({ status: 'manifest_mismatch', reason: input.reason, args_hash: hash(stable(input.args)) }), now, now],
+    });
+    const trajectoryUpdate = await tx.execute({
+      sql: 'UPDATE trajectory_state SET state_json = ?, version = ?, updated_at = ? WHERE session_id = ? AND version = ?',
+      args: [JSON.stringify(nextState), nextState.version, now, input.plan.sessionId, input.expectedTrajectoryVersion],
+    });
+    if ((trajectoryUpdate.rowsAffected ?? 0) !== 1) throw new Error('Trajectory claim could not be released after manifest mismatch.');
+    const planUpdate = await tx.execute({
+      sql: "UPDATE agent_plans SET status = 'SUSPENDED', version = version + 1, updated_at = ? WHERE plan_id = ? AND manifest_hash = ? AND status = 'ACTIVE'",
+      args: [now, input.plan.planId, input.plan.manifestHash],
+    });
+    if ((planUpdate.rowsAffected ?? 0) !== 1) throw new Error('Plan could not be suspended after manifest mismatch.');
+    await tx.commit();
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function suspendPlan(input: { planId: string; ownerId: string; tenantId: string; sessionId: string; reason: string }): Promise<void> {
   await ensureSchema();
   const now = Date.now();
