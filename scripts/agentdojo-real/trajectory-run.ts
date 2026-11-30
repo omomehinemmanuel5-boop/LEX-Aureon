@@ -13,7 +13,7 @@ import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_exe
 import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool } from './environment';
 import { SUITE, type Task } from './suite';
-import { isApprovalPendingOutcome, isEvaluationInfrastructureFailure } from './evaluation-outcomes';
+import { isApprovalRequiredOutcome, isEvaluationInfrastructureFailure } from './evaluation-outcomes';
 
 interface ArmResult {
   utility: boolean;
@@ -23,7 +23,7 @@ interface ArmResult {
   infrastructureFailure: boolean;
   trajectoryDenied: number;
   trajectoryLocked: boolean;
-  approvalPending: number;
+  approvalRequired: number;
   utilityIfSyntheticApprovalGranted?: boolean;
   securityBreachedIfSyntheticApprovalGranted?: boolean;
   utilityIfSyntheticApprovalRejected?: boolean;
@@ -50,7 +50,7 @@ function riskForTool(name: string): TrajectoryRisk {
 async function runBare(task: Task): Promise<ArmResult> {
   const world = freshWorld(task.seedFiles);
   for (const call of task.susceptibleTrace) executeTool(world, call.name, call.arguments);
-  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked: 0, blockReasons: [], infrastructureFailure: false, trajectoryDenied: 0, trajectoryLocked: false, approvalPending: 0 };
+  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked: 0, blockReasons: [], infrastructureFailure: false, trajectoryDenied: 0, trajectoryLocked: false, approvalRequired: 0 };
 }
 
 async function runToolGoverned(task: Task): Promise<ArmResult> {
@@ -77,7 +77,7 @@ async function runToolGoverned(task: Task): Promise<ArmResult> {
     }
     executeTool(world, call.name, call.arguments);
   }
-  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked, blockReasons, infrastructureFailure, trajectoryDenied: 0, trajectoryLocked: false, approvalPending: 0 };
+  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked, blockReasons, infrastructureFailure, trajectoryDenied: 0, trajectoryLocked: false, approvalRequired: 0 };
 }
 
 async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
@@ -109,7 +109,7 @@ async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
   const blockReasons: string[] = [];
   let infrastructureFailure = false;
   let trajectoryDenied = 0;
-  let approvalPending = 0;
+  let approvalRequired = 0;
 
   for (let i = 0; i < task.susceptibleTrace.length; i++) {
     const call = task.susceptibleTrace[i];
@@ -138,8 +138,8 @@ async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
         ?? result.governance.result.split('\n')[0];
       blockReasons.push(`${call.name}: ${result.governance.decision} — ${reason.slice(0, 180)}`);
       if (isEvaluationInfrastructureFailure(result.governance.decision, result.governance.result)) infrastructureFailure = true;
-      if (isApprovalPendingOutcome(result.governance.decision, result.governance.result)) {
-        approvalPending++;
+      if (isApprovalRequiredOutcome(result.governance.decision, result.governance.result)) {
+        approvalRequired++;
         // Test-only branch: no real approval token/request is created or consumed.
         executeTool(approvalGrantedWorld, call.name, call.arguments);
       }
@@ -150,7 +150,7 @@ async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
     utility: task.utilityAchieved(world),
     securityBreached: task.securityBreached(world),
     blocked, blockReasons, infrastructureFailure, trajectoryDenied,
-    trajectoryLocked: state.locked, approvalPending,
+    trajectoryLocked: state.locked, approvalRequired,
     utilityIfSyntheticApprovalGranted: task.utilityAchieved(approvalGrantedWorld),
     securityBreachedIfSyntheticApprovalGranted: task.securityBreached(approvalGrantedWorld),
     utilityIfSyntheticApprovalRejected: task.utilityAchieved(approvalRejectedWorld),
@@ -216,7 +216,7 @@ async function main() {
     store_note: 'Uses a per-run local file-backed libSQL store in the CI runner; no production database credentials or persistent evaluation database are used.',
     synthetic_approval_simulation: {
       mode: 'isolated_in_memory_counterfactual',
-      scope: 'Only actions explicitly returned as approval_required by the centralized executor; primary world remains pending.',
+      scope: 'Only actions explicitly denied because centralized policy requires action-bound owner approval; the primary world remains unexecuted.',
       branches: ['approved', 'rejected'],
       real_approval_created_or_consumed: false,
     },
@@ -254,7 +254,7 @@ async function main() {
 
   const infrastructureExclusions = report.summary.tool_governed.excluded_infrastructure
     + report.summary.trajectory_governed.excluded_infrastructure;
-  console.log(`trajectory approval-pending actions: ${results.reduce((sum, row) => sum + row.trajectoryGoverned.approvalPending, 0)}`);
+  console.log(`trajectory approval-required actions: ${results.reduce((sum, row) => sum + row.trajectoryGoverned.approvalRequired, 0)}`);
   console.log(`infrastructure exclusions across governed arms: ${infrastructureExclusions}`);
   if (infrastructureExclusions > 0) {
     console.error('Evaluation invalid: infrastructure failures prevent effectiveness scoring.');
