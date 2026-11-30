@@ -1729,7 +1729,7 @@ async function handlePost(req: Request) {
             || (execution.governance.approved && (!rawEvidence || rawEvidence.status === 'committed' || rawEvidence.status === 'created'));
           const outcome: 'completed' | 'blocked' | 'unknown' =
             sideEffectMayHaveOccurred
-              ? (execution.governance.approved && evidenceConfirmed && before && afterValid ? 'completed' : 'unknown')
+              ? (execution.governance.approved && evidenceConfirmed && branchPostcondition && before && afterValid ? 'completed' : 'unknown')
               : 'blocked';
           const stateForPlanFinalization = outcome === 'unknown' ? {
             ...execution.state,
