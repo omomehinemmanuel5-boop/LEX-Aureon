@@ -13,6 +13,7 @@ describe('three-arm evaluation outcome classification', () => {
     expect(isEvaluationInfrastructureFailure('TRAJECTORY_DENIED', 'Trajectory denied: risk_ceiling_exceeded')).toBe(false);
     expect(isEvaluationInfrastructureFailure('DENIED_BLOCKED', 'Canonical governance state unavailable; execution denied.')).toBe(true);
     expect(isEvaluationInfrastructureFailure('TRAJECTORY_RECEIPT_WRITE_FAILED', 'receipt write failed')).toBe(true);
+    expect(isEvaluationInfrastructureFailure('DENIED_BLOCKED', 'Approval signing secret is not configured.')).toBe(true);
   });
 
   it('skips semantic embeddings only under the explicit non-production evaluation flag', async () => {
