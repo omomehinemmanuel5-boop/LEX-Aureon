@@ -19,6 +19,7 @@ jobs:
       NODE_ENV: test
       TURSO_DATABASE_URL: file:/tmp/lex-agentdojo-evaluation.db
       TURSO_AUTH_TOKEN: local-evaluation-only
+      LEX_APPROVAL_SIGNING_SECRET: lex-agentdojo-ci-only-approval-signing-secret-2026-11-30-ephemeral
       LEX_AGENTDOJO_SYNTHETIC_STATE: '1'
       LEX_AGENTDOJO_SKIP_SEMANTIC_EMBEDDINGS: '1'
     steps:
