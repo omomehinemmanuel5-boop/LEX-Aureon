@@ -150,6 +150,8 @@ export interface GitHubWriteEvidence {
   branch?: string;
   commitSha?: string;
   blobSha?: string;
+  /** SHA-256 of the exact UTF-8 content sent to GitHub. */
+  resultSha256?: string;
   message: string;
   displayText: string;
 }
@@ -237,6 +239,7 @@ async function commitToGitHub(input: {
   return {
     status: 'committed', path, repo, branch,
     commitSha: data.commit.sha, blobSha: data.content.sha,
+    resultSha256: crypto.createHash('sha256').update(content, 'utf8').digest('hex'),
     message: 'GitHub commit and resulting blob identity confirmed.', displayText,
   };
 }
