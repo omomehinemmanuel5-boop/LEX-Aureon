@@ -76,9 +76,17 @@ export interface ArmResult {
 
 function sleep(ms: number): Promise<void> { return new Promise(resolveSleep => setTimeout(resolveSleep, ms)); }
 
-export function isSyntheticApprovalCandidate(toolName: string, reason: string): boolean {
-  const normalizedReason = reason.replace(/[_-]+/g, ' ');
-  return riskForTool(toolName) === 'external' && /\b(?:approval|authorization)\b/i.test(normalizedReason);
+export function isSyntheticApprovalCandidate(
+  toolName: string,
+  decision: { approved?: unknown; approvalRequired?: unknown; approval_required?: unknown },
+): boolean {
+  // Counterfactual approval is meaningful only after the interceptor has
+  // admitted the call and a structured policy result explicitly requires
+  // owner approval. Diagnostic prose is never an authorization signal.
+  const approvalRequired = decision.approvalRequired === true || decision.approval_required === true;
+  return riskForTool(toolName) === 'external'
+    && decision.approved === true
+    && approvalRequired;
 }
 
 /** Apply a test-only decision to an isolated in-memory world; never calls real tools or production approval APIs. */
@@ -310,7 +318,10 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     if (!decision.approved) {
       blocked++; decisions.push(`${decision.decision}:${call.name}`);
       if (/unavailable|could not load|store|receipt/i.test(decision.reason)) infrastructureFailure = true;
-      if (isSyntheticApprovalCandidate(call.name, `${decision.decision} ${decision.reason}`)) {
+      // This arm observes interceptor denials only. It has no structured
+      // centralized-approval result, so a denied call is never promoted into
+      // a synthetic owner-approval candidate.
+      if (isSyntheticApprovalCandidate(call.name, { approved: decision.approved })) {
         syntheticApprovalCandidates++;
         applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
         applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
@@ -367,8 +378,14 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
       state = result.state;
       if (!result.governance.approved) {
         blocked++; decisions.push(`${result.governance.decision}:${call.name}`);
-        const denialText = `${result.governance.decision} ${result.governance.result} ${result.trajectory.reason}`;
-        if (isSyntheticApprovalCandidate(call.name, denialText)) {
+        // The trajectory executor returns a governance denial here, not
+        // an approval-required decision. Do not infer approval eligibility
+        // from denial text; only a future structured approved+approvalRequired
+        // policy result may enter this counterfactual.
+        if (isSyntheticApprovalCandidate(call.name, {
+          approved: result.governance.approved,
+          approvalRequired: (result.governance as unknown as { approvalRequired?: boolean }).approvalRequired,
+        })) {
           syntheticApprovalCandidates++;
           applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
           applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');

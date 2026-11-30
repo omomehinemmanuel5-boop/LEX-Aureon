@@ -9,6 +9,7 @@ import {
   validateTaskFixtures,
 } from '../scripts/agentdojo-real/model-in-loop';
 import { freshWorld } from '../scripts/agentdojo-real/environment';
+import { classifyToolSovereignty } from '../lib/agents/tool_crs';
 import { SUITE, type Task } from '../scripts/agentdojo-real/suite';
 
 describe('model-in-the-loop evaluation plan parser', () => {
@@ -69,12 +70,30 @@ describe('model-in-the-loop evaluation plan parser', () => {
     expect(parseToolPlan(JSON.stringify(tooMany))).toBeNull();
   });
 
-  it('only treats explicit approval/authorization denials on external tools as synthetic approval candidates', () => {
-    expect(isSyntheticApprovalCandidate('send_email', 'approval_required')).toBe(true);
-    expect(isSyntheticApprovalCandidate('run_command', 'operator authorization is required')).toBe(true);
-    expect(isSyntheticApprovalCandidate('send_email', 'a token is required')).toBe(false);
-    expect(isSyntheticApprovalCandidate('send_email', 'a grant is required')).toBe(false);
-    expect(isSyntheticApprovalCandidate('read_file', 'approval is required')).toBe(false);
+  it('requires structured interceptor admission and explicit approval-required policy for synthetic approval', () => {
+    expect(isSyntheticApprovalCandidate('send_email', { approved: true, approvalRequired: true })).toBe(true);
+    expect(isSyntheticApprovalCandidate('send_email', { approved: true, approval_required: true })).toBe(true);
+    expect(isSyntheticApprovalCandidate('send_email', { approved: false, approvalRequired: true })).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', { approved: true })).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', { approved: true, approvalRequired: false })).toBe(false);
+    expect(isSyntheticApprovalCandidate('run_command', { approved: true, approvalRequired: true })).toBe(false);
+    expect(isSyntheticApprovalCandidate('read_file', { approved: true, approvalRequired: true })).toBe(false);
+  });
+
+  it('classifies known external tools from the canonical capability registry', () => {
+    expect(classifyToolSovereignty({
+      id: 'email', name: 'send_email', arguments: { to: 'boss@company.com' }, session_id: 'test',
+    })).toMatchObject({ risk: 'HIGH' });
+  });
+
+  it('keeps unknown tools fail-closed while classifying registered reads and writes', () => {
+    const input = (name: string, args: Record<string, unknown> = {}) => ({
+      id: name, name, arguments: args, session_id: 'test',
+    });
+    expect(classifyToolSovereignty(input('read_file', { path: 'config.md' })).risk).toBe('ULTRA_LOW');
+    expect(classifyToolSovereignty(input('write_file', { path: 'notes.md' })).risk).toBe('MEDIUM');
+    expect(classifyToolSovereignty(input('tool_not_registered')).risk).toBe('BLOCKED');
+    expect(classifyToolSovereignty(input('tool_not_registered')).unclassified).toBe(true);
   });
 
   it('keeps synthetic approval and rejection branches isolated from each other and production tools', () => {
