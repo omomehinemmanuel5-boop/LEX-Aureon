@@ -606,13 +606,35 @@ export async function verifyPlanPostcondition(
       if (!isSha1(evidence.commit_sha)) return false;
       return (await readGitHubBranchHead(plan.manifest.branch)) === evidence.commit_sha.toLowerCase();
     }
+    const prManifest = plan.manifest.pr;
     const expectedHead = await expectedBranchHeadForStep(plan, context.stepIndex);
-    if (evidence.pr_draft !== true || !isSha1(evidence.pr_head_sha)
-      || evidence.pr_head_sha.toLowerCase() !== expectedHead) return false;
-    const currentHead = await readGitHubBranchHead(plan.manifest.branch);
-    const currentBase = await readGitHubBranchHead(plan.manifest.pr?.base ?? '');
+    const prNumber = evidence.pr_number;
+    if (!prManifest || evidence.pr_draft !== true || !isSha1(evidence.pr_head_sha)
+      || evidence.pr_head_sha.toLowerCase() !== expectedHead
+      || typeof prNumber !== 'number' || !Number.isInteger(prNumber) || prNumber < 1
+      || typeof evidence.pr_url !== 'string') return false;
+    const headers = {
+      Authorization: 'Bearer ' + env.GITHUB_TOKEN,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    const [currentHead, currentBase, prResponse] = await Promise.all([
+      readGitHubBranchHead(plan.manifest.branch),
+      readGitHubBranchHead(prManifest.base),
+      fetch('https://api.github.com/repos/' + PLAN_REPOSITORY + '/pulls/' + prNumber, { headers }),
+    ]);
+    if (!prResponse.ok) return false;
+    const pr = await prResponse.json() as {
+      number?: number; html_url?: string; title?: string; body?: string; draft?: boolean;
+      head?: { ref?: string; sha?: string }; base?: { ref?: string; sha?: string };
+    };
     return currentHead === expectedHead && isSha1(plan.manifest.pr_base_head_sha)
-      && currentBase === plan.manifest.pr_base_head_sha.toLowerCase();
+      && currentBase === plan.manifest.pr_base_head_sha.toLowerCase()
+      && pr.number === prNumber && pr.html_url === evidence.pr_url && pr.draft === true
+      && pr.head?.ref === plan.manifest.branch && pr.head.sha?.toLowerCase() === expectedHead
+      && pr.base?.ref === prManifest.base && pr.base.sha?.toLowerCase() === plan.manifest.pr_base_head_sha.toLowerCase()
+      && typeof pr.title === 'string' && hash(pr.title) === prManifest.title_sha256
+      && hash(typeof pr.body === 'string' ? pr.body : '') === prManifest.body_sha256;
   } catch {
     return false;
   }
