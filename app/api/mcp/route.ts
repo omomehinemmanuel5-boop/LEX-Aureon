@@ -1085,7 +1085,7 @@ async function handlePost(req: Request) {
           const rate = await checkRateLimitReserve(`approval-request:${ownerId}`, 25, 60 * 60);
           if (rate.storageError) throw new Error('Approval request admission is unavailable.');
           if (!rate.allowed) return 'Error: approval request rate limit reached; try again later.';
-          const exactArgs = { ...proposedArgs, session_id: sessionId };
+          const exactArgs: Record<string, unknown> = { ...proposedArgs, session_id: sessionId };
           if (requestedTool === 'activate_plan') {
             const planId = typeof exactArgs.plan_id === 'string' ? exactArgs.plan_id : '';
             const manifestHash = typeof exactArgs.manifest_hash === 'string' ? exactArgs.manifest_hash : '';
@@ -1170,7 +1170,7 @@ async function handlePost(req: Request) {
             branch: branchName, base: baseName,
             branchHeadSha: preflight.branchHeadSha, baseHeadSha: preflight.baseHeadSha,
             prBaseHeadSha: preflight.prBaseHeadSha, writes,
-            ...(isRecord(handlerArgs.pr) ? { pr: handlerArgs.pr as Parameters<typeof createPlanDraft>[0]['pr'] } : {}),
+            ...(isRecord(handlerArgs.pr) ? { pr: handlerArgs.pr as unknown as Parameters<typeof createPlanDraft>[0]['pr'] } : {}),
           });
           return JSON.stringify({
             status: draft.status, plan_id: draft.planId, manifest_hash: draft.manifestHash,
