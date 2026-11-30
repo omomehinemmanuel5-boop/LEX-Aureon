@@ -72,13 +72,9 @@ export async function executeGovernedTrajectoryAction(
 ): Promise<GovernedTrajectoryExecution> {
   const trajectoryDecision = authorizeTrajectoryAction(state, action);
   if (!trajectoryDecision.approved) {
-    const expired = trajectoryDecision.reason === 'trajectory_expired';
-    const deniedState = {
-      ...state,
-      driftScore: trajectoryDecision.driftScore,
-      locked: expired ? true : state.locked,
-      lockReason: expired ? 'trajectory_expired' : state.lockReason,
-    };
+    // A pre-dispatch denial is not an execution outcome. Release only the
+    // in-flight claim; do not add drift, advance the cursor, or alter locks.
+    const deniedState = state.inFlight ? { ...state, inFlight: false } : state;
     const result = `Trajectory denied: ${trajectoryDecision.reason}`;
     await writeTrajectoryReceipt({
       sessionId, actionId: action.actionId, toolName: action.toolName, args,
