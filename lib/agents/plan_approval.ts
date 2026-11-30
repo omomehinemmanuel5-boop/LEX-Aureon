@@ -910,6 +910,9 @@ export async function getPlanStatus(input: { planId: string; ownerId: string; te
     trajectory_plan_id: plan.trajectoryPlanId,
     manifest: {
       repository: plan.manifest.repository,
+      branch_head_sha: plan.manifest.branch_head_sha,
+      base_head_sha: plan.manifest.base_head_sha,
+      pr_base_head_sha: plan.manifest.pr_base_head_sha ?? null,
       writes: plan.manifest.writes.map(write => ({ ...write })),
       pr: plan.manifest.pr ?? null,
     },
