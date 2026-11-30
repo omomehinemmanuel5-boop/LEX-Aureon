@@ -26,7 +26,6 @@ import { interceptToolCall } from '../../lib/agents/tool_interceptor';
 import { getToolCapability, resolveToolCapability } from '../../lib/agents/tool_capability_registry';
 import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
-import { classifyDatabaseOperation } from '../../lib/agents/sql_policy';
 import { ensureCanonicalTrajectoryState } from '../../lib/agents/canonical_governance_state';
 import {
   createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk,
