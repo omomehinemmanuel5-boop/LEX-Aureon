@@ -130,6 +130,33 @@ describe('validated GitHub branch and PR tools', () => {
     expect(result.path).toBe('docs/typed-evidence.md');
   });
 
+  it('requires a confirmed 404 before creating a path expected to be absent', async () => {
+    fetchMock.mockImplementationOnce(async () => jsonResponse({ sha: 'c'.repeat(40) }));
+    const result = await write_file_with_evidence({
+      path: 'docs/create-existing.md',
+      content: 'must not overwrite',
+      message: 'reject existing path',
+      branch: 'fix/create-existing',
+      expected_absent: true,
+    });
+    expect(result.status).toBe('rejected');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
+  it.each([401, 403, 429, 500, 503])('fails closed on non-404 preflight status %i when no expected state is supplied', async status => {
+    fetchMock.mockImplementationOnce(async () => new Response('', { status }));
+    const result = await write_file_with_evidence({
+      path: 'docs/preflight-error.md',
+      content: 'must not write',
+      message: 'fail closed',
+      branch: 'fix/preflight-error',
+    });
+    expect(result.status).toBe('rejected');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
   it('rejects a replacement when the live blob SHA differs from the approved precondition', async () => {
     fetchMock.mockImplementationOnce(async () => jsonResponse({ sha: 'c'.repeat(40) }));
     const result = await write_file_with_evidence({
