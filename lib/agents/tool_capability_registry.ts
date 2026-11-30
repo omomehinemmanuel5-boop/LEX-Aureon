@@ -59,7 +59,9 @@ const DESTRUCTIVE_TOOLS = [
 ] as const;
 
 const SPECIAL_TOOLS: ToolCapabilityRecord[] = [
-  { name:'request_approval', capability:'read', approvalRequired:false, reversible:true, source:'mcp' },
+  // Creating an approval request mutates the governance queue, but must not
+  // itself require approval (that would create a circular authorization gate).
+  { name:'request_approval', capability:'write', approvalRequired:false, reversible:true, source:'mcp' },
   { name:'run_recovery_canary', capability:'recovery_probe', approvalRequired:false, reversible:false, source:'mcp' },
   // Public clients can request one bounded pulse; privileged certification remains operator-only.
   { name:'request_recovery_pulse', capability:'recovery', approvalRequired:false, reversible:false, source:'mcp' },
