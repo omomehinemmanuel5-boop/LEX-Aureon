@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   canonicalPlanJson,
@@ -6,10 +7,7 @@ import {
   type PlanWrite,
 } from '../lib/agents/plan_approval';
 
-const sha256 = (value: string) => {
-  // Stable fixture hashes; the production module independently verifies the format.
-  return value.toLowerCase().padEnd(64, 'a').slice(0, 64);
-};
+const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 const sha1 = '0123456789abcdef0123456789abcdef01234567';
 const write = (index: number, path = 'docs/a.md', content = 'A'): PlanWrite => ({
   index,
