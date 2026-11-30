@@ -154,12 +154,21 @@ export async function executeGovernedTrajectoryAction(
     throw error;
   }
 
+  const approvalRequired = execution.policy?.requiresApproval === true
+    && execution.policy.decision === 'approval_required';
   const outcome: TrajectoryOutcome = {
     actionId: action.actionId,
     success: execution.approved,
     actualEffect: execution.result,
   };
-  const nextState = reconcileTrajectoryOutcome(state, outcome);
+  // In a synchronous trajectory, an action-bound approval requirement is a
+  // pause, not an action failure. Preserve the current step so no later action
+  // can advance past the unresolved approval. Autonomous run reservations keep
+  // their existing completion/checkpoint lifecycle until their pause protocol
+  // is extended separately.
+  const nextState = approvalRequired && !runContext
+    ? state
+    : reconcileTrajectoryOutcome(state, outcome);
 
   try {
     await writeTrajectoryReceipt({
@@ -172,7 +181,7 @@ export async function executeGovernedTrajectoryAction(
       stateAfter: nextState,
       actualEffect: execution.result,
       approved: execution.approved,
-      decision: execution.decision,
+      decision: approvalRequired && !runContext ? 'APPROVAL_REQUIRED' : execution.decision,
     });
   } catch {
     const result = `${execution.result}\nTRAJECTORY PAUSED: durable trajectory receipt could not be persisted.`;
@@ -242,11 +251,15 @@ export async function executeGovernedTrajectoryAction(
   return {
     state: nextState, result: execution.result, action, governance,
     trajectory: {
-      decision: execution.approved ? 'allow' : 'deny',
-      reason: execution.approved ? 'trajectory_authorized' : 'constitutional_tool_denied',
+      decision: approvalRequired && !runContext ? 'paused' : execution.approved ? 'allow' : 'deny',
+      reason: approvalRequired && !runContext
+        ? 'approval_required'
+        : execution.approved ? 'trajectory_authorized' : 'constitutional_tool_denied',
       planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
       stepAfter: nextState.currentStep, driftScore: nextState.driftScore,
-      executionStatus: execution.approved ? 'completed' : 'blocked',
+      executionStatus: approvalRequired && !runContext
+        ? 'not_executed'
+        : execution.approved ? 'completed' : 'blocked',
     },
   };
 }
