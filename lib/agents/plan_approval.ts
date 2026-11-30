@@ -721,7 +721,8 @@ export async function reservePlanStep(input: {
     if (input.toolName !== 'write_file' || input.args.path !== write.path || input.args.branch !== plan.manifest.branch
       || (input.args.repo !== undefined && input.args.repo !== PLAN_REPOSITORY)
       || typeof input.args.content !== 'string' || hash(input.args.content) !== write.result_sha256
-      || typeof input.args.message !== 'string' || hash(input.args.message) !== write.message_sha256) {
+      // Bind the manifest to the exact commit message GitHub receives, including the adapter prefix.
+      || typeof input.args.message !== 'string' || hash('[Lex CRS Agent] ' + input.args.message) !== write.message_sha256) {
       throw new Error('Write does not match the exact approved path, branch, content hash, and message hash.');
     }
     expectedBeforeSha = await resolveExpectedBeforeSha(plan, index, write);
