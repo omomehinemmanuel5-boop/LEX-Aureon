@@ -82,7 +82,7 @@ describe('bounded plan manifest validation', () => {
   it('rejects duplicate and case-fold-colliding paths', () => {
     expect(() => validatePlanDraftInput(valid({
       writes: [write(0, 'docs/Policy.md'), write(1, 'docs/policy.md')],
-    }))).toThrow(/case-fold-colliding/);
+    }))).toThrow(/[Cc]ase-fold-colliding/);
   });
 
   it('requires exact SHA-256 content/message bindings and SHA-1 replacement preconditions', () => {
