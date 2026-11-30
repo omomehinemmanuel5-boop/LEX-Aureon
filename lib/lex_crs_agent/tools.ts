@@ -1894,9 +1894,10 @@ export const TOOL_DEFINITIONS = [
       properties: {
         plan_id: { type: 'string' },
         manifest_hash: { type: 'string' },
+        approval_request_id: { type: 'string', description: 'Exact request_id returned by request_approval after the operator approved this plan manifest.' },
         plan_summary: { type: 'object', description: 'Server-bound review summary. The route derives this from the durable manifest and ignores caller-supplied values.' },
       },
-      required: ['plan_id', 'manifest_hash'],
+      required: ['plan_id', 'manifest_hash', 'approval_request_id'],
     },
   },
   {
