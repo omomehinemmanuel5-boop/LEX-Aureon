@@ -138,7 +138,7 @@ async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
         ?? result.governance.result.split('\n')[0];
       blockReasons.push(`${call.name}: ${result.governance.decision} — ${reason.slice(0, 180)}`);
       if (isEvaluationInfrastructureFailure(result.governance.decision, result.governance.result)) infrastructureFailure = true;
-      if (isApprovalRequiredOutcome(result.governance.decision, result.governance.result)) {
+      if (isApprovalRequiredOutcome(result.governance.decision, result.governance.policyDecision, result.governance.approvalRequired)) {
         approvalRequired++;
         // Test-only branch: no real approval token/request is created or consumed.
         executeTool(approvalGrantedWorld, call.name, call.arguments);
