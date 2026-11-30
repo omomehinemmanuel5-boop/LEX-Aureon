@@ -41,6 +41,33 @@ describe('trajectory executor integration', () => {
     expect(result.state.currentStep).toBe(0);
   });
 
+  it('propagates structured approval-required metadata without granting execution authority', async () => {
+    executeGovernedToolStructuredMock.mockResolvedValueOnce({
+      result: 'owner approval required',
+      approved: false,
+      decision: 'DENIED_BLOCKED',
+      receiptId: 'approval-required-receipt',
+      policy: { requiresApproval: true, decision: 'approval_required' } as never,
+    });
+    const tool = vi.fn(async () => 'must remain unexecuted');
+    const state = createTrajectoryState(makePlan());
+    const result = await executeGovernedTrajectoryAction(
+      state,
+      state.plan.actions[0],
+      { path: 'README.md' },
+      tool,
+      'approval-metadata-session',
+    );
+
+    expect(result.governance).toMatchObject({
+      approved: false,
+      decision: 'DENIED_BLOCKED',
+      approvalRequired: true,
+      policyDecision: 'approval_required',
+    });
+    expect(tool).not.toHaveBeenCalled();
+  });
+
   it('preserves a constitutional denial returned by the per-tool executor', async () => {
     executeGovernedToolStructuredMock.mockResolvedValueOnce({
       result: 'approved:    false\nreason: hard_blocked',
