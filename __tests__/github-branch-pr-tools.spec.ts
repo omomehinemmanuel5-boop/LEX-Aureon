@@ -127,6 +127,9 @@ describe('validated GitHub branch and PR tools', () => {
     expect(result.status).toBe('committed');
     expect(result.commitSha).toBe('a'.repeat(40));
     expect(result.blobSha).toBe('b'.repeat(40));
+    expect(result.resultSha256).toMatch(/^[a-f0-9]{64}$/);
+    const putCall = fetchMock.mock.calls.find(call => (call[1] as RequestInit | undefined)?.method === 'PUT');
+    expect(JSON.parse(String((putCall?.[1] as RequestInit).body)).message).toBe('[Lex CRS Agent] test typed write evidence');
     expect(result.path).toBe('docs/typed-evidence.md');
   });
 
