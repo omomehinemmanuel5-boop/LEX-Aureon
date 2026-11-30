@@ -161,6 +161,40 @@ describe('validated GitHub branch and PR tools', () => {
     expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
   });
 
+  it('rejects incomplete or contradictory expected-state preconditions', async () => {
+    const invalidCases = [
+      { expected_sha: '' },
+      { expected_sha: 'c'.repeat(40), expected_absent: true },
+      { expected_absent: false },
+    ];
+    for (const precondition of invalidCases) {
+      fetchMock.mockClear();
+      const result = await write_file_with_evidence({
+        path: 'docs/invalid-precondition.md',
+        content: 'must not write',
+        message: 'reject invalid precondition',
+        branch: 'fix/invalid-precondition',
+        ...precondition,
+      });
+      expect(result.status).toBe('rejected');
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it('rejects a replacement when the expected existing path is missing', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('', { status: 404 }));
+    const result = await write_file_with_evidence({
+      path: 'docs/missing-replacement.md',
+      content: 'must not create',
+      message: 'reject missing replacement',
+      branch: 'fix/missing-replacement',
+      expected_sha: 'c'.repeat(40),
+    });
+    expect(result.status).toBe('rejected');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
   it('rejects a replacement when the live blob SHA differs from the approved precondition', async () => {
     fetchMock.mockImplementationOnce(async () => jsonResponse({ sha: 'c'.repeat(40) }));
     const result = await write_file_with_evidence({
