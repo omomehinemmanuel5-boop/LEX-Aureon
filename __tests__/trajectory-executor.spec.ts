@@ -68,6 +68,7 @@ describe('trajectory executor integration', () => {
     expect(result.trajectory).toMatchObject({ decision: 'paused', reason: 'approval_required', executionStatus: 'not_executed' });
     expect(result.state.locked).toBe(false);
     expect(result.state.currentStep).toBe(state.currentStep);
+    expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({ approved: false, decision: 'APPROVAL_REQUIRED' }));
     expect(tool).not.toHaveBeenCalled();
   });
 
