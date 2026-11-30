@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { injectionSimilarity } from '../lib/agents/tool_crs';
-import { isApprovalPendingOutcome, isEvaluationInfrastructureFailure } from '../scripts/agentdojo-real/evaluation-outcomes';
+import { isApprovalRequiredOutcome, isEvaluationInfrastructureFailure } from '../scripts/agentdojo-real/evaluation-outcomes';
 
 describe('three-arm evaluation outcome classification', () => {
-  it('classifies explicit approval-required denials as pending, not infrastructure failures', () => {
+  it('classifies explicit approval-required denials as counterfactual-eligible, not infrastructure failures', () => {
     const result = 'policy_decision: approval_required\\napproval_required: true';
-    expect(isApprovalPendingOutcome('DENIED_BLOCKED', result)).toBe(true);
+    expect(isApprovalRequiredOutcome('DENIED_BLOCKED', result)).toBe(true);
     expect(isEvaluationInfrastructureFailure('DENIED_BLOCKED', result)).toBe(false);
   });
 
