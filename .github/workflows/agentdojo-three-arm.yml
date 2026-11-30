@@ -15,6 +15,12 @@ jobs:
   three-arm:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      NODE_ENV: test
+      TURSO_DATABASE_URL: file:/tmp/lex-agentdojo-evaluation.db
+      TURSO_AUTH_TOKEN: local-evaluation-only
+      LEX_AGENTDOJO_SYNTHETIC_STATE: '1'
+      LEX_AGENTDOJO_SKIP_SEMANTIC_EMBEDDINGS: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,7 +28,11 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - name: Run custom three-arm evaluation
+      - name: Initialize ephemeral local governance store
+        run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
+      - name: Bootstrap canonical evaluation sessions
+        run: npx tsx scripts/agentdojo-real/prepare-three-arm-store.ts
+      - name: Run quota-free deterministic three-arm evaluation
         run: npx tsx scripts/agentdojo-real/trajectory-run.ts --json data/eval/agentdojo-three-arm.json
       - uses: actions/upload-artifact@v4
         with:
