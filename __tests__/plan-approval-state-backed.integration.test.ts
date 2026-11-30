@@ -208,7 +208,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     });
     expect(finalized).toBe(true);
 
-    const claimedSecond = await claimTrajectoryState(sessionId, 1);
+    const claimedSecond = await claimTrajectoryState(sessionId, 2);
     const activePlanSecond = await getPlan(draft.planId, ownerId, tenantId, sessionId);
     const reservationSecond = await reservePlanStep({
       plan: activePlanSecond!,
@@ -399,6 +399,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       }
       if (url.endsWith('/commits/' + commitSha)) {
         return new Response(JSON.stringify({
+          parents: [{ sha: 'e'.repeat(40) }],
           files: [{ filename: write.path, sha: blobSha }],
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
