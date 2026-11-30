@@ -646,11 +646,13 @@ export async function verifyPlanPostcondition(
       if (hash(currentContent) !== context.resultSha256) return false;
       const commit = await commitResponse.json() as {
         parents?: Array<{ sha?: string }>;
+        commit?: { message?: string };
         files?: Array<{ filename?: string; sha?: string }>;
       };
       const finalHead = await readGitHubBranchHead(plan.manifest.branch);
       return finalHead === commitSha.toLowerCase()
         && commit.parents?.[0]?.sha?.toLowerCase() === expectedParentSha.toLowerCase()
+        && hash(commit.commit?.message ?? '') === write.message_sha256
         && Boolean(commit.files?.some(item => item.filename === write.path
           && item.sha?.toLowerCase() === blobSha.toLowerCase()));
     }
@@ -1271,10 +1273,12 @@ export async function reconcilePlan(input: {
     const expectedParentSha = await expectedBranchHeadForStep(plan, input.stepIndex);
     const commit = await commitResponse.json() as {
       parents?: Array<{ sha?: string }>;
+      commit?: { message?: string };
       files?: Array<{ filename?: string; sha?: string }>;
     };
     const changedFile = commit.files?.find(item => item.filename === write.path && item.sha?.toLowerCase() === file.sha?.toLowerCase());
-    if (!changedFile || commit.parents?.[0]?.sha?.toLowerCase() !== expectedParentSha.toLowerCase()) {
+    if (!changedFile || commit.parents?.[0]?.sha?.toLowerCase() !== expectedParentSha.toLowerCase()
+      || hash(commit.commit?.message ?? '') !== write.message_sha256) {
       return { status: 'unresolved', reason: 'The latest path commit does not prove the approved parent and blob identities.' };
     }
     if (await readGitHubBranchHead(plan.manifest.branch) !== latestSha.toLowerCase()) {
