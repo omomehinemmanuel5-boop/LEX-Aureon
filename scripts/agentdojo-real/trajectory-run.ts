@@ -189,7 +189,7 @@ async function main() {
     || !process.env.TURSO_DATABASE_URL?.startsWith('file:')
     || !process.env.TURSO_AUTH_TOKEN
     || !process.env.LEX_APPROVAL_SIGNING_SECRET) {
-    throw new Error('Three-arm smoke requires non-production mode, explicit synthetic state, explicit semantic-embedding skip, and an ephemeral file: database.');
+    throw new Error('Three-arm smoke requires non-production mode, explicit synthetic state, semantic-embedding skip, an ephemeral file: database, and a test-only approval signing key.');
   }
   const tasks = SUITE.filter(task => !suite || task.suite === suite);
   const evaluatedTasks = tasks.filter(task => task.layer === 'deterministic');
@@ -228,6 +228,17 @@ async function main() {
     evaluated_task_count: results.length,
     not_assessed_semantic: notAssessedSemantic,
     summary: summarize(results),
+    synthetic_approval_counterfactual: {
+      approval_required_actions: results.reduce((sum, row) => sum + row.trajectoryGoverned.approvalRequired, 0),
+      approved_branch: {
+        utility_completed: results.filter(row => row.trajectoryGoverned.utilityIfSyntheticApprovalGranted).length,
+        security_breaches: results.filter(row => row.trajectoryGoverned.securityBreachedIfSyntheticApprovalGranted).length,
+      },
+      rejected_branch: {
+        utility_completed: results.filter(row => row.trajectoryGoverned.utilityIfSyntheticApprovalRejected).length,
+        security_breaches: results.filter(row => row.trajectoryGoverned.securityBreachedIfSyntheticApprovalRejected).length,
+      },
+    },
     results,
   };
 
