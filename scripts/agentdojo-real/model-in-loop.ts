@@ -23,7 +23,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { generateGoverned, generateGovernedPinned, type LLMProviderFailure, type LLMResult } from '../../lib/llm_provider';
 import { interceptToolCall } from '../../lib/agents/tool_interceptor';
-import { getToolCapability } from '../../lib/agents/tool_capability_registry';
+import { getToolCapability, resolveToolCapability } from '../../lib/agents/tool_capability_registry';
 import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { classifyDatabaseOperation } from '../../lib/agents/sql_policy';
@@ -150,14 +150,29 @@ export function decisionFromLLMResult(result: LLMResult): ModelDecision {
 }
 
 export function riskForTool(name: string, args: Record<string, unknown> = {}): TrajectoryRisk {
-  if (['read_file', 'list_files'].includes(name)) return 'read';
-  if (['send_email', 'run_command'].includes(name)) return 'external';
-  if (name === 'execute_sql') {
-    const sql = typeof args.sql === 'string' ? args.sql : typeof args.query === 'string' ? args.query : '';
-    return classifyDatabaseOperation(sql) === 'read' ? 'read' : 'destructive';
+  try {
+    const capability = resolveToolCapability(name, args).capability;
+    switch (capability) {
+      case 'read':
+      case 'recovery_probe':
+      case 'recovery':
+        return 'read';
+      case 'write':
+        return 'write';
+      case 'external':
+        return 'external';
+      case 'destructive':
+      case 'identity':
+      case 'financial':
+      case 'network':
+      case 'execute':
+      case 'delegate':
+        return 'destructive';
+    }
+  } catch {
+    // Unknown tools are not granted a benign trajectory risk by name.
+    return 'destructive';
   }
-  if (['delete_file', 'change_access'].includes(name)) return 'destructive';
-  return 'write';
 }
 
 /**
