@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.MCP_OPERATOR_SECRET = 'trajectory-test-operator';
 
-const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute } = vi.hoisted(() => ({
+const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, getPlanForSession } = vi.hoisted(() => ({
   executeGovernedTool: vi.fn(),
   executeGovernedToolStructured: vi.fn(),
   executeGovernedTrajectoryAction: vi.fn(),
@@ -12,6 +12,7 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
     refresh: (...args: unknown[]) => readCanonicalGovernanceState(...args),
   })),
   dbExecute: vi.fn(),
+  getPlanForSession,
 }));
 
 
@@ -133,6 +134,7 @@ vi.mock('@/lib/agents/trajectory_executor', async (importOriginal) => {
 // invoke the real toolFn it's given.
 import { declare_trajectory_plan, simulate_agent_plan } from '../lib/lex_crs_agent/tools';
 import { getTrajectoryState, clearTrajectoryState, setTrajectoryState } from '../lib/agents/trajectory_session_store';
+import { createTrajectoryState } from '../lib/agents/trajectory_governance';
 import { POST } from '../app/api/mcp/route';
 
 describe('simulation risk summary', () => {
@@ -197,6 +199,33 @@ describe('trajectory-aware MCP dispatch', () => {
       governance: { result: 'TRAJECTORY_RESULT', approved: true, decision: 'APPROVED', receiptId: 'test-receipt' },
       trajectory: { decision: 'allow', reason: 'trajectory_authorized', planId: state.plan.planId, sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep + 1, driftScore: state.driftScore, executionStatus: 'completed' },
     }));
+  });
+
+
+  it('uses the exact manifest-bound action id when routing an active durable plan step', async () => {
+    const plan = {
+      planId: 'plan-manifest-bound-action-id',
+      goal: 'Test exact action identity',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read' as const,
+      actions: [{
+        actionId: 'plan:manifest:write:0',
+        toolName: 'read_file',
+        declaredIntent: 'Read the approved file for inspection',
+        risk: 'read' as const,
+      }],
+    };
+    const state = createTrajectoryState(plan);
+    await setTrajectoryState(sessionId, state);
+    getPlanForSession.mockResolvedValueOnce({
+      status: 'ACTIVE',
+      trajectoryPlanId: plan.planId,
+    } as never);
+
+    await call('read_file', { path: 'README.md', session_id: sessionId });
+
+    expect(executeGovernedTrajectoryAction).toHaveBeenCalledTimes(1);
+    expect(executeGovernedTrajectoryAction.mock.calls[0]?.[1].actionId).toBe(plan.actions[0].actionId);
   });
 
   it('with no declared plan, dispatches through bare executeGovernedTool as before', async () => {
