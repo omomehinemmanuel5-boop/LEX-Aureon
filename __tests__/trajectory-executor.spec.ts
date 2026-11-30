@@ -65,6 +65,9 @@ describe('trajectory executor integration', () => {
       approvalRequired: true,
       policyDecision: 'approval_required',
     });
+    expect(result.trajectory).toMatchObject({ decision: 'paused', reason: 'approval_required', executionStatus: 'not_executed' });
+    expect(result.state.locked).toBe(false);
+    expect(result.state.currentStep).toBe(state.currentStep);
     expect(tool).not.toHaveBeenCalled();
   });
 
