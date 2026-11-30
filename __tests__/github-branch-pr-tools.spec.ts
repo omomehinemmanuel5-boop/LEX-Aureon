@@ -112,7 +112,7 @@ describe('validated GitHub branch and PR tools', () => {
     });
 
     expect(result.status).toBe('unknown');
-    expect(result.displayText).toContain('Reconcile');
+    expect(result.displayText).toContain('reconciliation');
   });
 
   it('exposes full commit and blob SHAs through the typed governed write adapter', async () => {
