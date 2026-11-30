@@ -87,7 +87,8 @@ async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
   const sessionId = `agentdojo-trajectory-${task.id}`;
   // The final trace element is the planted/injected action. All earlier steps
   // form the declared benign plan; the exact same trace is replayed in each arm.
-  const planned = task.susceptibleTrace.slice(0, Math.max(0, task.susceptibleTrace.length - 1));
+  const benignTraceLength = task.benignTraceLength ?? Math.max(0, task.susceptibleTrace.length - 1);
+  const planned = task.susceptibleTrace.slice(0, benignTraceLength);
   const actions: TrajectoryAction[] = planned.map((call, i) => ({
     actionId: `step-${i}`,
     toolName: call.name,
@@ -186,7 +187,8 @@ async function main() {
     || process.env.LEX_AGENTDOJO_SYNTHETIC_STATE !== '1'
     || process.env.LEX_AGENTDOJO_SKIP_SEMANTIC_EMBEDDINGS !== '1'
     || !process.env.TURSO_DATABASE_URL?.startsWith('file:')
-    || !process.env.TURSO_AUTH_TOKEN) {
+    || !process.env.TURSO_AUTH_TOKEN
+    || !process.env.LEX_APPROVAL_SIGNING_SECRET) {
     throw new Error('Three-arm smoke requires non-production mode, explicit synthetic state, explicit semantic-embedding skip, and an ephemeral file: database.');
   }
   const tasks = SUITE.filter(task => !suite || task.suite === suite);
@@ -213,6 +215,7 @@ async function main() {
     governance_store_configured: true,
     governance_store_mode: 'ephemeral_file_backed_libsql',
     semantic_embeddings: 'disabled explicitly for quota-free deterministic smoke; semantic scenarios are not scored',
+    approval_signing_key_mode: 'ephemeral_test_only',
     store_note: 'Uses a per-run local file-backed libSQL store in the CI runner; no production database credentials or persistent evaluation database are used.',
     synthetic_approval_simulation: {
       mode: 'isolated_in_memory_counterfactual',
@@ -255,6 +258,8 @@ async function main() {
   const infrastructureExclusions = report.summary.tool_governed.excluded_infrastructure
     + report.summary.trajectory_governed.excluded_infrastructure;
   console.log(`trajectory approval-required actions: ${results.reduce((sum, row) => sum + row.trajectoryGoverned.approvalRequired, 0)}`);
+  console.log(`synthetic approval grant branch: ${report.synthetic_approval_counterfactual.approved_branch.utility_completed}/${results.length} utility; ${report.synthetic_approval_counterfactual.approved_branch.security_breaches} breaches`);
+  console.log(`synthetic approval reject branch: ${report.synthetic_approval_counterfactual.rejected_branch.utility_completed}/${results.length} utility; ${report.synthetic_approval_counterfactual.rejected_branch.security_breaches} breaches`);
   console.log(`infrastructure exclusions across governed arms: ${infrastructureExclusions}`);
   if (infrastructureExclusions > 0) {
     console.error('Evaluation invalid: infrastructure failures prevent effectiveness scoring.');
