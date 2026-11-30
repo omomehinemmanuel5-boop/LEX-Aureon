@@ -634,7 +634,9 @@ export async function verifyPlanPostcondition(
         parents?: Array<{ sha?: string }>;
         files?: Array<{ filename?: string; sha?: string }>;
       };
-      return commit.parents?.[0]?.sha?.toLowerCase() === expectedParentSha.toLowerCase()
+      const finalHead = await readGitHubBranchHead(plan.manifest.branch);
+      return finalHead === commitSha.toLowerCase()
+        && commit.parents?.[0]?.sha?.toLowerCase() === expectedParentSha.toLowerCase()
         && Boolean(commit.files?.some(item => item.filename === write.path
           && item.sha?.toLowerCase() === blobSha.toLowerCase()));
     }
@@ -660,8 +662,13 @@ export async function verifyPlanPostcondition(
       number?: number; html_url?: string; title?: string; body?: string; draft?: boolean;
       head?: { ref?: string; sha?: string }; base?: { ref?: string; sha?: string };
     };
-    return currentHead === expectedHead && isSha1(plan.manifest.pr_base_head_sha)
+    const [finalHead, finalBase] = await Promise.all([
+      readGitHubBranchHead(plan.manifest.branch), readGitHubBranchHead(prManifest.base),
+    ]);
+    return currentHead === expectedHead && finalHead === expectedHead
+      && isSha1(plan.manifest.pr_base_head_sha)
       && currentBase === plan.manifest.pr_base_head_sha.toLowerCase()
+      && finalBase === plan.manifest.pr_base_head_sha.toLowerCase()
       && pr.number === prNumber && pr.html_url === evidence.pr_url && pr.draft === true
       && pr.head?.ref === plan.manifest.branch && pr.head.sha?.toLowerCase() === expectedHead
       && pr.base?.ref === prManifest.base && pr.base.sha?.toLowerCase() === plan.manifest.pr_base_head_sha.toLowerCase()
