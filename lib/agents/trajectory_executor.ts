@@ -21,6 +21,9 @@ export interface GovernedToolExecutionResult {
   approved: boolean;
   decision: string;
   receiptId?: string | null;
+  /** Structured centralized-policy metadata for audit/evaluation; never authority. */
+  approvalRequired?: boolean;
+  policyDecision?: string;
 }
 
 export interface GovernedTrajectoryExecution {
@@ -182,6 +185,8 @@ export async function executeGovernedTrajectoryAction(
         approved: false,
         decision: 'TRAJECTORY_RECEIPT_WRITE_FAILED',
         receiptId: execution.receiptId,
+        approvalRequired: execution.policy?.requiresApproval === true,
+        policyDecision: execution.policy?.decision,
       },
       trajectory: {
         decision: 'paused', reason: 'trajectory_receipt_write_failed', planId: state.plan.planId,
@@ -231,6 +236,8 @@ export async function executeGovernedTrajectoryAction(
     approved: execution.approved,
     decision: execution.decision,
     receiptId: execution.receiptId,
+    approvalRequired: execution.policy?.requiresApproval === true,
+    policyDecision: execution.policy?.decision,
   };
   return {
     state: nextState, result: execution.result, action, governance,
