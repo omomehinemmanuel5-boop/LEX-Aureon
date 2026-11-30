@@ -14,6 +14,26 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
   dbExecute: vi.fn(),
 }));
 
+
+vi.mock('@/lib/agents/plan_approval', () => ({
+  createPlanDraft: vi.fn(async () => { throw new Error('Plan draft path is not exercised by this test.'); }),
+  verifyGitHubPlanPreconditions: vi.fn(async () => { throw new Error('Plan preflight path is not exercised by this test.'); }),
+  getPlan: vi.fn(async () => undefined),
+  markPlanAwaitingApproval: vi.fn(async () => {}),
+  beginPlanActivation: vi.fn(async () => {}),
+  createPlanActivationContext: vi.fn(() => ({ kind: 'plan_activation' })),
+  activatePlan: vi.fn(async () => { throw new Error('Plan activation path is not exercised by this test.'); }),
+  getPlanStatus: vi.fn(async () => ({ status: 'not_found' })),
+  getPlanForSession: vi.fn(async () => undefined),
+  reservePlanStep: vi.fn(async () => { throw new Error('Plan reservation path is not exercised by this test.'); }),
+  finalizePlanStep: vi.fn(async () => false),
+  suspendPlan: vi.fn(async () => {}),
+  suspendPlanForManifestMismatch: vi.fn(async () => {}),
+  expirePlanActivation: vi.fn(async () => {}),
+  verifyPlanPostcondition: vi.fn(async () => false),
+  reconcilePlan: vi.fn(async () => ({ status: 'not_found' })),
+}));
+
 vi.mock('next/server', () => ({
   NextResponse: class MockNextResponse {
     status = 200;
