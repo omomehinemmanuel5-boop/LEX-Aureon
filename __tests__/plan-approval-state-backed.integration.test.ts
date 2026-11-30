@@ -54,8 +54,8 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     process.env.GITHUB_TOKEN = 'test-github-token';
     directory = await mkdtemp(join(tmpdir(), 'lex-plan-runtime-'));
     const databasePath = join(directory, 'plan-runtime.db');
-    clientA = createClient({ url: \`file:\${databasePath}\` });
-    clientB = createClient({ url: \`file:\${databasePath}\` });
+    clientA = createClient({ url: `file:${databasePath}` });
+    clientB = createClient({ url: `file:${databasePath}` });
   });
 
   afterAll(async () => {
