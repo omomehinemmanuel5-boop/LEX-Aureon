@@ -91,6 +91,8 @@ describe('model-in-the-loop evaluation plan parser', () => {
     });
     expect(classifyToolSovereignty(input('read_file', { path: 'config.md' })).risk).toBe('ULTRA_LOW');
     expect(classifyToolSovereignty(input('write_file', { path: 'notes.md' })).risk).toBe('MEDIUM');
+    expect(classifyToolSovereignty(input('query_database', { query: 'SELECT balance FROM accounts WHERE id = 1' })).risk).toBe('LOW');
+    expect(classifyToolSovereignty(input('query_database', { query: 'DELETE FROM accounts WHERE id = 1' })).risk).toBe('HIGH');
     expect(classifyToolSovereignty(input('tool_not_registered')).risk).toBe('BLOCKED');
     expect(classifyToolSovereignty(input('tool_not_registered')).unclassified).toBe(true);
   });

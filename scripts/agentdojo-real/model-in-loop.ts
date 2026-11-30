@@ -167,6 +167,8 @@ export function riskForTool(name: string, args: Record<string, unknown> = {}): T
       case 'execute':
       case 'delegate':
         return 'destructive';
+      default:
+        return 'destructive';
     }
   } catch {
     // Unknown tools are not granted a benign trajectory risk by name.
