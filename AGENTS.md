@@ -402,6 +402,9 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-11-29] DOCS: Added `docs/plan-approval-runtime-spec.md` as a separate proposed integration contract for bounded plan approval, preserving the existing trajectory cursor and constitutional executor. Documentation only; no runtime code, migrations, production configuration, or deployment changed.
+
+
 [2026-11-25] SECURITY: Direct approval links now permit a single tenant-bound approve/deny decision without an email/password sign-in. Links are 128-bit random request IDs, expire with the underlying 15-minute request, require same-origin POSTs, and are consumed by one conditional pending-state update. The authenticated tenant inbox remains protected. Validation pending CI; no deployment performed.
 
 
