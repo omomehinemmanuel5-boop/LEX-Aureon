@@ -1728,8 +1728,20 @@ async function handlePost(req: Request) {
             : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number'
               && Number.isInteger(rawEvidence.number) && typeof rawEvidence.url === 'string'
               && rawEvidence.draft === true && typeof rawEvidence.headSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.headSha);
+          const postconditionEvidence = planAuthorization.toolName === 'write_file'
+            ? {
+              commit_sha: rawEvidence?.commitSha,
+              blob_sha: rawEvidence?.blobSha,
+              result_sha256: rawEvidence?.resultSha256,
+            }
+            : {
+              pr_number: rawEvidence?.number,
+              pr_url: rawEvidence?.url,
+              pr_head_sha: rawEvidence?.headSha,
+              pr_draft: rawEvidence?.draft,
+            };
           const branchPostcondition = evidenceConfirmed
-            ? await verifyPlanPostcondition(planAuthorization, rawEvidence ?? {}).catch(() => false)
+            ? await verifyPlanPostcondition(planAuthorization, postconditionEvidence).catch(() => false)
             : false;
           const afterValues = after ? [after.C, after.R, after.S, after.M] : [];
           const afterValid = Boolean(after && afterValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
