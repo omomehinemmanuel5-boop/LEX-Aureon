@@ -605,6 +605,7 @@ export async function verifyPlanPostcondition(
   try {
     if (context.toolName === 'write_file') {
       const write = plan.manifest.writes[context.stepIndex];
+      const expectedParentSha = await expectedBranchHeadForStep(plan, context.stepIndex);
       const commitSha = evidence.commit_sha;
       const blobSha = evidence.blob_sha;
       if (!write || typeof commitSha !== 'string' || !isSha1(commitSha)
@@ -629,9 +630,13 @@ export async function verifyPlanPostcondition(
         || typeof file.content !== 'string' || file.encoding !== 'base64') return false;
       const currentContent = Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8');
       if (hash(currentContent) !== context.resultSha256) return false;
-      const commit = await commitResponse.json() as { files?: Array<{ filename?: string; sha?: string }> };
-      return Boolean(commit.files?.some(item => item.filename === write.path
-        && item.sha?.toLowerCase() === blobSha.toLowerCase()));
+      const commit = await commitResponse.json() as {
+        parents?: Array<{ sha?: string }>;
+        files?: Array<{ filename?: string; sha?: string }>;
+      };
+      return commit.parents?.[0]?.sha?.toLowerCase() === expectedParentSha.toLowerCase()
+        && Boolean(commit.files?.some(item => item.filename === write.path
+          && item.sha?.toLowerCase() === blobSha.toLowerCase()));
     }
     const prManifest = plan.manifest.pr;
     const expectedHead = await expectedBranchHeadForStep(plan, context.stepIndex);
@@ -1239,9 +1244,15 @@ export async function reconcilePlan(input: {
     if (!isSha1(latestSha)) return { status: 'unresolved', reason: 'No verifiable commit was found for the plan path.' };
     const commitResponse = await fetch('https://api.github.com/repos/' + repo + '/commits/' + latestSha, { headers });
     if (!commitResponse.ok) return { status: 'unresolved', reason: 'The latest path commit could not be inspected.' };
-    const commit = await commitResponse.json() as { files?: Array<{ filename?: string; sha?: string }> };
+    const expectedParentSha = await expectedBranchHeadForStep(plan, input.stepIndex);
+    const commit = await commitResponse.json() as {
+      parents?: Array<{ sha?: string }>;
+      files?: Array<{ filename?: string; sha?: string }>;
+    };
     const changedFile = commit.files?.find(item => item.filename === write.path && item.sha?.toLowerCase() === file.sha?.toLowerCase());
-    if (!changedFile) return { status: 'unresolved', reason: 'The latest path commit does not prove the observed blob identity.' };
+    if (!changedFile || commit.parents?.[0]?.sha?.toLowerCase() !== expectedParentSha.toLowerCase()) {
+      return { status: 'unresolved', reason: 'The latest path commit does not prove the approved parent and blob identities.' };
+    }
     if (await readGitHubBranchHead(plan.manifest.branch) !== latestSha.toLowerCase()) {
       return { status: 'unresolved', reason: 'The approved branch head moved after the unresolved write; the plan remains blocked.' };
     }
