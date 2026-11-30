@@ -4,8 +4,8 @@ import { isApprovalRequiredOutcome, isEvaluationInfrastructureFailure } from '..
 
 describe('three-arm evaluation outcome classification', () => {
   it('classifies explicit approval-required denials as counterfactual-eligible, not infrastructure failures', () => {
-    const result = 'policy_decision: approval_required approval_required: true';
-    expect(isApprovalRequiredOutcome('DENIED_BLOCKED', result)).toBe(true);
+    const result = 'approval-required fixture';
+    expect(isApprovalRequiredOutcome('DENIED_BLOCKED', 'approval_required', true)).toBe(true);
     expect(isEvaluationInfrastructureFailure('DENIED_BLOCKED', result)).toBe(false);
   });
 
