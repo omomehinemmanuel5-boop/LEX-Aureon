@@ -402,6 +402,8 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-11-30] ARCHITECTURE/SECURITY (PR #289): Implemented a durable owner/tenant/session-bound plan lifecycle with immutable manifests, exact operator approval, up to 20 ordered writes across 10 allowlisted files, GitHub branch-head/parent and content postconditions, and one trajectory cursor as the execution authority. Added fail-closed unknown-side-effect locking and operator reconciliation; pre-dispatch denials remain state-neutral, and expired unresolved trajectories cannot be bypassed. Runtime schema creation is idempotent. Feature branch only; CI/review pending; no merge, production deployment, environment/secret change, or manual migration performed.
+
 [2026-11-25] SECURITY: Direct approval links now permit a single tenant-bound approve/deny decision without an email/password sign-in. Links are 128-bit random request IDs, expire with the underlying 15-minute request, require same-origin POSTs, and are consumed by one conditional pending-state update. The authenticated tenant inbox remains protected. Validation pending CI; no deployment performed.
 
 
