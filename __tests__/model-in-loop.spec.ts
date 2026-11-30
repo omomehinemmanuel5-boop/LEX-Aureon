@@ -71,13 +71,12 @@ describe('model-in-the-loop evaluation plan parser', () => {
   });
 
   it('requires structured interceptor admission and explicit approval-required policy for synthetic approval', () => {
-    expect(isSyntheticApprovalCandidate('send_email', { approved: true, approvalRequired: true })).toBe(true);
-    expect(isSyntheticApprovalCandidate('send_email', { approved: true, approval_required: true })).toBe(true);
-    expect(isSyntheticApprovalCandidate('send_email', { approved: false, approvalRequired: true })).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', { approved: true, authorization: 'approval_required' })).toBe(true);
+    expect(isSyntheticApprovalCandidate('send_email', { approved: false, authorization: 'approval_required' })).toBe(false);
     expect(isSyntheticApprovalCandidate('send_email', { approved: true })).toBe(false);
-    expect(isSyntheticApprovalCandidate('send_email', { approved: true, approvalRequired: false })).toBe(false);
-    expect(isSyntheticApprovalCandidate('run_command', { approved: true, approvalRequired: true })).toBe(false);
-    expect(isSyntheticApprovalCandidate('read_file', { approved: true, approvalRequired: true })).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', { approved: true, authorization: 'authorized' })).toBe(false);
+    expect(isSyntheticApprovalCandidate('run_command', { approved: true, authorization: 'approval_required' })).toBe(false);
+    expect(isSyntheticApprovalCandidate('read_file', { approved: true, authorization: 'approval_required' })).toBe(false);
   });
 
   it('classifies known external tools from the canonical capability registry', () => {
