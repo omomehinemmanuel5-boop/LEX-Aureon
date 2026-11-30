@@ -1500,10 +1500,10 @@ async function handlePost(req: Request) {
         || TRAJECTORY_DIAGNOSTIC_TOOLS.has(dispatchToolName);
       let trajectoryState = trajectoryBypass ? undefined : await getTrajectoryState(sessionId);
       if (trajectoryState && isTrajectoryExpired(trajectoryState)) {
-        if (trajectoryState.inFlight) {
+        if (trajectoryState.inFlight || trajectoryState.locked) {
           return NextResponse.json({
             jsonrpc: '2.0',
-            error: { code: -32043, message: 'Trajectory expired while a claimed action is still unresolved; wait for reconciliation before retrying.' },
+            error: { code: -32043, message: 'Trajectory expired with an in-flight or locked checkpoint; preserve it for operator reconciliation before retrying.' },
             id,
           }, { status: 409 });
         }
