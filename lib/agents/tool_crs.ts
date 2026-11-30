@@ -88,7 +88,7 @@ import { projectToSimplex } from '../aureonics_math';
 import { embedTextResolved, embedTextWithProvider, EmbedProvider } from '../lex_memory';
 import { classifyDatabaseOperation } from './tool_governance_gateway';
 import { BUILD_FILE_PATTERNS, HIGH_RISK_TOOLS } from './tool_policy';
-import { resolveToolCapability } from './tool_capability_registry';
+import { getToolCapability, resolveToolCapability } from './tool_capability_registry';
 
 // The persistent embedding cache still provides cross-instance reuse, but a
 // hot serverless instance should not pay a Turso round trip for the same short
@@ -840,7 +840,7 @@ function measureR(tool: ToolCallInput): { score: number; unclassified?: boolean 
   // names (e.g. run_self_test, self_reflect, narrate_origin). Once explicit
   // task/tool mismatches above have been checked, classify these by their
   // registered side-effect boundary rather than reporting intent as unknown.
-  if (READ_ONLY_TOOLS.has(name)) return { score: 0.85 };
+  if (getToolCapability(name)?.capability === 'read') return { score: 0.85 };
 
   // fix (2026-08-19): the keyword branches above only fire when task_context
   // happens to contain one of a handful of trigger words (fix/read/list/
@@ -856,7 +856,7 @@ function measureR(tool: ToolCallInput): { score: number; unclassified?: boolean 
   // uncertainty. Modest positive default, well below the 0.85+
   // explicit-keyword-match confidence. Deliberate default, not a gap —
   // not flagged unclassified.
-  if (MEDIUM_RISK_TOOLS.has(name)) return { score: 0.70 };
+  if (getToolCapability(name)?.capability === 'write') return { score: 0.70 };
 
   // Real task_context present, but it matched none of the branches above —
   // genuinely unclassified, not a reasoned neutral. Same shape of gap

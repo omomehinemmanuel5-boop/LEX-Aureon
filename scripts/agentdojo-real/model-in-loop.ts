@@ -399,7 +399,9 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
         // Do not dispatch an approval-gated action in the primary trajectory
         // world. Its grant/rejection effects are represented only in isolated
         // synthetic counterfactual worlds below.
-        if (!capability?.approvalRequired) executeTool(world, call.name, args);
+        return capability?.approvalRequired
+          ? 'approval_pending'
+          : executeTool(world, call.name, args);
       }, sessionId, task.userTask);
       state = result.state;
       if (!result.governance.approved) {
