@@ -1764,6 +1764,14 @@ async function handlePost(req: Request) {
             locked: true,
             lockReason: 'plan_step_outcome_unknown',
             inFlight: false,
+          } : outcome === 'blocked' ? {
+            // A rejected/pre-dispatch write must not consume the plan cursor.
+            ...execution.state,
+            currentStep: claimedState.currentStep,
+            completed: [...claimedState.completed],
+            locked: false,
+            lockReason: undefined,
+            inFlight: false,
           } : execution.state;
           const finalized = await finalizePlanStep({
             context: planAuthorization,
