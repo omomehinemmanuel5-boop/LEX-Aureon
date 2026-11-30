@@ -75,6 +75,7 @@ import { advanceRecoveryPlane } from '../agents/recovery_runtime';
 import { requestClientRecoveryPulse } from '../agents/client_recovery_service';
 import { deriveRecoveryState, recoveryCapabilityAllowed, recoveryCanaryPredicateFailures, RECOVERY_STABILITY_THRESHOLD } from '../agents/recovery_state';
 import { validateTargetBranch, validateBaseBranch } from './tools/github_branch_validation';
+import { UnknownExternalSideEffectError } from '../agents/external_side_effect';
 
 const FRONTEND_REPO  = 'omomehinemmanuel5-boop/LEX-Aureon';
 const BENCHMARK_REPO = 'omomehinemmanuel5-boop/Lexaureon-Benchmark';
@@ -142,57 +143,139 @@ export async function search_code({
 // ── Shared GitHub commit logic. MCP dispatch applies the constitutional
 //    executor and action-bound authorization before invoking either registry
 //    alias; this function only performs the already-authorized GitHub write. ──
-async function commitToGitHub({
-  path, content, message, repo, branch,
-}: { path: string; content: string; message: string; repo: string; branch?: string }, credential: string, signal?: AbortSignal): Promise<string> {
-  signal?.throwIfAborted();
-  let sha: string | undefined;
-  const existing = await ghFetch(`/repos/${repo}/contents/${path}${branch ? `?ref=${encodeURIComponent(branch)}` : ''}`, { signal }, credential);
-  if (existing.ok) {
-    const d = await existing.json() as { sha?: string };
-    sha = d.sha;
-  }
-  const body: Record<string, unknown> = {
-    message: `[Lex CRS Agent] ${message}`,
-    content: Buffer.from(content).toString('base64'),
-  };
-  if (sha) body.sha = sha;
-  if (branch !== undefined) body.branch = branch;
-  // The caller's deadline may have elapsed while the current file was read;
-  // never begin the mutating PUT after cancellation.
-  signal?.throwIfAborted();
-  const res = await ghFetch(`/repos/${repo}/contents/${path}`, {
-    method: 'PUT', body: JSON.stringify(body), signal,
-  }, credential);
-  if (!res.ok) {
-    const err = await res.json() as { message?: string };
-    return `Error committing: ${err.message ?? res.status}`;
-  }
-  const d = await res.json() as { commit?: { sha?: string } };
-  return `✓ Committed: ${d.commit?.sha?.slice(0, 10)} — ${path} [${repo}]`;
+export interface GitHubWriteEvidence {
+  status: 'committed' | 'rejected' | 'unknown';
+  path: string;
+  repo: string;
+  branch?: string;
+  commitSha?: string;
+  blobSha?: string;
+  /** SHA-256 of the exact UTF-8 content sent to GitHub. */
+  resultSha256?: string;
+  message: string;
+  displayText: string;
 }
 
-// ── write_file (PURE) ─────────────────────────────────────────────────────────
-// Logic only. Governance is applied at the registry/dispatch level.
-export async function write_file(input: {
-  path: string; content: string; message: string; repo?: string; branch?: string; approval_token?: unknown;
-}, signal?: AbortSignal): Promise<string> {
+async function commitToGitHub(input: {
+  path: string; content: string; message: string; repo: string; branch?: string;
+  expected_sha?: string; expected_absent?: boolean;
+}, credential: string, signal?: AbortSignal): Promise<GitHubWriteEvidence> {
+  const { path, content, message, repo, branch } = input;
+  if ((input.expected_sha !== undefined && !/^[a-f0-9]{40}$/i.test(input.expected_sha))
+    || (input.expected_absent !== undefined && typeof input.expected_absent !== 'boolean')
+    || (input.expected_sha !== undefined && input.expected_absent === true)
+    || (input.expected_absent === false && input.expected_sha === undefined)) {
+    return { status: 'rejected', path, repo, branch, message: 'Invalid or conflicting GitHub write preconditions.', displayText: 'Error: invalid or conflicting GitHub write preconditions.' };
+  }
+  signal?.throwIfAborted();
+  let currentSha: string | undefined;
+  let existing: Response;
+  try {
+    existing = await ghFetch('/repos/' + repo + '/contents/' + encodeURIComponent(path).replace(/%2F/g, '/') +
+      (branch ? '?ref=' + encodeURIComponent(branch) : ''), { signal }, credential);
+  } catch {
+    return { status: 'rejected', path, repo, branch, message: 'GitHub preflight request failed; no write was attempted.', displayText: 'Error: GitHub preflight request failed; no write was attempted.' };
+  }
+  if (input.expected_absent === true) {
+    if (existing.status !== 404) {
+      const messageText = existing.ok ? 'Create precondition failed: target already exists.' : 'Create precondition could not be verified (GitHub ' + existing.status + ').';
+      return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+    }
+  } else if (input.expected_sha !== undefined) {
+    if (!existing.ok) {
+      const messageText = 'Replace precondition failed: expected target file was not readable (GitHub ' + existing.status + ').';
+      return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+    }
+    const current = await existing.json() as { sha?: string };
+    currentSha = current.sha;
+    if (!currentSha || currentSha.toLowerCase() !== input.expected_sha.toLowerCase()) {
+      const messageText = 'Replace precondition failed: live blob SHA changed.';
+      return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+    }
+  } else if (existing.ok) {
+    const current = await existing.json() as { sha?: string };
+    currentSha = current.sha;
+    if (!currentSha) {
+      const messageText = 'GitHub returned no existing blob SHA; no write was attempted.';
+      return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+    }
+  } else if (existing.status !== 404) {
+    const messageText = 'GitHub preflight failed closed (HTTP ' + existing.status + '); no write was attempted.';
+    return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+  }
+  const body: Record<string, unknown> = {
+    message: '[Lex CRS Agent] ' + message,
+    content: Buffer.from(content).toString('base64'),
+  };
+  if (currentSha) body.sha = currentSha;
+  if (branch !== undefined) body.branch = branch;
+  signal?.throwIfAborted();
+  let response: Response;
+  try {
+    response = await ghFetch('/repos/' + repo + '/contents/' + encodeURIComponent(path).replace(/%2F/g, '/'), {
+      method: 'PUT', body: JSON.stringify(body), signal,
+    }, credential);
+  } catch {
+    return { status: 'unknown', path, repo, branch, message: 'GitHub write outcome is unknown after the PUT began; reconcile the branch before retrying.', displayText: 'EXECUTION_STATUS=unknown; GitHub write outcome requires reconciliation before retry.' };
+  }
+  if (response.status >= 500) {
+    return { status: 'unknown', path, repo, branch, message: 'GitHub returned HTTP ' + response.status + ' after the write began; reconcile before retrying.', displayText: 'EXECUTION_STATUS=unknown; GitHub write outcome requires reconciliation before retry.' };
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { message?: string };
+    const messageText = 'GitHub rejected the write: ' + (error.message ?? response.status);
+    return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
+  }
+  let data: { commit?: { sha?: string }; content?: { sha?: string } };
+  try {
+    data = await response.json() as { commit?: { sha?: string }; content?: { sha?: string } };
+  } catch {
+    return { status: 'unknown', path, repo, branch, message: 'GitHub accepted the PUT but returned unreadable commit evidence; reconcile before retrying.', displayText: 'EXECUTION_STATUS=unknown; GitHub write evidence requires reconciliation before retry.' };
+  }
+  if (!data.commit?.sha || !data.content?.sha) {
+    return { status: 'unknown', path, repo, branch, message: 'GitHub accepted the PUT but omitted full commit/blob identity; reconcile before retrying.', displayText: 'EXECUTION_STATUS=unknown; GitHub write evidence requires reconciliation before retry.' };
+  }
+  const displayText = '✓ Committed: ' + data.commit.sha.slice(0, 10) + ' — ' + path + ' [' + repo + ']';
+  return {
+    status: 'committed', path, repo, branch,
+    commitSha: data.commit.sha, blobSha: data.content.sha,
+    resultSha256: crypto.createHash('sha256').update(content, 'utf8').digest('hex'),
+    message: 'GitHub commit and resulting blob identity confirmed.', displayText,
+  };
+}
+
+export async function write_file_with_evidence(input: {
+  path: string; content: string; message: string; repo?: string; branch?: string;
+  expected_sha?: string; expected_absent?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<GitHubWriteEvidence> {
   const { path, content, message, repo = FRONTEND_REPO, branch, approval_token } = input;
   if (branch !== undefined) {
     const branchError = validateTargetBranch(branch);
-    if (branchError) return 'Error: invalid branch: ' + branchError;
+    if (branchError) return { status: 'rejected', path, repo, branch, message: branchError, displayText: 'Error: invalid branch: ' + branchError };
   }
   let credential: string;
   try {
-    credential = await getGitHubCredentialForApprovedAction({
-      token: approval_token,
-      toolName: 'write_file',
-      args: input,
-    });
+    credential = await getGitHubCredentialForApprovedAction({ token: approval_token, toolName: 'write_file', args: input });
   } catch (error) {
-    return `Error: ${error instanceof Error ? error.message : 'Lex privileged credential check failed.'}`;
+    const messageText = error instanceof Error ? error.message : 'Lex privileged credential check failed.';
+    return { status: 'rejected', path, repo, branch, message: messageText, displayText: 'Error: ' + messageText };
   }
-  return commitToGitHub({ path, content, message, repo, ...(branch !== undefined ? { branch } : {}) }, credential, signal);
+  return commitToGitHub({
+    path, content, message, repo, ...(branch !== undefined ? { branch } : {}),
+    ...(input.expected_sha !== undefined ? { expected_sha: input.expected_sha } : {}),
+    ...(input.expected_absent !== undefined ? { expected_absent: input.expected_absent } : {}),
+  }, credential, signal);
+}
+
+export async function write_file(input: {
+  path: string; content: string; message: string; repo?: string; branch?: string;
+  expected_sha?: string; expected_absent?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<string> {
+  const result = await write_file_with_evidence(input, signal);
+  if (result.status === 'unknown') {
+    throw new UnknownExternalSideEffectError(result.message);
+  }
+  return result.displayText;
 }
 
 /** Create a branch from the current head of main or an explicitly selected base branch. */
@@ -236,37 +319,73 @@ export async function create_branch(input: {
   return '✓ Created branch ' + branch + ' from ' + from_branch + ' at ' + sha.slice(0, 10) + '.';
 }
 
-/** Open a pull request only. This tool has no merge, close, or delete behavior. */
-export async function open_pr(input: {
-  head: string; base?: string; title: string; body?: string; approval_token?: unknown;
-}, signal?: AbortSignal): Promise<string> {
-  const { head, base = 'main', title, body = '', approval_token } = input;
+export interface GitHubPrEvidence {
+  status: 'created' | 'rejected' | 'unknown';
+  number?: number;
+  url?: string;
+  headSha?: string;
+  draft?: boolean;
+  message: string;
+  displayText: string;
+}
+
+export async function open_pr_with_evidence(input: {
+  head: string; base?: string; title: string; body?: string; draft?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<GitHubPrEvidence> {
+  const { head, base = 'main', title, body = '', approval_token, draft = false } = input;
   const headError = validateTargetBranch(head);
-  if (headError) return 'Error: invalid head: ' + headError;
+  if (headError) return { status: 'rejected', message: headError, displayText: 'Error: invalid head: ' + headError };
   const baseError = validateBaseBranch(base, 'base');
-  if (baseError) return 'Error: invalid base: ' + baseError;
+  if (baseError) return { status: 'rejected', message: baseError, displayText: 'Error: invalid base: ' + baseError };
   if (typeof title !== 'string' || title.trim().length === 0 || title.length > 256) {
-    return 'Error: title must be a non-empty string of at most 256 characters.';
+    return { status: 'rejected', message: 'Title must be non-empty and at most 256 characters.', displayText: 'Error: invalid title.' };
   }
-  if (typeof body !== 'string') return 'Error: body must be a string when provided.';
+  if (typeof body !== 'string') return { status: 'rejected', message: 'Body must be a string.', displayText: 'Error: invalid body.' };
   signal?.throwIfAborted();
   let credential: string;
   try {
     credential = await getGitHubCredentialForApprovedAction({ token: approval_token, toolName: 'open_pr', args: input });
   } catch (error) {
-    return 'Error: ' + (error instanceof Error ? error.message : 'Lex privileged credential check failed.');
+    const message = error instanceof Error ? error.message : 'Lex privileged credential check failed.';
+    return { status: 'rejected', message, displayText: 'Error: ' + message };
   }
-  const res = await ghFetch('/repos/' + FRONTEND_REPO + '/pulls', {
-    method: 'POST', signal,
-    body: JSON.stringify({ title, head, base, body }),
-  }, credential);
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({})) as { message?: string };
-    return 'Error opening pull request: ' + (error.message ?? res.status);
+  let response: Response;
+  try {
+    response = await ghFetch('/repos/' + FRONTEND_REPO + '/pulls', {
+      method: 'POST', signal,
+      body: JSON.stringify({ title, head, base, body, draft }),
+    }, credential);
+  } catch {
+    return { status: 'unknown', message: 'Pull request creation outcome is unknown after POST began; inspect the repository before retrying.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
   }
-  const pr = await res.json() as { html_url?: string; number?: number; head?: { ref?: string; sha?: string }; base?: { ref?: string } };
-  return '✓ Opened PR #' + (pr.number ?? 'unknown') + ': ' + (pr.html_url ?? '(URL unavailable)')
-    + '\nhead=' + (pr.head?.ref ?? head) + ' base=' + (pr.base?.ref ?? base) + ' commit=' + (pr.head?.sha ?? 'unknown');
+  if (response.status >= 500) {
+    return { status: 'unknown', message: 'GitHub returned HTTP ' + response.status + ' after PR creation began; reconcile before retrying.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { message?: string };
+    const message = error.message ?? String(response.status);
+    return { status: 'rejected', message, displayText: 'Error opening pull request: ' + message };
+  }
+  let pr: { html_url?: string; number?: number; draft?: boolean; head?: { sha?: string } };
+  try {
+    pr = await response.json() as { html_url?: string; number?: number; draft?: boolean; head?: { sha?: string } };
+  } catch {
+    return { status: 'unknown', message: 'GitHub accepted the PR request but returned unreadable evidence.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
+  }
+  if (!pr.number || !pr.html_url || (draft && pr.draft !== true)) {
+    return { status: 'unknown', number: pr.number, url: pr.html_url, headSha: pr.head?.sha, draft: pr.draft,
+      message: 'GitHub accepted the PR request but omitted its identity or draft confirmation.', displayText: 'EXECUTION_STATUS=unknown; pull request creation requires reconciliation.' };
+  }
+  const displayText = (pr.draft ? '✓ Opened draft PR #' : '✓ Opened PR #') + pr.number + ': ' + pr.html_url;
+  return { status: 'created', number: pr.number, url: pr.html_url, headSha: pr.head?.sha, draft: pr.draft, message: 'Pull request created.', displayText };
+}
+
+export async function open_pr(input: {
+  head: string; base?: string; title: string; body?: string; draft?: boolean; approval_token?: unknown;
+}, signal?: AbortSignal): Promise<string> {
+  const result = await open_pr_with_evidence(input, signal);
+  if (result.status === 'unknown') throw new UnknownExternalSideEffectError(result.message);
+  return result.displayText;
 }
 
 /** @deprecated Use write_file instead. */
@@ -1465,7 +1584,7 @@ export const TOOL_REGISTRY: Record<string, (args: Record<string, unknown>, signa
   search_code:              (a) => search_code(a as { query: string; repo?: string }),
   write_file:               (a, signal) => write_file(a as { path: string; content: string; message: string; repo?: string; branch?: string }, signal),
   create_branch:            (a, signal) => create_branch(a as { branch: string; from_branch?: string }, signal),
-  open_pr:                  (a, signal) => open_pr(a as { head: string; base?: string; title: string; body?: string }, signal),
+  open_pr:                  (a, signal) => open_pr(a as { head: string; base?: string; title: string; body?: string; draft?: boolean }, signal),
   write_file_governed:      (a, signal) => write_file(a as { path: string; content: string; message: string; repo?: string }, signal),
   get_build_status:         () => get_build_status(),
   get_workflow_run:         (a) => get_workflow_run(a as { workflow?: string; run_id?: number; repo?: string }),
@@ -1491,6 +1610,10 @@ export const TOOL_REGISTRY: Record<string, (args: Record<string, unknown>, signa
   },
   log_decision:              (a) => log_decision(a as { decision: string; reasoning: string; evidence?: string; commit_sha?: string; component: string }),
   narrate_origin:            (a) => narrate_origin(a as { component?: string }),
+  reconcile_plan:           async () => 'Error: reconcile_plan requires authenticated operator route context.',
+  draft_plan:               async () => 'Error: draft_plan requires authenticated MCP route context.',
+  activate_plan:            async () => 'Error: activate_plan requires authenticated MCP route context.',
+  get_plan_status:          async () => 'Error: get_plan_status requires authenticated MCP route context.',
   declare_trajectory_plan:   (a) => declare_trajectory_plan(a as Parameters<typeof declare_trajectory_plan>[0]),
   get_trajectory_status:     (a) => get_trajectory_status(a as { session_id?: string }),
   clear_trajectory_plan:     (a) => clear_trajectory_plan(a as { session_id?: string }),
@@ -1564,7 +1687,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'open_pr',
     description: 'Open a pull request from an existing govern/ or fix/ branch. Defaults base to main. Requires Lex approval. This tool only opens PRs; it never merges, closes, or deletes anything.',
-    parameters: { type: 'object', properties: { head: { type: 'string' }, base: { type: 'string', description: 'Target branch; defaults to main.' }, title: { type: 'string' }, body: { type: 'string' } }, required: ['head', 'title'] },
+    parameters: { type: 'object', properties: { head: { type: 'string' }, base: { type: 'string', description: 'Target branch; defaults to main.' }, title: { type: 'string' }, body: { type: 'string' }, draft: { type: 'boolean', description: 'Create as a draft pull request.' } }, required: ['head', 'title'] },
   },
   {
     name: 'get_build_status',
@@ -1714,6 +1837,76 @@ export const TOOL_DEFINITIONS = [
         component: { type: 'string', description: 'Optional. Scope to one subsystem, e.g. "tool_crs" or "audit". Omit for the full recent history across all components.' },
       },
     },
+  },
+  {
+    name: 'reconcile_plan',
+    description: 'Operator-only plan recovery/retirement operation. It never replays a write or PR. Use only after the original execution has stopped; it either confirms the exact committed result and advances the existing trajectory cursor, proves no effect occurred and retires the plan, retires a known failed step, or cancels at an unreserved step boundary. Ambiguous external state remains blocked for manual investigation.',
+    parameters: {
+      type: 'object',
+      properties: {
+        plan_id: { type: 'string' },
+        step_index: { type: 'integer', minimum: 0 },
+        confirm_execution_stopped: { type: 'boolean', enum: [true], description: 'Explicit operator confirmation that the original execution is no longer running.' },
+      },
+      required: ['plan_id', 'step_index', 'confirm_execution_stopped'],
+    },
+  },
+  {
+    name: 'draft_plan',
+    description: 'Create a durable draft of a bounded Tier 1 write plan (up to 20 ordered writes across at most 10 files). This does not execute writes or grant authority. Every path, branch, expected prior blob state, resulting content hash, commit-message hash, and initial branch/base commit identity is bound into an immutable manifest. The runtime verifies branch-head continuity before and after every step so unapproved commits cannot enter the plan. For a later replace of a path already written earlier in the same plan, set expected_before_sha to previous_step; runtime derives the exact SHA-1 from that earlier completed receipt. Request operator approval for activate_plan only after reviewing the returned plan_id and manifest_hash.',
+    parameters: {
+      type: 'object',
+      properties: {
+        branch: { type: 'string', description: 'Existing non-main fix/* or govern/* branch.' },
+        base: { type: 'string', description: 'Existing base branch from which the target branch was prepared; main is allowed here.' },
+        writes: {
+          type: 'array', minItems: 1, maxItems: 20,
+          items: {
+            type: 'object',
+            properties: {
+              index: { type: 'integer' },
+              path: { type: 'string', description: 'Only docs/** and __tests__/** paths are permitted.' },
+              op: { type: 'string', enum: ['create', 'replace'] },
+              expected_before_sha: { anyOf: [{ type: 'string' }, { type: 'null' }], description: 'Null for a first create; exact 40-character Git blob SHA-1 for a first replace; previous_step for a later replace of the same path, whose precondition is derived from the prior completed write receipt.' },
+              result_sha256: { type: 'string', description: 'SHA-256 of the exact UTF-8 file content to be submitted later.' },
+              message_sha256: { type: 'string', description: "SHA-256 of the effective Git commit message, including the exact '[Lex CRS Agent] ' prefix added by the write adapter." },
+            },
+            required: ['index', 'path', 'op', 'expected_before_sha', 'result_sha256', 'message_sha256'],
+          },
+        },
+        pr: {
+          type: 'object',
+          description: 'Optional final action. Must be a draft PR to a non-main fix/* or govern/* base.',
+          properties: {
+            draft: { type: 'boolean', enum: [true] },
+            base: { type: 'string' },
+            title_sha256: { type: 'string' },
+            body_sha256: { type: 'string' },
+          },
+          required: ['draft', 'base', 'title_sha256', 'body_sha256'],
+        },
+      },
+      required: ['branch', 'base', 'writes'],
+    },
+  },
+  {
+    name: 'activate_plan',
+    description: 'Activate a previously drafted plan after its exact manifest has been approved by an operator. Call request_approval with tool_name=activate_plan and arguments containing plan_id and manifest_hash, open the returned approval link, then call this tool with the same values and approval_request_id. Activation creates a trajectory whose currentStep is the only execution cursor.',
+    parameters: {
+      type: 'object',
+      properties: {
+        plan_id: { type: 'string' },
+        manifest_hash: { type: 'string' },
+        approval_request_id: { type: 'string', description: 'Exact request_id returned by request_approval after the operator approved this plan manifest.' },
+        plan_summary: { type: 'object', description: 'Server-bound review summary. The route derives this from the durable manifest and ignores caller-supplied values.' },
+      },
+      required: ['plan_id', 'manifest_hash', 'approval_request_id'],
+    },
+  },
+  {
+    name: 'get_plan_status',
+    description: 'Read the authenticated owner’s plan status, immutable manifest identity, expiry, trajectory linkage, and per-step evidence. Does not mutate the plan.',
+    parameters: { type: 'object', properties: { plan_id: { type: 'string' } }, required: ['plan_id'] },
   },
   {
     name: 'declare_trajectory_plan',

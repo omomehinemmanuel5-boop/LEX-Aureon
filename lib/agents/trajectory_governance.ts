@@ -30,6 +30,8 @@ export interface TrajectoryPlan {
 
 export interface TrajectoryOutcome {
   actionId: string;
+  /** False means authorization denied before the downstream handler was invoked. */
+  dispatched: boolean;
   success: boolean;
   actualEffect: string;
   beforeHash?: string;
@@ -135,6 +137,12 @@ export function reconcileTrajectoryOutcome(
   state: TrajectoryState,
   outcome: TrajectoryOutcome,
 ): TrajectoryState {
+  if (!outcome.dispatched) {
+    // A pre-dispatch denial releases only the claim. It must not consume a step,
+    // add drift, alter completed actions, or change an existing lock.
+    return state.inFlight ? { ...state, inFlight: false } : state;
+  }
+
   const expected = state.plan.actions[state.currentStep];
   if (!expected || expected.actionId !== outcome.actionId) {
     return { ...state, driftScore: state.driftScore + 0.25, locked: true, inFlight: false };

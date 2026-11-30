@@ -36,10 +36,10 @@ describe('credential broker one-tap approval context', () => {
   it('rejects mismatched arguments, tool names, or missing consumed rows', async () => {
     await expect(withConsumedApproval(context, () => getGitHubCredentialForApprovedAction({
       token: undefined, toolName: 'write_file', args: { ...actionArgs, content: 'tampered' },
-    }))).rejects.toThrow('no exact, consumed Lex approval');
+    }))).rejects.toThrow('no exact consumed approval');
     await expect(withConsumedApproval(context, () => getGitHubCredentialForApprovedAction({
       token: undefined, toolName: 'dispatch_workflow', args: actionArgs,
-    }))).rejects.toThrow('no exact, consumed Lex approval');
+    }))).rejects.toThrow('no exact consumed approval');
     execute.mockResolvedValueOnce({ rows: [] });
     await expect(withConsumedApproval(context, () => getGitHubCredentialForApprovedAction({
       token: undefined, toolName: 'write_file', args: actionArgs,

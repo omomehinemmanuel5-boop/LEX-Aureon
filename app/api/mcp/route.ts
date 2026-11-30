@@ -8,13 +8,14 @@ import { sigmaWithinBound } from '@/lib/agents/sigma_decay';
  */
 
 import { NextResponse } from 'next/server';
-import { TOOL_DEFINITIONS, TOOL_REGISTRY, advance_recovery_plane as runRecoveryPlaneTool } from '@/lib/lex_crs_agent/tools';
+import { TOOL_DEFINITIONS, TOOL_REGISTRY, advance_recovery_plane as runRecoveryPlaneTool, write_file_with_evidence, open_pr_with_evidence } from '@/lib/lex_crs_agent/tools';
 import { PATCH_FILE_DEFINITION, patch_file, preview_patch_file } from '@/lib/lex_crs_agent/tools/patch_file';
 import { executeGovernedTool, executeGovernedToolStructured } from '@/lib/agents/constitutional_tool_executor';
 import { executeGovernedTrajectoryAction, trajectoryActionId } from '@/lib/agents/trajectory_executor';
+import { UnknownExternalSideEffectError } from '@/lib/agents/external_side_effect';
 import { bindGovernanceToolSession } from '@/lib/agents/governance_tool_session';
 import type { TrajectoryAction } from '@/lib/agents/trajectory_governance';
-import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState, isTrajectoryActive } from '@/lib/agents/trajectory_session_store';
+import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState, isTrajectoryActive, isTrajectoryExpired } from '@/lib/agents/trajectory_session_store';
 import { getAutonomousRun } from '@/lib/agents/autonomous_run_supervisor';
 import type { AutonomousRunContext } from '@/lib/agents/trajectory_executor';
 import { validateApiKey, validateAndConsumeKey, consumeApiKeyById, getApiKeyById } from '@/lib/api_keys';
@@ -34,6 +35,7 @@ import { negotiateMcpHandshakeVersion } from '@/lib/mcp_protocol';
 import { resolveAccessToken } from '@/lib/mcp_oauth';
 import { toolAnnotations } from '@/lib/mcp_tool_annotations';
 import { createApprovalRequest, getApprovalRequestStatus } from '@/lib/approval_requests';
+import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostcondition, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
@@ -1083,8 +1085,30 @@ async function handlePost(req: Request) {
           const rate = await checkRateLimitReserve(`approval-request:${ownerId}`, 25, 60 * 60);
           if (rate.storageError) throw new Error('Approval request admission is unavailable.');
           if (!rate.allowed) return 'Error: approval request rate limit reached; try again later.';
-          const exactArgs = { ...proposedArgs, session_id: sessionId };
+          const exactArgs: Record<string, unknown> = { ...proposedArgs, session_id: sessionId };
+          if (requestedTool === 'activate_plan') {
+            const planId = typeof exactArgs.plan_id === 'string' ? exactArgs.plan_id : '';
+            const manifestHash = typeof exactArgs.manifest_hash === 'string' ? exactArgs.manifest_hash : '';
+            const draft = planId ? await getPlan(planId, ownerId, tenantId ?? '', sessionId) : undefined;
+            if (!draft || draft.status !== 'DRAFT' || draft.manifestHash !== manifestHash) {
+              return 'Error: activate_plan approval must reference an existing draft and its exact manifest_hash.';
+            }
+            exactArgs.plan_summary = {
+              plan_id: draft.planId, manifest_hash: draft.manifestHash,
+              repository: draft.manifest.repository, branch: draft.manifest.branch,
+              branch_head_sha: draft.manifest.branch_head_sha, base: draft.manifest.base,
+              base_head_sha: draft.manifest.base_head_sha, pr_base_head_sha: draft.manifest.pr_base_head_sha ?? null,
+              writes: draft.manifest.writes.map(write => ({ ...write })),
+              pr: draft.manifest.pr ?? null,
+            };
+          }
           const created = await createApprovalRequest({ ownerId, tenantId: tenantId ?? '', sessionId, toolName: requestedTool, args: exactArgs });
+          if (requestedTool === 'activate_plan') {
+            await markPlanAwaitingApproval({
+              planId: String(exactArgs.plan_id), ownerId, tenantId: tenantId ?? '', sessionId,
+              manifestHash: String(exactArgs.manifest_hash), approvalRequestId: created.requestId,
+            });
+          }
           return JSON.stringify({
             request_id: created.requestId,
             expires_at: new Date(created.expiresAt).toISOString(),
@@ -1124,10 +1148,137 @@ async function handlePost(req: Request) {
             from_branch: typeof executionArgs.from_branch === 'string' ? executionArgs.from_branch : 'main',
           }
           : executionArgs;
-      const toolArgs = bindGovernanceToolSession(dispatchToolName, normalizedExecutionArgs, sessionId);
+      let toolArgs = bindGovernanceToolSession(dispatchToolName, normalizedExecutionArgs, sessionId);
       // Caller-supplied internal grant metadata is never trusted.
       delete (toolArgs as Record<string, unknown>).__scoped_grant_id;
       const requestedCapability = getToolCapability(dispatchToolName);
+      let planAuthorization: PlanExecutionContext | PlanActivationContext | undefined;
+      let planEvidence: Awaited<ReturnType<typeof write_file_with_evidence>> | Awaited<ReturnType<typeof open_pr_with_evidence>> | undefined;
+      let planBeforeState: Awaited<ReturnType<typeof canonicalStateReader.refresh>> | undefined;
+
+      if (dispatchToolName === 'draft_plan') {
+        toolFn = async handlerArgs => {
+          const branchName = typeof handlerArgs.branch === 'string' ? handlerArgs.branch : '';
+          const baseName = typeof handlerArgs.base === 'string' ? handlerArgs.base : '';
+          const writes = handlerArgs.writes as Parameters<typeof createPlanDraft>[0]['writes'];
+          const preflight = await verifyGitHubPlanPreconditions({
+            branch: branchName, base: baseName, writes,
+            prBase: isRecord(handlerArgs.pr) && typeof handlerArgs.pr.base === 'string' ? handlerArgs.pr.base : undefined,
+          });
+          const draft = await createPlanDraft({
+            ownerId, tenantId: tenantId ?? '', sessionId,
+            branch: branchName, base: baseName,
+            branchHeadSha: preflight.branchHeadSha, baseHeadSha: preflight.baseHeadSha,
+            prBaseHeadSha: preflight.prBaseHeadSha, writes,
+            ...(isRecord(handlerArgs.pr) ? { pr: handlerArgs.pr as unknown as Parameters<typeof createPlanDraft>[0]['pr'] } : {}),
+          });
+          return JSON.stringify({
+            status: draft.status, plan_id: draft.planId, manifest_hash: draft.manifestHash,
+            repository: draft.manifest.repository, branch: draft.manifest.branch,
+            branch_head_sha: draft.manifest.branch_head_sha, base: draft.manifest.base,
+            base_head_sha: draft.manifest.base_head_sha, pr_base_head_sha: draft.manifest.pr_base_head_sha ?? null,
+            writes: draft.manifest.writes.length,
+            approval_next_step: 'Review this exact manifest, then call request_approval with tool_name=activate_plan and arguments={plan_id, manifest_hash}.',
+          });
+        };
+      } else if (dispatchToolName === 'get_plan_status') {
+        toolFn = async handlerArgs => JSON.stringify(await getPlanStatus({
+          planId: String(handlerArgs.plan_id ?? ''), ownerId, tenantId: tenantId ?? '', sessionId,
+        }));
+      } else if (dispatchToolName === 'reconcile_plan') {
+        if (!operator) return mcpToolResult(id, { status: 'denied', reason: 'Plan reconciliation is operator-only.' });
+        toolFn = async handlerArgs => {
+          const stepIndex = Number(handlerArgs.step_index);
+          const after = await canonicalStateReader.refresh({ sessionId, actorId, capability: 'recovery' });
+          return JSON.stringify(await reconcilePlan({
+            planId: String(handlerArgs.plan_id ?? ''), ownerId, tenantId: tenantId ?? '', sessionId,
+            stepIndex,
+            confirmExecutionStopped: handlerArgs.confirm_execution_stopped === true,
+            operatorAuthorized: operator,
+            afterMeasurement: after.available ? {
+              C: after.state.C, R: after.state.R, S: after.state.S, M: after.state.M,
+            } : undefined,
+          }));
+        };
+      } else if (dispatchToolName === 'activate_plan') {
+        const planId = typeof toolArgs.plan_id === 'string' ? toolArgs.plan_id : '';
+        const manifestHash = typeof toolArgs.manifest_hash === 'string' ? toolArgs.manifest_hash : '';
+        const activationRequestId = typeof args.approval_request_id === 'string' ? args.approval_request_id : '';
+        if (!planId || !manifestHash || !activationRequestId) {
+          return invalidParams(id ?? null, 'plan_id, manifest_hash, and the exact approval_request_id are required.');
+        }
+        const activationPlan = await getPlan(planId, ownerId, tenantId ?? '', sessionId);
+        if (!activationPlan || activationPlan.manifestHash !== manifestHash
+          || !['AWAITING_APPROVAL', 'ACTIVATING', 'ACTIVE'].includes(activationPlan.status)) {
+          return mcpToolResult(id, { status: 'denied', reason: 'Plan manifest is not awaiting this activation.' });
+        }
+        toolArgs.plan_summary = {
+          plan_id: activationPlan.planId, manifest_hash: activationPlan.manifestHash,
+          repository: activationPlan.manifest.repository, branch: activationPlan.manifest.branch,
+          branch_head_sha: activationPlan.manifest.branch_head_sha, base: activationPlan.manifest.base,
+          base_head_sha: activationPlan.manifest.base_head_sha, pr_base_head_sha: activationPlan.manifest.pr_base_head_sha ?? null,
+          writes: activationPlan.manifest.writes.map(write => ({ ...write })),
+          pr: activationPlan.manifest.pr ?? null,
+        };
+        const approvalState = await getApprovalRequestStatus({
+          requestId: activationRequestId, ownerId, tenantId: tenantId ?? '', sessionId,
+          toolName: 'activate_plan', args: toolArgs,
+        });
+        if (approvalState.status === 'approved') {
+          if (activationPlan.status === 'ACTIVE') {
+            return mcpToolResult(id, { status: 'denied', reason: 'Plan is already active but its approval request is not marked used; inspect durable state.' });
+          }
+          await beginPlanActivation({
+            planId, ownerId, tenantId: tenantId ?? '', sessionId,
+            manifestHash, activationRequestId,
+          });
+        } else if (approvalState.status === 'used') {
+          if (activationPlan.status === 'ACTIVE'
+            && activationPlan.activationRequestId === activationRequestId) {
+            const existingTrajectory = await getTrajectoryState(sessionId);
+            return mcpToolResult(id, {
+              status: 'active', plan_id: planId, manifest_hash: manifestHash,
+              trajectory_plan_id: existingTrajectory?.plan.planId ?? activationPlan.trajectoryPlanId,
+              expires_at: existingTrajectory?.expiresAt ? new Date(existingTrajectory.expiresAt).toISOString() : null,
+              idempotent_activation_retry: true,
+            });
+          }
+          if (activationPlan.status !== 'ACTIVATING'
+            || activationPlan.activationRequestId !== activationRequestId) {
+            return mcpToolResult(id, { status: 'denied', reason: 'Used approval is not bound to this durable plan activation checkpoint.' });
+          }
+        } else if (approvalState.status === 'denied' || approvalState.status === 'expired') {
+          await expirePlanActivation({
+            planId, ownerId, tenantId: tenantId ?? '', sessionId, activationRequestId,
+          });
+          return mcpToolResult(id, {
+            status: 'expired', approval_status: approvalState.status,
+            reason: approvalState.reason ?? 'The plan approval was denied or expired; draft a new plan.',
+            execution_granted: false,
+          });
+        } else {
+          return mcpToolResult(id, {
+            status: 'approval_required', approval_status: approvalState.status,
+            reason: approvalState.reason ?? 'The exact operator approval is not yet available.',
+            execution_granted: false,
+          });
+        }
+        planAuthorization = await createPlanActivationContext({
+          planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
+        });
+        toolFn = async () => {
+          const activated = await activatePlan({
+            planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
+          });
+          return JSON.stringify({
+            status: 'active', plan_id: planId, manifest_hash: manifestHash,
+            trajectory_plan_id: activated.trajectoryState.plan.planId,
+            expires_at: new Date(activated.trajectoryState.expiresAt ?? Date.now()).toISOString(),
+            next_step: 'Submit the exact next write_file action from the approved manifest. Each step is checked against the manifest and live GitHub state.',
+          });
+        };
+      }
+
 
       // Approved retries are checked against the current canonical snapshot
       // before trajectory-plan admission. This preflight is read-only: a denied
@@ -1337,7 +1488,7 @@ async function handlePost(req: Request) {
           id,
         });
       }
-      const TRAJECTORY_META_TOOLS = new Set(['declare_trajectory_plan', 'get_trajectory_status', 'clear_trajectory_plan', 'request_approval']);
+      const TRAJECTORY_META_TOOLS = new Set(['declare_trajectory_plan', 'get_trajectory_status', 'clear_trajectory_plan', 'request_approval', 'draft_plan', 'activate_plan', 'get_plan_status', 'reconcile_plan']);
       // Diagnostics must remain reachable when a plan is stale, locked, or
       // out of sequence. They still pass through executeGovernedTool below,
       // so authentication, capability, and constitutional checks are intact;
@@ -1347,7 +1498,47 @@ async function handlePost(req: Request) {
       ]);
       const trajectoryBypass = TRAJECTORY_META_TOOLS.has(toolName)
         || TRAJECTORY_DIAGNOSTIC_TOOLS.has(dispatchToolName);
-      const trajectoryState = trajectoryBypass ? undefined : await getTrajectoryState(sessionId);
+      let trajectoryState = trajectoryBypass ? undefined : await getTrajectoryState(sessionId);
+      if (trajectoryState && isTrajectoryExpired(trajectoryState)) {
+        if (trajectoryState.inFlight || trajectoryState.locked) {
+          return NextResponse.json({
+            jsonrpc: '2.0',
+            error: { code: -32043, message: 'Trajectory expired with an in-flight or locked checkpoint; preserve it for operator reconciliation before retrying.' },
+            id,
+          }, { status: 409 });
+        }
+        await clearTrajectoryState(sessionId);
+        trajectoryState = undefined;
+      }
+      const sessionPlan = await getPlanForSession({
+        ownerId, tenantId: tenantId ?? '', sessionId,
+      });
+      if (sessionPlan && ['declare_trajectory_plan', 'clear_trajectory_plan'].includes(dispatchToolName)) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          error: { code: -32044, message: 'A durable plan owns this session trajectory. Inspect or reconcile the plan before replacing or clearing its trajectory.' },
+          id,
+        }, { status: 409 });
+      }
+      const planMetaBypass = new Set([
+        'draft_plan', 'request_approval', 'activate_plan', 'get_plan_status',
+        'get_trajectory_status', 'reconcile_plan',
+      ]);
+      if (sessionPlan && !planMetaBypass.has(dispatchToolName) && sessionPlan.status !== 'ACTIVE') {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          error: { code: -32044, message: 'A plan is suspended or activating; inspect its status and reconcile before further execution.' },
+          id,
+        }, { status: 409 });
+      }
+      if (sessionPlan?.status === 'ACTIVE' && !trajectoryBypass
+        && (!trajectoryState || trajectoryState.plan.planId !== sessionPlan.trajectoryPlanId)) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          error: { code: -32044, message: 'Active plan and trajectory checkpoint are inconsistent; execution is blocked pending reconciliation.' },
+          id,
+        }, { status: 409 });
+      }
       if (runContext && (!trajectoryState || !isTrajectoryActive(trajectoryState))) {
         return NextResponse.json({ jsonrpc: '2.0', error: { code: -32042, message: 'Long-horizon actions require an active trajectory checkpoint' }, id });
       }
@@ -1385,10 +1576,78 @@ async function handlePost(req: Request) {
         // The claim is persisted before the side effect. A concurrent request
         // therefore cannot execute this same declared step a second time.
         const claimedVersion = claimedState.version ?? 0;
+        if (sessionPlan && (dispatchToolName === 'write_file' || dispatchToolName === 'open_pr')) {
+          try {
+            planBeforeState = await canonicalStateReader.refresh({
+              sessionId, actorId, capability: 'write',
+            });
+            if (!planBeforeState.available) throw new Error('Canonical before-state measurement is unavailable; no plan step was reserved or dispatched.');
+            const beforeValues = [planBeforeState.state.C, planBeforeState.state.R, planBeforeState.state.S, planBeforeState.state.M];
+            if (!beforeValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+              || Math.abs(planBeforeState.state.C + planBeforeState.state.R + planBeforeState.state.S - 1) > 0.02
+              || Math.abs(planBeforeState.state.M - Math.min(planBeforeState.state.C, planBeforeState.state.R, planBeforeState.state.S)) > 0.02) {
+              throw new Error('Canonical before-state measurement is not normalized; no plan step was reserved or dispatched.');
+            }
+            const beforeMeasurement = {
+              C: planBeforeState.state.C, R: planBeforeState.state.R,
+              S: planBeforeState.state.S, M: planBeforeState.state.M,
+            };
+            const reservation = await reservePlanStep({
+              plan: sessionPlan, trajectoryState: claimedState,
+              ownerId, tenantId: tenantId ?? '', sessionId,
+              toolName: dispatchToolName, args: toolArgs, beforeMeasurement,
+            });
+            toolArgs = reservation.executionArgs;
+            planAuthorization = reservation.context;
+            toolFn = async (handlerArgs, signal) => {
+              const evidence = dispatchToolName === 'write_file'
+                ? await write_file_with_evidence(handlerArgs as Parameters<typeof write_file_with_evidence>[0], signal)
+                : await open_pr_with_evidence(handlerArgs as Parameters<typeof open_pr_with_evidence>[0], signal);
+              planEvidence = evidence;
+              if (evidence.status === 'unknown') throw new UnknownExternalSideEffectError(evidence.message);
+              return evidence.displayText;
+            };
+          } catch (error) {
+            const planStatus = await getPlanStatus({
+              planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
+            }).catch(() => undefined);
+            const hasStaleReservation = isRecord(planStatus)
+              && Array.isArray(planStatus.steps)
+              && planStatus.steps.some(step => isRecord(step)
+                && step.index === claimedState.currentStep
+                && (step.status === 'reserved' || step.status === 'unknown'));
+            if (planAuthorization?.kind === 'plan_step' || hasStaleReservation) {
+              await suspendPlan({
+                planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
+                reason: 'plan_step_reservation_or_preflight_interrupted',
+              });
+              await lockTrajectoryState(sessionId, 'external_side_effect_outcome_unknown');
+            } else if (error instanceof Error
+              && /does not match|not accepted|Only the next manifest write|branch head drifted|base branch head drifted/i.test(error.message)) {
+              await suspendPlanForManifestMismatch({
+                plan: sessionPlan,
+                stepIndex: claimedState.currentStep,
+                toolName: dispatchToolName as 'write_file' | 'open_pr',
+                args: toolArgs,
+                expectedTrajectoryVersion: claimedVersion,
+                reason: error.message,
+              });
+            } else {
+              await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
+            }
+            return mcpToolResult(id, {
+              status: 'denied', decision: 'PLAN_STEP_MISMATCH',
+              reason: error instanceof Error ? error.message : 'Plan step did not match its approved manifest.',
+              execution_granted: false,
+            });
+          }
+        }
         const expected = claimedState.plan.actions[claimedState.currentStep];
         const attemptedCapability = getToolCapability(dispatchToolName);
         const attemptedAction: TrajectoryAction = {
-          actionId: trajectoryActionId(dispatchToolName, claimedState.currentStep),
+          actionId: expected?.toolName === dispatchToolName
+            ? expected.actionId
+            : trajectoryActionId(dispatchToolName, claimedState.currentStep),
           toolName: dispatchToolName,
           declaredIntent: expected?.toolName === dispatchToolName ? expected.declaredIntent : `Undeclared call to ${dispatchToolName}`,
           risk: expected?.toolName === dispatchToolName ? expected.risk : trajectoryRiskForCapability(attemptedCapability?.capability),
@@ -1409,10 +1668,14 @@ async function handlePost(req: Request) {
           ownerId,
           ownerId,
           tenantId,
+          planAuthorization?.kind === 'plan_step' ? planAuthorization : undefined,
         ), 30_000, trajectoryController);
 
         if (trajectoryOutcome.timedOut) {
           const pausedState = await lockTrajectoryState(sessionId, 'execution_unknown_after_deadline');
+          if (planAuthorization?.kind === 'plan_step' && sessionPlan) {
+            await suspendPlan({ planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId, reason: 'execution_unknown_after_deadline' });
+          }
           return NextResponse.json({
             jsonrpc: '2.0',
             result: { content: [{
@@ -1430,7 +1693,131 @@ async function handlePost(req: Request) {
         }
         const execution = trajectoryOutcome.value;
 
-        if (execution.result === 'SCOPED_GRANT_FALLBACK_APPROVAL') {
+        if (planAuthorization?.kind === 'plan_step' && sessionPlan) {
+          const afterRead = await canonicalStateReader.refresh({ sessionId, actorId, capability: 'write' }).catch(() => undefined);
+          const rawEvidence = planEvidence as {
+            status?: string; commitSha?: string; blobSha?: string; resultSha256?: string;
+            number?: number; url?: string; headSha?: string; draft?: boolean; message?: string;
+          } | undefined;
+          const before = planBeforeState?.available ? {
+            C: planBeforeState.state.C, R: planBeforeState.state.R,
+            S: planBeforeState.state.S, M: planBeforeState.state.M,
+          } : undefined;
+          const after = afterRead?.available ? {
+            C: afterRead.state.C, R: afterRead.state.R,
+            S: afterRead.state.S, M: afterRead.state.M,
+          } : undefined;
+          const evidence: Record<string, unknown> = {
+            status: rawEvidence?.status ?? 'not_dispatched',
+            message: rawEvidence?.message ?? execution.trajectory.reason,
+            measurement: before && after ? 'task_context' : 'unavailable',
+            before, after,
+            ...(rawEvidence?.commitSha ? { commit_sha: rawEvidence.commitSha } : {}),
+            ...(rawEvidence?.blobSha ? { blob_sha: rawEvidence.blobSha } : {}),
+            ...(planAuthorization.resultSha256 ? { result_sha256: planAuthorization.resultSha256 } : {}),
+            ...(rawEvidence?.number ? { pr_number: rawEvidence.number } : {}),
+            ...(rawEvidence?.url ? { pr_url: rawEvidence.url } : {}),
+            ...(rawEvidence?.headSha ? { pr_head_sha: rawEvidence.headSha } : {}),
+            ...(rawEvidence?.draft !== undefined ? { pr_draft: rawEvidence.draft } : {}),
+            governance_receipt_id: execution.governance.receiptId ?? null,
+            trajectory_step_before: execution.trajectory.stepBefore,
+            trajectory_step_after: execution.trajectory.stepAfter,
+          };
+          const evidenceConfirmed = planAuthorization.toolName === 'write_file'
+            ? rawEvidence?.status === 'committed'
+              && typeof rawEvidence.commitSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.commitSha)
+              && typeof rawEvidence.blobSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.blobSha)
+            : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number'
+              && Number.isInteger(rawEvidence.number) && typeof rawEvidence.url === 'string'
+              && rawEvidence.draft === true && typeof rawEvidence.headSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.headSha);
+          const postconditionEvidence = planAuthorization.toolName === 'write_file'
+            ? {
+              commit_sha: rawEvidence?.commitSha,
+              blob_sha: rawEvidence?.blobSha,
+              result_sha256: rawEvidence?.resultSha256,
+            }
+            : {
+              pr_number: rawEvidence?.number,
+              pr_url: rawEvidence?.url,
+              pr_head_sha: rawEvidence?.headSha,
+              pr_draft: rawEvidence?.draft,
+            };
+          const branchPostcondition = evidenceConfirmed
+            ? await verifyPlanPostcondition(planAuthorization, postconditionEvidence).catch(() => false)
+            : false;
+          const afterValues = after ? [after.C, after.R, after.S, after.M] : [];
+          const afterValid = Boolean(after && afterValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+            && Math.abs(after.C + after.R + after.S - 1) <= 0.02
+            && Math.abs(after.M - Math.min(after.C, after.R, after.S)) <= 0.02);
+          const sideEffectMayHaveOccurred = execution.trajectory.executionStatus === 'unknown'
+            || rawEvidence?.status === 'unknown'
+            || (execution.governance.approved && (!rawEvidence || rawEvidence.status === 'committed' || rawEvidence.status === 'created'));
+          const outcome: 'completed' | 'blocked' | 'unknown' =
+            sideEffectMayHaveOccurred
+              ? (execution.governance.approved && evidenceConfirmed && branchPostcondition && before && afterValid ? 'completed' : 'unknown')
+              : 'blocked';
+          const stateForPlanFinalization = outcome === 'unknown' ? {
+            ...execution.state,
+            currentStep: claimedState.currentStep,
+            completed: [...claimedState.completed],
+            driftScore: claimedState.driftScore,
+            locked: true,
+            lockReason: 'plan_step_outcome_unknown',
+            inFlight: false,
+          } : outcome === 'blocked' ? {
+            // A rejected/pre-dispatch write must not consume the plan cursor.
+            ...execution.state,
+            currentStep: claimedState.currentStep,
+            completed: [...claimedState.completed],
+            locked: false,
+            lockReason: undefined,
+            inFlight: false,
+          } : execution.state;
+          const finalized = await finalizePlanStep({
+            context: planAuthorization,
+            trajectoryState: stateForPlanFinalization,
+            expectedTrajectoryVersion: claimedVersion,
+            outcome,
+            evidence,
+          });
+          if (!finalized) {
+            return NextResponse.json({
+              jsonrpc: '2.0',
+              error: { code: -32045, message: 'Plan step outcome could not be durably reconciled with its trajectory cursor; execution is paused.' },
+              id,
+            }, { status: 409 });
+          }
+          return NextResponse.json({
+            jsonrpc: '2.0',
+            result: {
+              content: [{ type: 'text', text: execution.result }],
+              plan: {
+                plan_id: sessionPlan.planId,
+                status: outcome === 'completed'
+                  ? (execution.state.currentStep >= sessionPlan.manifest.writes.length + (sessionPlan.manifest.pr ? 1 : 0) ? 'COMPLETED' : 'ACTIVE')
+                  : 'SUSPENDED',
+                manifest_hash: sessionPlan.manifestHash,
+                step_index: planAuthorization.stepIndex,
+                step_status: outcome,
+                evidence,
+              },
+              trajectory: {
+                decision: execution.trajectory.decision,
+                reason: execution.trajectory.reason,
+                plan_id: execution.trajectory.planId,
+                session_id: execution.trajectory.sessionId,
+                step_before: execution.trajectory.stepBefore,
+                step_after: execution.trajectory.stepAfter,
+                drift_score: execution.trajectory.driftScore,
+                execution_status: execution.trajectory.executionStatus,
+                receipt_id: execution.governance.receiptId ?? null,
+              },
+            },
+            id,
+          });
+        }
+
+        if (!planAuthorization && execution.result === 'SCOPED_GRANT_FALLBACK_APPROVAL') {
           // Release the in-flight trajectory claim because no handler ran; then use the ordinary approval path.
           if (isTrajectoryActive(execution.state)) {
             await compareAndSetTrajectoryState(sessionId, execution.state, claimedVersion);
@@ -1462,7 +1849,16 @@ async function handlePost(req: Request) {
           });
         }
 
-        if (isTrajectoryActive(execution.state)) {
+        if (execution.trajectory.executionStatus === 'unknown') {
+          const committed = await compareAndSetTrajectoryState(sessionId, execution.state, claimedVersion);
+          if (!committed) {
+            return NextResponse.json({
+              jsonrpc: '2.0',
+              error: { code: -32043, message: 'Unknown external write outcome could not be checkpointed; inspect the stored trajectory before retrying.' },
+              id,
+            }, { status: 409 });
+          }
+        } else if (isTrajectoryActive(execution.state)) {
           const committed = await compareAndSetTrajectoryState(sessionId, execution.state, claimedVersion);
           if (!committed) {
             return NextResponse.json({
@@ -1695,6 +2091,7 @@ async function handlePost(req: Request) {
         ownerId,
         ownerId,
         tenantId,
+        planAuthorization,
       ), 30_000, controller);
 
       const result = outcome.timedOut

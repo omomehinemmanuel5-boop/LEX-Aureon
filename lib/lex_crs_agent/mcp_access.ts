@@ -15,6 +15,9 @@ export const PUBLIC_MCP_TOOLS = new Set([
   'request_approval',
   'get_constitutional_state',
   'request_recovery_pulse',
+  'draft_plan',
+  'activate_plan',
+  'get_plan_status',
   'declare_trajectory_plan',
   'get_trajectory_status',
   'clear_trajectory_plan',
@@ -50,6 +53,7 @@ export const INTERNAL_MCP_TOOLS = new Set([
   'self_reflect',
   'log_decision',
   'narrate_origin',
+  'reconcile_plan',
 ]);
 
 // Admin-issued private-test credentials may use the complete internal and

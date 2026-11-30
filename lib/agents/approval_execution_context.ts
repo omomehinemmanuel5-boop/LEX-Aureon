@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { PlanExecutionContext } from './plan_approval';
 
 export interface ConsumedApprovalContext {
   requestId: string;
@@ -19,4 +20,18 @@ export function withConsumedApproval<T>(
 
 export function currentConsumedApproval(): ConsumedApprovalContext | undefined {
   return context.getStore();
+}
+
+
+const planContext = new AsyncLocalStorage<PlanExecutionContext>();
+
+export function withPlanExecutionContext<T>(
+  authorization: PlanExecutionContext,
+  operation: () => Promise<T>,
+): Promise<T> {
+  return planContext.run(authorization, operation);
+}
+
+export function currentPlanExecutionContext(): PlanExecutionContext | undefined {
+  return planContext.getStore();
 }

@@ -404,6 +404,7 @@ npm run build          verify TypeScript
 
 [2026-11-29] DOCS: Added `docs/plan-approval-runtime-spec.md` as a separate proposed integration contract for bounded plan approval, preserving the existing trajectory cursor and constitutional executor. Documentation only; no runtime code, migrations, production configuration, or deployment changed.
 
+[2026-11-30] INTEGRATION (PR #289; PR #287 safety requirements): Implemented a durable owner/tenant/session-bound plan lifecycle with immutable manifests, exact operator approval, bounded ordered writes, GitHub branch-head/parent and content postconditions, and one trajectory cursor as execution authority. Carried forward trajectory denial neutrality, fail-closed unknown-side-effect locking, expiry handling, and expected-state-aware GitHub writes that reject stale blob SHAs and non-404 preflight failures. Operator reconciliation remains required for uncertain outcomes. Runtime schema creation is idempotent. Feature branch only; CI/review pending; no merge, production deployment, environment/secret change, or manual migration performed.
 
 [2026-11-25] SECURITY: Direct approval links now permit a single tenant-bound approve/deny decision without an email/password sign-in. Links are 128-bit random request IDs, expire with the underlying 15-minute request, require same-origin POSTs, and are consumed by one conditional pending-state update. The authenticated tenant inbox remains protected. Validation pending CI; no deployment performed.
 
