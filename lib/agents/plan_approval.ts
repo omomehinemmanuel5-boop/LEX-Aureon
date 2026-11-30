@@ -12,6 +12,7 @@ export interface PlanWrite {
   op: 'create' | 'replace';
   expected_before_sha: string | null | 'previous_step';
   result_sha256: string;
+  /** SHA-256 of the effective Git commit message, including the adapter's '[Lex CRS Agent] ' prefix. */
   message_sha256: string;
 }
 export interface PlanPr {
