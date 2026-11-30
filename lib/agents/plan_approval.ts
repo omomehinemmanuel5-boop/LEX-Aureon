@@ -673,7 +673,7 @@ export async function verifyPlanPostcondition(
     ]);
     if (!prResponse.ok) return false;
     const pr = await prResponse.json() as {
-      number?: number; html_url?: string; title?: string; body?: string; draft?: boolean;
+      number?: number; html_url?: string; title?: string; body?: string; draft?: boolean; state?: string;
       head?: { ref?: string; sha?: string }; base?: { ref?: string; sha?: string };
     };
     const [finalHead, finalBase] = await Promise.all([
@@ -683,7 +683,7 @@ export async function verifyPlanPostcondition(
       && isSha1(plan.manifest.pr_base_head_sha)
       && currentBase === plan.manifest.pr_base_head_sha.toLowerCase()
       && finalBase === plan.manifest.pr_base_head_sha.toLowerCase()
-      && pr.number === prNumber && pr.html_url === evidence.pr_url && pr.draft === true
+      && pr.number === prNumber && pr.html_url === evidence.pr_url && pr.draft === true && pr.state === 'open'
       && pr.head?.ref === plan.manifest.branch && pr.head.sha?.toLowerCase() === expectedHead
       && pr.base?.ref === prManifest.base && pr.base.sha?.toLowerCase() === plan.manifest.pr_base_head_sha.toLowerCase()
       && typeof pr.title === 'string' && hash(pr.title) === prManifest.title_sha256
