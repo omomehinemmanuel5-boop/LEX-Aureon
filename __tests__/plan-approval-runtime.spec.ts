@@ -8,7 +8,7 @@ import {
 
 const sha256 = (value: string) => {
   // Stable fixture hashes; the production module independently verifies the format.
-  return value.padEnd(64, 'a').slice(0, 64);
+  return value.toLowerCase().padEnd(64, 'a').slice(0, 64);
 };
 const sha1 = '0123456789abcdef0123456789abcdef01234567';
 const write = (index: number, path = 'docs/a.md', content = 'A'): PlanWrite => ({
