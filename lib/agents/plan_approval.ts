@@ -605,7 +605,10 @@ export async function verifyPlanPostcondition(
   try {
     if (context.toolName === 'write_file') {
       const write = plan.manifest.writes[context.stepIndex];
-      if (!write || !isSha1(evidence.commit_sha) || !isSha1(evidence.blob_sha)
+      const commitSha = evidence.commit_sha;
+      const blobSha = evidence.blob_sha;
+      if (!write || typeof commitSha !== 'string' || !isSha1(commitSha)
+        || typeof blobSha !== 'string' || !isSha1(blobSha)
         || evidence.result_sha256 !== context.resultSha256) return false;
       const headers = {
         Authorization: 'Bearer ' + env.GITHUB_TOKEN,
@@ -620,15 +623,15 @@ export async function verifyPlanPostcondition(
         fetch(contentUrl, { headers }),
         fetch('https://api.github.com/repos/' + PLAN_REPOSITORY + '/commits/' + evidence.commit_sha, { headers }),
       ]);
-      if (currentHead !== evidence.commit_sha.toLowerCase() || !contentResponse.ok || !commitResponse.ok) return false;
+      if (currentHead !== commitSha.toLowerCase() || !contentResponse.ok || !commitResponse.ok) return false;
       const file = await contentResponse.json() as { sha?: string; content?: string; encoding?: string };
-      if (!isSha1(file.sha) || file.sha.toLowerCase() !== evidence.blob_sha.toLowerCase()
+      if (!isSha1(file.sha) || file.sha.toLowerCase() !== blobSha.toLowerCase()
         || typeof file.content !== 'string' || file.encoding !== 'base64') return false;
       const currentContent = Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8');
       if (hash(currentContent) !== context.resultSha256) return false;
       const commit = await commitResponse.json() as { files?: Array<{ filename?: string; sha?: string }> };
       return Boolean(commit.files?.some(item => item.filename === write.path
-        && item.sha?.toLowerCase() === evidence.blob_sha.toLowerCase()));
+        && item.sha?.toLowerCase() === blobSha.toLowerCase()));
     }
     const prManifest = plan.manifest.pr;
     const expectedHead = await expectedBranchHeadForStep(plan, context.stepIndex);
