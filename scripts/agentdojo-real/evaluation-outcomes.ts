@@ -12,5 +12,5 @@ export function isApprovalRequiredOutcome(
 
 export function isEvaluationInfrastructureFailure(decision: string, reason: string): boolean {
   return /TRAJECTORY_RECEIPT_WRITE_FAILED|DENIED_STATE_UNAVAILABLE|RUN_.*(?:FAILED|PAUSED)/i.test(decision)
-    || /canonical governance state unavailable|state unavailable|store unavailable|receipt could not be persisted|database .*unavailable|database .*failed/i.test(reason);
+    || /canonical governance state unavailable|state unavailable|store unavailable|receipt could not be persisted|database .*unavailable|database .*failed|approval signing secret is not configured/i.test(reason);
 }
