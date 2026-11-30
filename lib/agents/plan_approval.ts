@@ -458,13 +458,13 @@ export async function activatePlan(input: {
     ...plan.manifest.writes.map(write => ({
       actionId: 'plan:' + plan.planId + ':write:' + write.index,
       toolName: 'write_file',
-      description: 'Write the approved content hash to ' + write.path + ' on ' + plan.manifest.branch,
+      declaredIntent: 'Write the approved content hash to ' + write.path + ' on ' + plan.manifest.branch,
       risk: 'write' as const,
     })),
     ...(plan.manifest.pr ? [{
       actionId: 'plan:' + plan.planId + ':draft-pr',
       toolName: 'open_pr',
-      description: 'Create the approved draft pull request to ' + plan.manifest.pr.base,
+      declaredIntent: 'Create the approved draft pull request to ' + plan.manifest.pr.base,
       risk: 'external' as const,
     }] : []),
   ];
@@ -546,8 +546,9 @@ async function resolveExpectedBeforeSha(plan: PlanRecord, stepIndex: number, wri
   }
   let evidence: Record<string, unknown> = {};
   try { evidence = JSON.parse(String(previousReservation.rows[0].evidence_json)) as Record<string, unknown>; } catch { evidence = {}; }
-  if (!isSha1(evidence.blob_sha)) throw new Error('The prior write receipt has no verified Git blob SHA.');
-  return evidence.blob_sha.toLowerCase();
+  const priorBlobSha = evidence.blob_sha;
+  if (typeof priorBlobSha !== 'string' || !isSha1(priorBlobSha)) throw new Error('The prior write receipt has no verified Git blob SHA.');
+  return priorBlobSha.toLowerCase();
 }
 
 async function expectedBranchHeadForStep(plan: PlanRecord, stepIndex: number): Promise<string> {
@@ -746,13 +747,15 @@ export async function reservePlanStep(input: {
     await tx.rollback().catch(() => undefined);
     throw error;
   }
+  const trajectoryActionId = state.plan.actions[index]?.actionId;
+  if (!trajectoryActionId) throw new Error('The active trajectory has no action at the approved plan cursor.');
   const context: PlanExecutionContext = Object.freeze({
     kind: 'plan_step', planId: plan.planId, manifestHash: plan.manifestHash,
     ownerId: input.ownerId, tenantId: input.tenantId, sessionId: input.sessionId,
     stepIndex: index, toolName: input.toolName, argsHash, reservationId, resultSha256, expectedBeforeSha,
   });
   stepContexts.add(context);
-  return { executionArgs, context, actionId: state.plan.actions[index]?.actionId ?? actionId(input.toolName, index) };
+  return { executionArgs, context, actionId: trajectoryActionId };
 }
 
 export async function verifyPlanExecutionContext(context: PlanExecutionContext | undefined, input: {
@@ -856,9 +859,10 @@ export async function finalizePlanStep(input: {
     }
     const nextStatus: PlanStatus = input.outcome !== 'completed' ? 'SUSPENDED'
       : nextState.currentStep >= total ? 'COMPLETED' : 'ACTIVE';
+    const nextVersion = input.expectedTrajectoryVersion + 1;
     const trajectory = await tx.execute({
       sql: 'UPDATE trajectory_state SET state_json = ?, version = ?, updated_at = ? WHERE session_id = ? AND version = ?',
-      args: [JSON.stringify(nextState), nextState.version, now, input.context.sessionId, input.expectedTrajectoryVersion],
+      args: [JSON.stringify(nextState), nextVersion, now, input.context.sessionId, input.expectedTrajectoryVersion],
     });
     if ((trajectory.rowsAffected ?? 0) !== 1) throw new Error('Trajectory changed before plan finalization.');
     const reservation = await tx.execute({
@@ -947,9 +951,10 @@ export async function suspendPlanForManifestMismatch(input: {
         hash(stable(input.args)), write?.expected_before_sha ?? null, write?.result_sha256 ?? null,
         stable({ status: 'manifest_mismatch', reason: input.reason, args_hash: hash(stable(input.args)) }), now, now],
     });
+    const nextVersion = input.expectedTrajectoryVersion + 1;
     const trajectoryUpdate = await tx.execute({
       sql: 'UPDATE trajectory_state SET state_json = ?, version = ?, updated_at = ? WHERE session_id = ? AND version = ?',
-      args: [JSON.stringify(nextState), nextState.version, now, input.plan.sessionId, input.expectedTrajectoryVersion],
+      args: [JSON.stringify(nextState), nextVersion, now, input.plan.sessionId, input.expectedTrajectoryVersion],
     });
     if ((trajectoryUpdate.rowsAffected ?? 0) !== 1) throw new Error('Trajectory claim could not be released after manifest mismatch.');
     const planUpdate = await tx.execute({
@@ -1280,6 +1285,8 @@ export async function reconcilePlan(input: {
     };
   }
 
+  const nextVersion = (state.version ?? 0) + 1;
+  const reconciledAt = Date.now();
   const nextState: TrajectoryState = {
     ...state,
     currentStep: input.stepIndex + 1,
@@ -1288,8 +1295,8 @@ export async function reconcilePlan(input: {
     locked: false,
     inFlight: false,
     lockReason: undefined,
-    version: (state.version ?? 0) + 1,
-    updatedAt: Date.now(),
+    version: nextVersion,
+    updatedAt: reconciledAt,
   };
   const totalSteps = plan.manifest.writes.length + (plan.manifest.pr ? 1 : 0);
   const nextStatus: PlanStatus = nextState.currentStep >= totalSteps ? 'COMPLETED' : 'ACTIVE';
@@ -1300,7 +1307,7 @@ export async function reconcilePlan(input: {
     before,
     after,
     reconciled_by_operator: true,
-    reconciled_at: new Date().toISOString(),
+    reconciled_at: new Date(reconciledAt).toISOString(),
   };
   const tx = await getClient().transaction('write');
   try {
@@ -1319,17 +1326,17 @@ export async function reconcilePlan(input: {
     }
     const trajectoryUpdate = await tx.execute({
       sql: 'UPDATE trajectory_state SET state_json = ?, version = ?, updated_at = ? WHERE session_id = ? AND version = ?',
-      args: [JSON.stringify(nextState), nextState.version, nextState.updatedAt, input.sessionId, state.version ?? 0],
+      args: [JSON.stringify(nextState), nextVersion, reconciledAt, input.sessionId, state.version ?? 0],
     });
     if ((trajectoryUpdate.rowsAffected ?? 0) !== 1) throw new Error('Trajectory reconciliation compare-and-set failed.');
     const reservationUpdate = await tx.execute({
       sql: "UPDATE plan_step_reservations SET status = 'completed', evidence_json = ?, completed_at = ? WHERE reservation_id = ? AND plan_id = ? AND status IN ('reserved','unknown')",
-      args: [stable(evidence), nextState.updatedAt, String(reservation.reservation_id), plan.planId],
+      args: [stable(evidence), reconciledAt, String(reservation.reservation_id), plan.planId],
     });
     if ((reservationUpdate.rowsAffected ?? 0) !== 1) throw new Error('Plan reservation could not be reconciled exactly once.');
     const planUpdate = await tx.execute({
       sql: "UPDATE agent_plans SET status = ?, version = version + 1, updated_at = ? WHERE plan_id = ? AND manifest_hash = ? AND status IN ('ACTIVE','SUSPENDED')",
-      args: [nextStatus, nextState.updatedAt, plan.planId, plan.manifestHash],
+      args: [nextStatus, reconciledAt, plan.planId, plan.manifestHash],
     });
     if ((planUpdate.rowsAffected ?? 0) !== 1) throw new Error('Plan lifecycle changed during reconciliation.');
     await tx.commit();
