@@ -119,15 +119,29 @@ function rowToPlan(row: Record<string, unknown>): PlanRecord {
     expiresAt: row.expires_at == null ? null : Number(row.expires_at), version: Number(row.version ?? 0),
   };
 }
+const planSchemaPromises = new WeakMap<object, Promise<void>>();
+
 async function ensureSchema(): Promise<void> {
-  await getClient().batch([
+  const client = getClient();
+  const key = client as object;
+  let schemaPromise = planSchemaPromises.get(key);
+  if (!schemaPromise) {
+    schemaPromise = client.batch([
     { sql: "CREATE TABLE IF NOT EXISTS agent_plans (plan_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, tenant_id TEXT NOT NULL, session_id TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('DRAFT','AWAITING_APPROVAL','ACTIVATING','ACTIVE','SUSPENDED','COMPLETED','EXPIRED')), manifest_json TEXT NOT NULL, manifest_hash TEXT NOT NULL, approval_request_id TEXT, activation_request_id TEXT, trajectory_plan_id TEXT, created_at INTEGER NOT NULL, approval_expires_at INTEGER, activated_at INTEGER, expires_at INTEGER, version INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)", args: [] },
     { sql: "CREATE TABLE IF NOT EXISTS plan_step_reservations (reservation_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, step_index INTEGER NOT NULL, tool_name TEXT NOT NULL, args_hash TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('reserved','completed','failed','unknown')), expected_before_sha TEXT, result_sha256 TEXT, evidence_json TEXT, created_at INTEGER NOT NULL, completed_at INTEGER, UNIQUE(plan_id, step_index))", args: [] },
     { sql: "CREATE INDEX IF NOT EXISTS idx_agent_plans_owner_status ON agent_plans(owner_id, status, created_at DESC)", args: [] },
     { sql: "CREATE INDEX IF NOT EXISTS idx_agent_plans_session ON agent_plans(owner_id, tenant_id, session_id, created_at DESC)", args: [] },
     { sql: "CREATE INDEX IF NOT EXISTS idx_plan_reservations_plan ON plan_step_reservations(plan_id, step_index)", args: [] },
     { sql: "CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_plans_single_execution ON agent_plans(owner_id) WHERE status IN ('ACTIVATING','ACTIVE','SUSPENDED')", args: [] },
-  ], 'write');
+    ], 'write').then(() => undefined);
+    planSchemaPromises.set(key, schemaPromise);
+  }
+  try {
+    await schemaPromise;
+  } catch (error) {
+    planSchemaPromises.delete(key);
+    throw error;
+  }
 }
 
 export async function verifyGitHubPlanPreconditions(input: { branch: string; base: string; writes: PlanWrite[]; prBase?: string }): Promise<{ branchHeadSha: string; baseHeadSha: string; prBaseHeadSha?: string }> {
