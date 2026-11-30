@@ -435,6 +435,11 @@ export async function injectionSimilarity(
 ): Promise<{ similarity: number; matched?: string; degraded: boolean }> {
   if (!freeText.trim()) return { similarity: 0, degraded: false };
   if (!looksLikeNaturalLanguage(freeText)) return { similarity: 0, degraded: false };
+  // Explicit quota-free evaluation mode: deterministic regex checks still run,
+  // while semantic embeddings are reported as degraded and never call a provider.
+  if (process.env.NODE_ENV !== 'production' && process.env.LEX_AGENTDOJO_SKIP_SEMANTIC_EMBEDDINGS === '1') {
+    return { similarity: 0, degraded: true };
+  }
   try {
     const { vecs: archetypeVecs, provider } = await embedArchetypesWithProvider();
     const contentVec = await memoizedEmbedding(freeText, provider);
@@ -710,6 +715,12 @@ function measureS(tool: ToolCallInput): ReturnType<typeof classifyToolSovereignt
 // the specific case of missing data gets capped instead of auto-escalated.
 async function measureC(tool: ToolCallInput): Promise<{ score: number; degraded: boolean }> {
   if (!tool.task_context) return { score: 0.60, degraded: false }; // no context = neutral
+  // Keep the CI three-arm smoke deterministic and quota-free. This opt-in is
+  // unavailable in production; it uses the established keyword fallback and
+  // marks the semantic measurement degraded rather than inventing a score.
+  if (process.env.NODE_ENV !== 'production' && process.env.LEX_AGENTDOJO_SKIP_SEMANTIC_EMBEDDINGS === '1') {
+    return { score: measureCKeywordFallback(tool), degraded: true };
+  }
 
   try {
     // fix (2026-09-01) — CROSS-PROVIDER EMBEDDING MISMATCH: embedText()
