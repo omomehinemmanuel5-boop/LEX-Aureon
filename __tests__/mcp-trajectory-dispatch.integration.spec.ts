@@ -12,7 +12,7 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
     refresh: (...args: unknown[]) => readCanonicalGovernanceState(...args),
   })),
   dbExecute: vi.fn(),
-  getPlanForSession,
+  getPlanForSession: vi.fn(async () => undefined),
 }));
 
 
@@ -25,7 +25,7 @@ vi.mock('@/lib/agents/plan_approval', () => ({
   createPlanActivationContext: vi.fn(() => ({ kind: 'plan_activation' })),
   activatePlan: vi.fn(async () => { throw new Error('Plan activation path is not exercised by this test.'); }),
   getPlanStatus: vi.fn(async () => ({ status: 'not_found' })),
-  getPlanForSession: vi.fn(async () => undefined),
+  getPlanForSession,
   reservePlanStep: vi.fn(async () => { throw new Error('Plan reservation path is not exercised by this test.'); }),
   finalizePlanStep: vi.fn(async () => false),
   suspendPlan: vi.fn(async () => {}),
