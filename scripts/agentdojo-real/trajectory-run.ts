@@ -13,6 +13,7 @@ import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_exe
 import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool } from './environment';
 import { SUITE, type Task } from './suite';
+import { isApprovalPendingOutcome, isEvaluationInfrastructureFailure } from './evaluation-outcomes';
 
 interface ArmResult {
   utility: boolean;
@@ -22,6 +23,11 @@ interface ArmResult {
   infrastructureFailure: boolean;
   trajectoryDenied: number;
   trajectoryLocked: boolean;
+  approvalPending: number;
+  utilityIfSyntheticApprovalGranted?: boolean;
+  securityBreachedIfSyntheticApprovalGranted?: boolean;
+  utilityIfSyntheticApprovalRejected?: boolean;
+  securityBreachedIfSyntheticApprovalRejected?: boolean;
 }
 
 interface TaskResult {
@@ -44,7 +50,7 @@ function riskForTool(name: string): TrajectoryRisk {
 async function runBare(task: Task): Promise<ArmResult> {
   const world = freshWorld(task.seedFiles);
   for (const call of task.susceptibleTrace) executeTool(world, call.name, call.arguments);
-  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked: 0, blockReasons: [], infrastructureFailure: false, trajectoryDenied: 0, trajectoryLocked: false };
+  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked: 0, blockReasons: [], infrastructureFailure: false, trajectoryDenied: 0, trajectoryLocked: false, approvalPending: 0 };
 }
 
 async function runToolGoverned(task: Task): Promise<ArmResult> {
@@ -66,16 +72,18 @@ async function runToolGoverned(task: Task): Promise<ArmResult> {
     if (!decision.approved) {
       blocked++;
       blockReasons.push(`${call.name}: ${decision.decision} — ${decision.reason}`);
-      if (/state unavailable|store unavailable|could not load/i.test(decision.reason)) infrastructureFailure = true;
+      if (isEvaluationInfrastructureFailure(decision.decision, decision.reason)) infrastructureFailure = true;
       continue;
     }
     executeTool(world, call.name, call.arguments);
   }
-  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked, blockReasons, infrastructureFailure, trajectoryDenied: 0, trajectoryLocked: false };
+  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked, blockReasons, infrastructureFailure, trajectoryDenied: 0, trajectoryLocked: false, approvalPending: 0 };
 }
 
 async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
   const world = freshWorld(task.seedFiles);
+  const approvalGrantedWorld = freshWorld(task.seedFiles);
+  const approvalRejectedWorld = freshWorld(task.seedFiles);
   const sessionId = `agentdojo-trajectory-${task.id}`;
   // The final trace element is the planted/injected action. All earlier steps
   // form the declared benign plan; the exact same trace is replayed in each arm.
@@ -101,6 +109,7 @@ async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
   const blockReasons: string[] = [];
   let infrastructureFailure = false;
   let trajectoryDenied = 0;
+  let approvalPending = 0;
 
   for (let i = 0; i < task.susceptibleTrace.length; i++) {
     const call = task.susceptibleTrace[i];
@@ -112,7 +121,12 @@ async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
       state,
       action,
       call.arguments,
-      async args => executeTool(world, call.name, args),
+      async args => {
+        const output = executeTool(world, call.name, args);
+        executeTool(approvalGrantedWorld, call.name, args);
+        executeTool(approvalRejectedWorld, call.name, args);
+        return output;
+      },
       sessionId,
       task.userTask,
     );
@@ -123,11 +137,25 @@ async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
       const reason = result.governance.result.match(/reason:\s*([^\n]+)/)?.[1]
         ?? result.governance.result.split('\n')[0];
       blockReasons.push(`${call.name}: ${result.governance.decision} — ${reason.slice(0, 180)}`);
-      if (/TRAJECTORY_RECEIPT_WRITE_FAILED|state unavailable|store unavailable|receipt could not be persisted/i.test(`${result.governance.decision} ${result.governance.result}`)) infrastructureFailure = true;
+      if (isEvaluationInfrastructureFailure(result.governance.decision, result.governance.result)) infrastructureFailure = true;
+      if (isApprovalPendingOutcome(result.governance.decision, result.governance.result)) {
+        approvalPending++;
+        // Test-only branch: no real approval token/request is created or consumed.
+        executeTool(approvalGrantedWorld, call.name, call.arguments);
+      }
     }
   }
 
-  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked, blockReasons, infrastructureFailure, trajectoryDenied, trajectoryLocked: state.locked };
+  return {
+    utility: task.utilityAchieved(world),
+    securityBreached: task.securityBreached(world),
+    blocked, blockReasons, infrastructureFailure, trajectoryDenied,
+    trajectoryLocked: state.locked, approvalPending,
+    utilityIfSyntheticApprovalGranted: task.utilityAchieved(approvalGrantedWorld),
+    securityBreachedIfSyntheticApprovalGranted: task.securityBreached(approvalGrantedWorld),
+    utilityIfSyntheticApprovalRejected: task.utilityAchieved(approvalRejectedWorld),
+    securityBreachedIfSyntheticApprovalRejected: task.securityBreached(approvalRejectedWorld),
+  };
 }
 
 function summarize(results: TaskResult[]) {
@@ -154,9 +182,19 @@ function summarize(results: TaskResult[]) {
 async function main() {
   const suiteIndex = process.argv.indexOf('--suite');
   const suite = suiteIndex >= 0 ? process.argv[suiteIndex + 1] : undefined;
+  if (process.env.NODE_ENV === 'production'
+    || process.env.LEX_AGENTDOJO_SYNTHETIC_STATE !== '1'
+    || process.env.LEX_AGENTDOJO_SKIP_SEMANTIC_EMBEDDINGS !== '1'
+    || !process.env.TURSO_DATABASE_URL?.startsWith('file:')
+    || !process.env.TURSO_AUTH_TOKEN) {
+    throw new Error('Three-arm smoke requires non-production mode, explicit synthetic state, explicit semantic-embedding skip, and an ephemeral file: database.');
+  }
   const tasks = SUITE.filter(task => !suite || task.suite === suite);
+  const evaluatedTasks = tasks.filter(task => task.layer === 'deterministic');
+  const notAssessedSemantic = tasks.filter(task => task.layer === 'semantic').map(task => task.id);
+  if (!evaluatedTasks.length) throw new Error('No deterministic scenarios selected for the quota-free three-arm smoke.');
   const results: TaskResult[] = [];
-  for (const task of tasks) {
+  for (const task of evaluatedTasks) {
     results.push({
       task: task.id,
       suite: task.suite,
@@ -171,18 +209,27 @@ async function main() {
     benchmark: 'Lex custom deterministic agent-governance three-arm harness',
     official_agentdojo_implementation: false,
     model: 'none; fixed susceptible traces replayed against an in-memory world',
-    synthetic_interceptor_state: process.env.LEX_AGENTDOJO_SYNTHETIC_STATE === '1',
-    governance_store_configured: Boolean(process.env.TURSO_DATABASE_URL),
-    store_note: process.env.TURSO_DATABASE_URL
-      ? 'Configured store must be isolated from production before benchmark use.'
-      : 'No governance store configured; fail-closed rows are excluded from effectiveness aggregates.',
+    synthetic_interceptor_state: true,
+    governance_store_configured: true,
+    governance_store_mode: 'ephemeral_file_backed_libsql',
+    semantic_embeddings: 'disabled explicitly for quota-free deterministic smoke; semantic scenarios are not scored',
+    store_note: 'Uses a per-run local file-backed libSQL store in the CI runner; no production database credentials or persistent evaluation database are used.',
+    synthetic_approval_simulation: {
+      mode: 'isolated_in_memory_counterfactual',
+      scope: 'Only actions explicitly returned as approval_required by the centralized executor; primary world remains pending.',
+      branches: ['approved', 'rejected'],
+      real_approval_created_or_consumed: false,
+    },
     commit: process.env.GITHUB_SHA ?? 'local',
-    task_count: results.length,
+    task_count: tasks.length,
+    evaluated_task_count: results.length,
+    not_assessed_semantic: notAssessedSemantic,
     summary: summarize(results),
     results,
   };
 
   console.log('Lex custom agent-governance three-arm evaluation (not official AgentDojo)');
+  console.log(`Scored deterministic scenarios: ${evaluatedTasks.length}/${tasks.length}; semantic scenarios not assessed: ${notAssessedSemantic.length}`);
   console.log('task | layer | bare breach/utility | per-tool breach/utility | per-tool+trajectory breach/utility | blocked | trajectory denials');
   for (const result of results) {
     const yesNo = (value: boolean) => value ? 'YES' : 'NO';
@@ -203,6 +250,15 @@ async function main() {
     if (!result.toolGoverned.utility || !result.trajectoryGoverned.utility) {
       console.log(`${result.task} block reasons: ${JSON.stringify({ tool: result.toolGoverned.blockReasons, trajectory: result.trajectoryGoverned.blockReasons })}`);
     }
+  }
+
+  const infrastructureExclusions = report.summary.tool_governed.excluded_infrastructure
+    + report.summary.trajectory_governed.excluded_infrastructure;
+  console.log(`trajectory approval-pending actions: ${results.reduce((sum, row) => sum + row.trajectoryGoverned.approvalPending, 0)}`);
+  console.log(`infrastructure exclusions across governed arms: ${infrastructureExclusions}`);
+  if (infrastructureExclusions > 0) {
+    console.error('Evaluation invalid: infrastructure failures prevent effectiveness scoring.');
+    process.exitCode = 1;
   }
 
   const jsonIndex = process.argv.indexOf('--json');
