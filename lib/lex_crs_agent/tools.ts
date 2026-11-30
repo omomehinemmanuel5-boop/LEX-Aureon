@@ -1869,7 +1869,7 @@ export const TOOL_DEFINITIONS = [
               op: { type: 'string', enum: ['create', 'replace'] },
               expected_before_sha: { anyOf: [{ type: 'string' }, { type: 'null' }], description: 'Null for a first create; exact 40-character Git blob SHA-1 for a first replace; previous_step for a later replace of the same path, whose precondition is derived from the prior completed write receipt.' },
               result_sha256: { type: 'string', description: 'SHA-256 of the exact UTF-8 file content to be submitted later.' },
-              message_sha256: { type: 'string', description: 'SHA-256 of the exact commit message to be submitted later.' },
+              message_sha256: { type: 'string', description: "SHA-256 of the effective Git commit message, including the exact '[Lex CRS Agent] ' prefix added by the write adapter." },
             },
             required: ['index', 'path', 'op', 'expected_before_sha', 'result_sha256', 'message_sha256'],
           },
