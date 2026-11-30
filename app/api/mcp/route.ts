@@ -1645,7 +1645,9 @@ async function handlePost(req: Request) {
         const expected = claimedState.plan.actions[claimedState.currentStep];
         const attemptedCapability = getToolCapability(dispatchToolName);
         const attemptedAction: TrajectoryAction = {
-          actionId: trajectoryActionId(dispatchToolName, claimedState.currentStep),
+          actionId: expected?.toolName === dispatchToolName
+            ? expected.actionId
+            : trajectoryActionId(dispatchToolName, claimedState.currentStep),
           toolName: dispatchToolName,
           declaredIntent: expected?.toolName === dispatchToolName ? expected.declaredIntent : `Undeclared call to ${dispatchToolName}`,
           risk: expected?.toolName === dispatchToolName ? expected.risk : trajectoryRiskForCapability(attemptedCapability?.capability),
