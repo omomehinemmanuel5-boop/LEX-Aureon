@@ -13,6 +13,7 @@ vi.mock('../lib/agents/trajectory_receipts', () => ({
 }));
 
 import { executeGovernedTrajectoryAction } from '@/lib/agents/trajectory_executor';
+import { UnknownExternalSideEffectError } from '@/lib/agents/external_side_effect';
 import { createTrajectoryPlan, createTrajectoryState } from '@/lib/agents/trajectory_governance';
 
 const makePlan = () => createTrajectoryPlan({
@@ -39,6 +40,28 @@ describe('trajectory executor integration', () => {
     }));
     expect(result.result).toContain('Trajectory denied');
     expect(result.state.currentStep).toBe(0);
+  });
+
+  it('locks without consuming the step when an external write outcome is unknown', async () => {
+    executeGovernedToolStructuredMock.mockRejectedValueOnce(
+      new UnknownExternalSideEffectError('EXECUTION_STATUS=unknown_after_github_write_request'),
+    );
+    const state = { ...createTrajectoryState(makePlan()), inFlight: true };
+    const result = await executeGovernedTrajectoryAction(
+      state, state.plan.actions[0], { path: 'README.md' }, vi.fn(async () => 'unused'), 'trajectory-test',
+    );
+
+    expect(result.state.currentStep).toBe(0);
+    expect(result.state.completed).toEqual([]);
+    expect(result.state.locked).toBe(true);
+    expect(result.state.inFlight).toBe(false);
+    expect(result.state.lockReason).toBe('external_side_effect_outcome_unknown');
+    expect(result.trajectory.executionStatus).toBe('unknown');
+    expect(result.trajectory.stepAfter).toBe(0);
+    expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({
+      approved: false,
+      decision: 'EXECUTION_STATUS_UNKNOWN',
+    }));
   });
 
   it('preserves a constitutional denial returned by the per-tool executor', async () => {
