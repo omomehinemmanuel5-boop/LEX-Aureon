@@ -278,10 +278,11 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       manifestHash: draft.manifestHash, activationRequestId: 'approval-plan-cancel',
     });
     const state = await getTrajectoryState(sessionId);
-    const aged = { ...state!, updatedAt: Date.now() - 31_000 };
+    const agedVersion = state!.version ?? 0;
+    const aged = { ...state!, version: agedVersion, updatedAt: Date.now() - 31_000 };
     await clientA.execute({
       sql: 'UPDATE trajectory_state SET state_json = ?, updated_at = ? WHERE session_id = ? AND version = ?',
-      args: [JSON.stringify(aged), aged.updatedAt, sessionId, aged.version],
+      args: [JSON.stringify(aged), aged.updatedAt, sessionId, agedVersion],
     });
 
     const result = await reconcilePlan({
@@ -353,7 +354,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     };
     await clientA.execute({
       sql: 'UPDATE trajectory_state SET state_json = ?, version = ?, updated_at = ? WHERE session_id = ? AND version = ?',
-      args: [JSON.stringify(lockedState), lockedState.version, lockedState.updatedAt, sessionId, claimed!.version],
+      args: [JSON.stringify(lockedState), lockedState.version, lockedState.updatedAt, sessionId, claimed!.version ?? 0],
     });
 
     const commitSha = 'c'.repeat(40);
