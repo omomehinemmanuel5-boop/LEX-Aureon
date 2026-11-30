@@ -80,11 +80,11 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       op: 'create',
       expected_before_sha: null,
       result_sha256: sha256(content),
-      message_sha256: sha256(message),
+      message_sha256: sha256('[Lex CRS Agent] ' + message),
     };
     const secondWrite: PlanWrite = {
       index: 1, path: write.path, op: 'replace', expected_before_sha: 'previous_step',
-      result_sha256: sha256(secondContent), message_sha256: sha256(secondMessage),
+      result_sha256: sha256(secondContent), message_sha256: sha256('[Lex CRS Agent] ' + secondMessage),
     };
 
     const restoreFetch = stubBranchHeadSequence(['e'.repeat(40), sha1a]);
@@ -181,7 +181,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       if (url.endsWith('/commits/' + sha1a)) {
         return new Response(JSON.stringify({
           parents: [{ sha: 'e'.repeat(40) }],
-          commit: { message },
+          commit: { message: '[Lex CRS Agent] ' + message },
           files: [{ filename: write.path, sha: sha1b }],
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
@@ -333,7 +333,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       op: 'create',
       expected_before_sha: null,
       result_sha256: sha256(content),
-      message_sha256: sha256('reconcile commit'),
+      message_sha256: sha256('[Lex CRS Agent] reconcile commit'),
     };
     clients.current = clientA;
     const draft = await createPlanDraft({
@@ -401,7 +401,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       if (url.endsWith('/commits/' + commitSha)) {
         return new Response(JSON.stringify({
           parents: [{ sha: 'e'.repeat(40) }],
-          commit: { message: 'reconcile commit' },
+          commit: { message: '[Lex CRS Agent] reconcile commit' },
           files: [{ filename: write.path, sha: blobSha }],
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
