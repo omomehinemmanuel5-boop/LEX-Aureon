@@ -250,7 +250,7 @@ export function validatePlanDraftInput(input: {
       if (write.op === 'create' && write.expected_before_sha !== null) throw new Error('First create must bind expected absence.');
       if (write.op === 'replace' && !isSha1(write.expected_before_sha)) throw new Error('First replace must bind expected Git blob SHA-1.');
     } else if (write.op !== 'replace' || write.expected_before_sha !== 'previous_step') {
-      throw new Error('A repeated path must be a replace bound to the immediately preceding approved step for that path.');
+      throw new Error('A repeated path must be a replace bound to the previous approved step for that path.');
     }
     priorPaths.set(folded, write.path);
   });
