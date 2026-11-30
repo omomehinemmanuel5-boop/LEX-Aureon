@@ -181,6 +181,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       if (url.endsWith('/commits/' + sha1a)) {
         return new Response(JSON.stringify({
           parents: [{ sha: 'e'.repeat(40) }],
+          commit: { message },
           files: [{ filename: write.path, sha: sha1b }],
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
@@ -400,6 +401,7 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       if (url.endsWith('/commits/' + commitSha)) {
         return new Response(JSON.stringify({
           parents: [{ sha: 'e'.repeat(40) }],
+          commit: { message: 'reconcile commit' },
           files: [{ filename: write.path, sha: blobSha }],
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
