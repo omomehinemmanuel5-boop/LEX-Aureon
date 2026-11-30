@@ -603,8 +603,31 @@ export async function verifyPlanPostcondition(
   if (!plan || plan.status !== 'ACTIVE' || plan.manifestHash !== context.manifestHash) return false;
   try {
     if (context.toolName === 'write_file') {
-      if (!isSha1(evidence.commit_sha)) return false;
-      return (await readGitHubBranchHead(plan.manifest.branch)) === evidence.commit_sha.toLowerCase();
+      const write = plan.manifest.writes[context.stepIndex];
+      if (!write || !isSha1(evidence.commit_sha) || !isSha1(evidence.blob_sha)
+        || evidence.result_sha256 !== context.resultSha256) return false;
+      const headers = {
+        Authorization: 'Bearer ' + env.GITHUB_TOKEN,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      };
+      const contentUrl = 'https://api.github.com/repos/' + PLAN_REPOSITORY + '/contents/'
+        + write.path.split('/').map(encodeURIComponent).join('/')
+        + '?ref=' + encodeURIComponent(plan.manifest.branch);
+      const [currentHead, contentResponse, commitResponse] = await Promise.all([
+        readGitHubBranchHead(plan.manifest.branch),
+        fetch(contentUrl, { headers }),
+        fetch('https://api.github.com/repos/' + PLAN_REPOSITORY + '/commits/' + evidence.commit_sha, { headers }),
+      ]);
+      if (currentHead !== evidence.commit_sha.toLowerCase() || !contentResponse.ok || !commitResponse.ok) return false;
+      const file = await contentResponse.json() as { sha?: string; content?: string; encoding?: string };
+      if (!isSha1(file.sha) || file.sha.toLowerCase() !== evidence.blob_sha.toLowerCase()
+        || typeof file.content !== 'string' || file.encoding !== 'base64') return false;
+      const currentContent = Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8');
+      if (hash(currentContent) !== context.resultSha256) return false;
+      const commit = await commitResponse.json() as { files?: Array<{ filename?: string; sha?: string }> };
+      return Boolean(commit.files?.some(item => item.filename === write.path
+        && item.sha?.toLowerCase() === evidence.blob_sha.toLowerCase()));
     }
     const prManifest = plan.manifest.pr;
     const expectedHead = await expectedBranchHeadForStep(plan, context.stepIndex);
