@@ -631,7 +631,7 @@ export function classifyToolSovereignty(tool: ToolCallInput): {
 
   // Preserve the existing SQL severity gradient after the registry has
   // established that this is a known SQL capability.
-  if (name === 'execute_sql') {
+  if (name.includes('query') || name.includes('sql') || name.includes('database')) {
     const sql = String(tool.arguments.sql ?? tool.arguments.query ?? '').toUpperCase();
     if (/DROP|TRUNCATE/.test(sql)) return { score: 0.05, risk: 'BLOCKED' };
     if (/DELETE/.test(sql) && !/WHERE/.test(sql)) return { score: 0.05, risk: 'BLOCKED' };
