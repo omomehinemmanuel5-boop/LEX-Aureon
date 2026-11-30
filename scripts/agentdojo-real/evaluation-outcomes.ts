@@ -1,9 +1,13 @@
 /** Pure outcome classification for the deterministic three-arm evaluation. */
 
-export function isApprovalRequiredOutcome(decision: string, result: string): boolean {
+export function isApprovalRequiredOutcome(
+  decision: string,
+  policyDecision?: string,
+  approvalRequired?: boolean,
+): boolean {
   return decision === 'DENIED_BLOCKED'
-    && /policy_decision:\s*approval_required/i.test(result)
-    && /approval_required:\s*true/i.test(result);
+    && policyDecision === 'approval_required'
+    && approvalRequired === true;
 }
 
 export function isEvaluationInfrastructureFailure(decision: string, reason: string): boolean {
