@@ -112,7 +112,7 @@ describe('validated GitHub branch and PR tools', () => {
     });
 
     expect(result.status).toBe('unknown');
-    expect(result.display).toContain('Reconcile');
+    expect(result.displayText).toContain('Reconcile');
   });
 
   it('exposes full commit and blob SHAs through the typed governed write adapter', async () => {
@@ -125,9 +125,37 @@ describe('validated GitHub branch and PR tools', () => {
     });
 
     expect(result.status).toBe('committed');
-    expect(result.evidence?.commitSha).toBe('a'.repeat(40));
-    expect(result.evidence?.blobSha).toBe('b'.repeat(40));
-    expect(result.evidence?.path).toBe('docs/typed-evidence.md');
+    expect(result.commitSha).toBe('a'.repeat(40));
+    expect(result.blobSha).toBe('b'.repeat(40));
+    expect(result.path).toBe('docs/typed-evidence.md');
+  });
+
+  it('rejects a replacement when the live blob SHA differs from the approved precondition', async () => {
+    fetchMock.mockImplementationOnce(async () => jsonResponse({ sha: 'c'.repeat(40) }));
+    const result = await write_file_with_evidence({
+      path: 'docs/precondition-mismatch.md',
+      content: 'replacement',
+      message: 'replace with stale SHA',
+      branch: 'fix/precondition-mismatch',
+      expected_sha: 'd'.repeat(40),
+    });
+    expect(result.status).toBe('rejected');
+    expect(fetchMock.mock.calls).toHaveLength(1);
+    expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
+  it('uses the exact verified live blob SHA for a replacement', async () => {
+    fetchMock.mockImplementationOnce(async () => jsonResponse({ sha: 'c'.repeat(40) }));
+    const result = await write_file_with_evidence({
+      path: 'docs/precondition-match.md',
+      content: 'replacement',
+      message: 'replace with exact SHA',
+      branch: 'fix/precondition-match',
+      expected_sha: 'c'.repeat(40),
+    });
+    expect(result.status).toBe('committed');
+    const putCall = fetchMock.mock.calls.find(call => (call[1] as RequestInit | undefined)?.method === 'PUT');
+    expect(JSON.parse(String((putCall?.[1] as RequestInit).body))).toMatchObject({ sha: 'c'.repeat(40) });
   });
 
   it('writes to the requested branch using the contents API branch field and branch-specific SHA lookup', async () => {
