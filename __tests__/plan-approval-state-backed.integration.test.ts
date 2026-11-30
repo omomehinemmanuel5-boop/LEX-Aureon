@@ -24,6 +24,7 @@ import {
   suspendPlan,
   verifyPlanActivationAuthorization,
   verifyPlanExecutionContext,
+  verifyPlanPostcondition,
   type PlanWrite,
 } from '../lib/agents/plan_approval';
 import { claimTrajectoryState, getTrajectoryState } from '../lib/agents/trajectory_session_store';
@@ -166,6 +167,30 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       success: true,
       actualEffect: 'GitHub write committed with the approved content hash.',
     });
+    const branchHeadFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/git/ref/heads/fix/plan-runtime')) {
+        return new Response(JSON.stringify({ object: { sha: sha1a } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.includes('/contents/docs/plan-runtime.md?ref=')) {
+        return new Response(JSON.stringify({
+          sha: sha1b, content: Buffer.from(content, 'utf8').toString('base64'), encoding: 'base64',
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.endsWith('/commits/' + sha1a)) {
+        return new Response(JSON.stringify({
+          parents: [{ sha: 'e'.repeat(40) }],
+          files: [{ filename: write.path, sha: sha1b }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('', { status: 404 });
+    }));
+    expect(await verifyPlanPostcondition(reservation.context, {
+      commit_sha: sha1a, blob_sha: sha1b, result_sha256: write.result_sha256,
+    })).toBe(true);
+    vi.stubGlobal('fetch', branchHeadFetch);
+
     const finalized = await finalizePlanStep({
       context: reservation.context,
       trajectoryState: completedTrajectory,
