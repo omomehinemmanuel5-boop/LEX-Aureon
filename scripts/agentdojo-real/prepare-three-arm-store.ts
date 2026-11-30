@@ -8,7 +8,7 @@ import { SUITE } from './suite';
 
 async function main(): Promise<void> {
   const databaseUrl = process.env.TURSO_DATABASE_URL ?? '';
-  if (process.env.NODE_ENV === 'production' || process.env.LEX_AGENTDOJO_SYNTHETIC_STATE !== '1' || !databaseUrl.startsWith('file:') || !process.env.TURSO_AUTH_TOKEN) {
+  if (process.env.NODE_ENV === 'production' || process.env.LEX_AGENTDOJO_SYNTHETIC_STATE !== '1' || !databaseUrl.startsWith('file:') || !process.env.TURSO_AUTH_TOKEN || !process.env.LEX_APPROVAL_SIGNING_SECRET) {
     throw new Error('Refusing to prepare evaluation state: expected non-production mode and an ephemeral file: database.');
   }
   await initSchema();
