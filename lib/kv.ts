@@ -283,6 +283,52 @@ export async function getZTraj(sessionId: string): Promise<ZTraj | null> {
   };
 }
 
+/**
+ * Seed a deterministic baseline for the isolated AgentDojo evaluation only.
+ * This remains inside the z_traj storage owner and is unavailable in production,
+ * against remote databases, or outside the dedicated synthetic session namespace.
+ */
+export async function seedZTrajForEvaluation(sessionId: string): Promise<ZTraj> {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    process.env.LEX_AGENTDOJO_SYNTHETIC_STATE !== '1' ||
+    !(process.env.TURSO_DATABASE_URL ?? '').startsWith('file:') ||
+    !/^agentdojo-(tool|trajectory)-[a-z0-9-]+$/.test(sessionId)
+  ) {
+    throw new Error('Evaluation trajectory seeding is restricted to non-production ephemeral AgentDojo sessions.');
+  }
+
+  const existing = await getZTraj(sessionId);
+  if (!existing) {
+    throw new Error('Cannot seed evaluation trajectory before canonical bootstrap creates its row.');
+  }
+
+  const oneThird = 1 / 3;
+  const result = await getClient().execute({
+    sql: `UPDATE z_traj
+      SET velocity = 0, n_stable = 3, drift_dir = 'evaluation_fixture',
+          sigma_viol = 0, last_m = ?, last_c = ?, last_r = ?, last_s = ?,
+          z_c = ?, z_r = ?, z_s = ?, attack_pressure = 0, updated_at = ?
+      WHERE session_id = ?`,
+    args: [oneThird, oneThird, oneThird, oneThird, oneThird, oneThird, oneThird, new Date().toISOString(), sessionId],
+  });
+  if (Number(result.rowsAffected ?? 0) !== 1) {
+    throw new Error('Evaluation trajectory seed did not update exactly one canonical row.');
+  }
+
+  const seeded = await getZTraj(sessionId);
+  if (
+    !seeded ||
+    seeded.velocity !== 0 ||
+    seeded.n_stable !== 3 ||
+    seeded.sigma_viol !== 0 ||
+    Math.min(seeded.last_c, seeded.last_r, seeded.last_s) !== oneThird
+  ) {
+    throw new Error('Evaluation trajectory seed failed canonical read-back verification.');
+  }
+  return seeded;
+}
+
 export type ExpectedZTrajSample = Pick<ZTraj, 'last_c' | 'last_r' | 'last_s' | 'sigma_viol' | 'updated_at'>;
 
 /**
