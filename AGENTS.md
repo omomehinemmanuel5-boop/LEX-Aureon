@@ -402,6 +402,8 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-12-01] FIX (PR #292): Isolated AgentDojo fixture trajectory seeding now goes through the canonical z_traj storage owner in lib/kv.ts, with production, remote-database, and session-namespace guards plus read-back verification. The evaluation setup no longer writes z_traj directly.
+
 [2026-11-25] SECURITY: Direct approval links now permit a single tenant-bound approve/deny decision without an email/password sign-in. Links are 128-bit random request IDs, expire with the underlying 15-minute request, require same-origin POSTs, and are consumed by one conditional pending-state update. The authenticated tenant inbox remains protected. Validation pending CI; no deployment performed.
 
 
