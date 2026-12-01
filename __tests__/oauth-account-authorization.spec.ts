@@ -1,15 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  accountFromCookie: vi.fn(),
-  authenticateAccount: vi.fn(),
   checkAccountRateLimit: vi.fn(),
   clientRateLimitKey: vi.fn(),
-  createAccountSessionCookie: vi.fn(),
-  registerAccount: vi.fn(),
   getClientIp: vi.fn(),
   isTrustedOAuthFormPost: vi.fn(),
-  createAuthorizationCodeForAccount: vi.fn(),
+  createAuthorizationCode: vi.fn(),
   isRegisteredRedirectUri: vi.fn(),
 }));
 
@@ -17,16 +13,12 @@ vi.mock('@/lib/mcp_oauth', () => ({
   MCP_ISSUER: 'https://www.lexaureon.com',
   MCP_SCOPE: 'mcp',
   normalizeMcpResource: (value: string | null) => value === 'https://www.lexaureon.com/api/mcp' ? value : null,
-  createAuthorizationCodeForAccount: mocks.createAuthorizationCodeForAccount,
+  createAuthorizationCode: mocks.createAuthorizationCode,
   isRegisteredRedirectUri: mocks.isRegisteredRedirectUri,
 }));
 vi.mock('@/lib/auth_accounts', () => ({
-  accountFromCookie: mocks.accountFromCookie,
-  authenticateAccount: mocks.authenticateAccount,
   checkAccountRateLimit: mocks.checkAccountRateLimit,
   clientRateLimitKey: mocks.clientRateLimitKey,
-  createAccountSessionCookie: mocks.createAccountSessionCookie,
-  registerAccount: mocks.registerAccount,
 }));
 vi.mock('@/lib/rate_limit', () => ({ getClientIp: mocks.getClientIp }));
 vi.mock('@/lib/security/approval_origin', () => ({ isTrustedOAuthFormPost: mocks.isTrustedOAuthFormPost }));
@@ -35,7 +27,6 @@ import { GET, POST } from '@/app/oauth/authorize/route';
 
 const BASE = 'https://www.lexaureon.com/oauth/authorize';
 const CHALLENGE = 'a'.repeat(43);
-const USER = { id: 'user_12345678', email: 'owner@example.com', name: 'Owner', tenantId: 'tn_user_12345678', plan: 'free' as const };
 
 function params() {
   return new URLSearchParams({
@@ -58,17 +49,14 @@ function postRequest(fields: URLSearchParams) {
   });
 }
 
-describe('ChatGPT OAuth account authorization', () => {
+describe('ChatGPT MCP API-key authorization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.isTrustedOAuthFormPost.mockReturnValue(true);
     mocks.isRegisteredRedirectUri.mockResolvedValue(true);
-    mocks.accountFromCookie.mockResolvedValue(null);
     mocks.checkAccountRateLimit.mockResolvedValue(true);
     mocks.clientRateLimitKey.mockImplementation((ip: string, suffix: string) => `${ip}:${suffix}`);
     mocks.getClientIp.mockReturnValue('127.0.0.1');
-    mocks.createAccountSessionCookie.mockReturnValue('lex_account_session=test; HttpOnly');
-    mocks.registerAccount.mockResolvedValue('sent');
   });
 
   it('rejects an authorization request that omits the required MCP scope', async () => {
@@ -79,103 +67,78 @@ describe('ChatGPT OAuth account authorization', () => {
     expect(await response.text()).toContain('Invalid OAuth authorization request');
   });
 
-  it('shows account sign-in rather than asking for a raw API key', async () => {
-    const query = params();
-    const response = await GET(new Request(`${BASE}?${query.toString()}`));
+  it('presents API-key authorization without username, password, or registration', async () => {
+    const response = await GET(new Request(`${BASE}?${params().toString()}`));
     const body = await response.text();
     expect(response.status).toBe(200);
-    expect(body).toContain('Sign in to connect Lex');
-    expect(body).toContain('name="email"');
-    expect(body).toContain('name="password"');
-    expect(body).not.toContain('name="api_key"');
-    expect(body).toContain('client_id');
+    expect(body).toContain('name="api_key"');
+    expect(body).toContain('existing Lex API key');
+    expect(body).not.toContain('name="email"');
+    expect(body).not.toContain('name="password"');
+    expect(body).not.toContain('Create an account');
+    expect(body).toContain('code_challenge');
   });
 
-  it('offers account creation inside the OAuth flow without dropping the request', async () => {
-    const query = params();
-    const response = await GET(new Request(`${BASE}?${query.toString()}`));
-    const body = await response.text();
-    expect(body).toContain('New to Lex? Create an account');
-    const registerQuery = new URL(`${BASE}?${query.toString()}&mode=register`);
-    const registerResponse = await GET(new Request(registerQuery.toString()));
-    const registerBody = await registerResponse.text();
-    expect(registerBody).toContain('Create your Lex account');
-    expect(registerBody).toContain('name="action" value="register"');
-    expect(registerBody).toContain('code_challenge');
-  });
-
-  it('sends a signed continuation with registration verification and does not authorize early', async () => {
+  it('validates the supplied API key and redirects with a PKCE authorization code', async () => {
+    mocks.createAuthorizationCode.mockResolvedValue({ code: 'lex_code_one_time' });
     const form = params();
-    form.set('action', 'register');
-    form.set('email', 'new-owner@example.com');
-    form.set('password', 'correct-horse-battery');
-    form.set('company_name', 'New Workspace');
+    form.set('action', 'authorize_api_key');
+    form.set('api_key', 'lex_sk_owner_secret');
     const response = await POST(postRequest(form));
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain('resume this ChatGPT connection');
-    expect(mocks.registerAccount).toHaveBeenCalledWith(expect.objectContaining({
-      email: 'new-owner@example.com',
-      companyName: 'New Workspace',
-      continuationUrl: expect.stringContaining('/oauth/authorize?'),
-    }));
-    expect(mocks.createAuthorizationCodeForAccount).not.toHaveBeenCalled();
-  });
-
-  it('authenticates the account and resumes the same PKCE request', async () => {
-    mocks.authenticateAccount.mockResolvedValue({ user: USER, verified: true });
-    const form = params();
-    form.set('action', 'login');
-    form.set('email', USER.email);
-    form.set('password', 'correct-horse-battery');
-    const response = await POST(postRequest(form));
-    expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toContain('/oauth/authorize?');
-    expect(response.headers.get('location')).toContain('state=state_123');
-    expect(response.headers.get('set-cookie')).toContain('lex_account_session=test');
-  });
-
-  it('resends verification and preserves OAuth continuation for an unverified existing account', async () => {
-    mocks.authenticateAccount.mockResolvedValue({ user: USER, verified: false });
-    mocks.registerAccount.mockResolvedValue('sent');
-    const form = params();
-    form.set('action', 'login');
-    form.set('email', USER.email);
-    form.set('password', 'correct-horse-battery');
-    const response = await POST(postRequest(form));
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain('resume this ChatGPT connection');
-    expect(mocks.registerAccount).toHaveBeenCalledWith(expect.objectContaining({
-      email: USER.email,
-      companyName: USER.name,
-      continuationUrl: expect.stringContaining('/oauth/authorize?'),
-    }));
-    expect(mocks.createAuthorizationCodeForAccount).not.toHaveBeenCalled();
-  });
-
-  it('issues authorization only after explicit consent from a verified account session', async () => {
-    mocks.accountFromCookie.mockResolvedValue(USER);
-    mocks.createAuthorizationCodeForAccount.mockResolvedValue({ code: 'lex_code_one_time' });
-    const form = params();
-    form.set('action', 'authorize');
-    const response = await POST(postRequest(form));
-    expect(mocks.createAuthorizationCodeForAccount).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mocks.createAuthorizationCode).toHaveBeenCalledWith({
       clientId: 'client_123',
       redirectUri: 'https://chatgpt.com/connector_platform_oauth_redirect',
+      apiKey: 'lex_sk_owner_secret',
       scope: 'mcp',
       resource: 'https://www.lexaureon.com/api/mcp',
       codeChallenge: CHALLENGE,
-    }));
+    });
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toContain('code=lex_code_one_time');
     expect(response.headers.get('location')).toContain('state=state_123');
+    expect(response.headers.get('location')).not.toContain('lex_sk_owner_secret');
   });
 
-  it('does not issue a code when the account session is missing', async () => {
-    mocks.createAuthorizationCodeForAccount.mockResolvedValue({ error: 'account_required' });
+  it('rejects invalid API keys without issuing an authorization code', async () => {
+    mocks.createAuthorizationCode.mockResolvedValue({ error: 'invalid_api_key' });
     const form = params();
-    form.set('action', 'authorize');
+    form.set('action', 'authorize_api_key');
+    form.set('api_key', 'lex_sk_invalid');
     const response = await POST(postRequest(form));
-    expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toContain('/oauth/authorize?');
+    expect(response.status).toBe(401);
+    expect(await response.text()).toContain('API key not accepted');
+    expect(response.headers.get('location')).toBeNull();
+  });
+
+  it('rejects an empty or oversized API key before attempting authorization', async () => {
+    const empty = params();
+    empty.set('action', 'authorize_api_key');
+    expect((await POST(postRequest(empty))).status).toBe(400);
+
+    const oversized = params();
+    oversized.set('action', 'authorize_api_key');
+    oversized.set('api_key', 'x'.repeat(257));
+    expect((await POST(postRequest(oversized))).status).toBe(400);
+    expect(mocks.createAuthorizationCode).not.toHaveBeenCalled();
+  });
+
+  it('rate limits repeated API-key authorization attempts', async () => {
+    mocks.checkAccountRateLimit.mockResolvedValue(false);
+    const form = params();
+    form.set('action', 'authorize_api_key');
+    form.set('api_key', 'lex_sk_owner_secret');
+    const response = await POST(postRequest(form));
+    expect(response.status).toBe(429);
+    expect(mocks.createAuthorizationCode).not.toHaveBeenCalled();
+  });
+
+  it('rejects an untrusted request origin before reading credentials', async () => {
+    mocks.isTrustedOAuthFormPost.mockReturnValue(false);
+    const form = params();
+    form.set('action', 'authorize_api_key');
+    form.set('api_key', 'lex_sk_owner_secret');
+    const response = await POST(postRequest(form));
+    expect(response.status).toBe(403);
+    expect(mocks.createAuthorizationCode).not.toHaveBeenCalled();
   });
 });
