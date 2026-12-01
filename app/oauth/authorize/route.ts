@@ -28,14 +28,6 @@ function html(body: string, status = 200) {
   });
 }
 
-function redirectError(redirectUri: string, state: string, error: string, description: string) {
-  const u = new URL(redirectUri);
-  u.searchParams.set('error', error);
-  u.searchParams.set('error_description', description);
-  if (state) u.searchParams.set('state', state);
-  u.searchParams.set('iss', MCP_ISSUER);
-  return NextResponse.redirect(u, 302);
-}
 
 function readAuthorizationFields(form: FormData) {
   const clientId = String(form.get('client_id') ?? '');
@@ -47,18 +39,6 @@ function readAuthorizationFields(form: FormData) {
   return { clientId, redirectUri, scope, state, resource, codeChallenge };
 }
 
-function authorizationUrl(fields: ReturnType<typeof readAuthorizationFields>): URL {
-  const url = new URL('/oauth/authorize', MCP_ISSUER);
-  url.searchParams.set('client_id', fields.clientId);
-  url.searchParams.set('redirect_uri', fields.redirectUri);
-  url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', fields.scope);
-  url.searchParams.set('state', fields.state);
-  url.searchParams.set('resource', fields.resource);
-  url.searchParams.set('code_challenge', fields.codeChallenge);
-  url.searchParams.set('code_challenge_method', 'S256');
-  return url;
-}
 
 function hiddenFields(fields: ReturnType<typeof readAuthorizationFields>): string {
   const values: Record<string, string> = {
