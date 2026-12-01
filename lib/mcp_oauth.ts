@@ -114,7 +114,8 @@ export async function createAuthorizationCode(input: {
   // The consent form accepts long-lived Lex API keys only. OAuth access tokens
   // are bearer credentials with their own refresh flow and must never be
   // exchanged for a new authorization-code/refresh-token grant.
-  if (input.apiKey.startsWith('lex_at_')) return { error: 'invalid_api_key' } as const;\n  const checked = await validateApiKey(input.apiKey);
+  if (input.apiKey.startsWith('lex_at_')) return { error: 'invalid_api_key' } as const;
+  const checked = await validateApiKey(input.apiKey);
   if (!checked.valid || !checked.key) return { error: 'invalid_api_key' } as const;
   await initMcpOAuthSchema();
   const code = randomToken('lex_code');
