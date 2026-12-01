@@ -2,7 +2,8 @@
  * Prepare an isolated, ephemeral canonical state store for the quota-free
  * three-arm CI smoke. Production mode and non-file database URLs are rejected.
  */
-import { initSchema, getClient } from '../../lib/db';
+import { initSchema } from '../../lib/db';
+import { seedZTrajForEvaluation } from '../../lib/kv';
 import { canonicalExecutionAllowed, ensureCanonicalTrajectoryState, readCanonicalGovernanceState } from '../../lib/agents/canonical_governance_state';
 import { SUITE } from './suite';
 
@@ -12,7 +13,6 @@ async function main(): Promise<void> {
     throw new Error('Refusing to prepare evaluation state: expected non-production mode and an ephemeral file: database.');
   }
   await initSchema();
-  const client = getClient();
   const tasks = SUITE.filter(task => task.layer === 'deterministic');
   let prepared = 0;
   for (const task of tasks) {
@@ -20,12 +20,9 @@ async function main(): Promise<void> {
     for (const sessionId of sessionIds) {
       const bootstrap = await ensureCanonicalTrajectoryState(sessionId);
       if (!bootstrap.verified) throw new Error('Canonical state bootstrap failed for ' + sessionId + ': ' + bootstrap.reason);
-      // Seed only the isolated benchmark namespace with a stable baseline,
-      // then issue a real server-side canary against that local state.
-      await client.execute({
-        sql: 'UPDATE z_traj SET velocity = 0, n_stable = 3, sigma_viol = 0, last_m = ?, last_c = ?, last_r = ?, last_s = ?, z_c = ?, z_r = ?, z_s = ?, updated_at = ? WHERE session_id = ?',
-        args: [1 / 3, 1 / 3, 1 / 3, 1 / 3, 1 / 3, 1 / 3, 1 / 3, new Date().toISOString(), sessionId],
-      });
+      // Seed through lib/kv.ts, the sole owner of canonical z_traj writes.
+      // The owner API independently enforces the ephemeral evaluation boundary.
+      await seedZTrajForEvaluation(sessionId);
       const read = await readCanonicalGovernanceState({ sessionId, actorId: 'agentdojo-evaluation-bootstrap', capability: 'read' });
       if (!read.available || !read.state.trajectoryAvailable || read.state.canaryPassed !== true) {
         throw new Error('Canonical canary verification failed for ' + sessionId + ': ' + (read.reason ?? 'no passing evidence'));
