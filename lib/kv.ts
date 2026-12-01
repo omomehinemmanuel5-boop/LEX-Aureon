@@ -293,7 +293,7 @@ export async function seedZTrajForEvaluation(sessionId: string): Promise<ZTraj> 
     process.env.NODE_ENV === 'production' ||
     process.env.LEX_AGENTDOJO_SYNTHETIC_STATE !== '1' ||
     !(process.env.TURSO_DATABASE_URL ?? '').startsWith('file:') ||
-    !/^agentdojo-(tool|trajectory)-[a-z0-9-]+$/.test(sessionId)
+    !/^agentdojo-(tool|trajectory)-[a-z0-9_-]+$/.test(sessionId)
   ) {
     throw new Error('Evaluation trajectory seeding is restricted to non-production ephemeral AgentDojo sessions.');
   }
