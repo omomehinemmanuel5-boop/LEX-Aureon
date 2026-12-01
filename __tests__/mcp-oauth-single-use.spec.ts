@@ -4,7 +4,8 @@ import crypto from 'crypto';
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
   batch: vi.fn(),
-  getApiKeyById: vi.fn(),\n  validateApiKey: vi.fn(),
+  getApiKeyById: vi.fn(),
+  validateApiKey: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
