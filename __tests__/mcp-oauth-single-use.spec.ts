@@ -12,7 +12,7 @@ vi.mock('@/lib/db', () => ({
 }));
 vi.mock('@/lib/api_keys', () => ({
   getApiKeyById: mocks.getApiKeyById,
-  validateApiKey: vi.fn(),
+  validateApiKey: mocks.validateApiKey,
   getKeysByTenantId: vi.fn(),
   generateApiKey: vi.fn(),
 }));
