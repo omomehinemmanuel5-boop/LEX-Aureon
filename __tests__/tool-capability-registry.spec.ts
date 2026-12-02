@@ -39,10 +39,12 @@ describe('Lex reference monitor capability registry', () => {
     });
     // Default execute mode persists state; only explicit simulation is read-only.
     expect(getToolCapability('run_governance')).toMatchObject({
-      capability: 'write', approvalRequired: true, reversible: false, bootstrapAllowed: true,
+      capability: 'write', approvalRequired: false, reversible: false, bootstrapAllowed: true,
     });
     expect(resolveToolCapability('run_governance', {}).capability).toBe('write');
-    expect(resolveToolCapability('run_governance', { governance_mode: 'execute' }).approvalRequired).toBe(true);
+    expect(resolveToolCapability('run_governance', { governance_mode: 'execute' })).toMatchObject({
+      capability: 'write', approvalRequired: false,
+    });
     expect(resolveToolCapability('run_governance', { governance_mode: 'simulate' })).toMatchObject({
       capability: 'read', approvalRequired: false, reversible: true,
     });

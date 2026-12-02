@@ -293,8 +293,15 @@ export function evaluateToolGovernance(input: {
   // only the caller's own recovery trajectory and never grants write authority,
   // so it must remain usable while a session is below N_MIN. Ordinary writes,
   // external actions, and destructive actions remain approval-gated.
-  const requiresApproval = (risk !== 'read' && risk !== 'recovery')
-    || (resolvedCapability?.approvalRequired ?? false);
+  // run_governance execute mode is a stateful MEDIUM-risk governance turn,
+  // but it is not an arbitrary action dispatcher: the governed endpoint owns
+  // authorization of the requested action. Preserve its established no-token
+  // bootstrap path while keeping its write classification for CRS/M escalation.
+  const governanceTurnOwnsAuthorization = input.toolName === 'run_governance'
+    && input.args.governance_mode !== 'simulate';
+  const requiresApproval = !governanceTurnOwnsAuthorization
+    && ((risk !== 'read' && risk !== 'recovery')
+      || (resolvedCapability?.approvalRequired ?? false));
   const reasons: string[] = [];
   if (!input.authorized) {
     reasons.push('Caller or capability scope does not authorize this tool.');

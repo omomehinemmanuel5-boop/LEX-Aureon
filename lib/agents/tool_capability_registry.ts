@@ -70,7 +70,7 @@ const SPECIAL_TOOLS: ToolCapabilityRecord[] = [
   { name:'clear_trajectory_plan', capability:'write', approvalRequired:true, reversible:false, source:'mcp' },
   // Default execute mode persists a governed turn/receipt and is a stateful write.
   // Only the explicitly requested isolated simulate mode is read-only.
-  { name:'run_governance', capability:'write', approvalRequired:true, reversible:false, bootstrapAllowed:true, source:'mcp' },
+  { name:'run_governance', capability:'write', approvalRequired:false, reversible:false, bootstrapAllowed:true, source:'mcp' },
   // External capability discovery is also a non-effectful governance operation.
   // These tools are routed through the external capability broker, but must be
   // registered here as well so trajectory simulation and the reference monitor

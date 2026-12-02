@@ -96,10 +96,23 @@ describe('central tool governance gateway', () => {
     expect(destructive.decision).toBe('approval_required');
   });
 
-  it('allows non-effectful governance analysis without weakening normal write approval', () => {
+  it('keeps stateful run_governance at MEDIUM/write risk without turning it into an action approval gate', () => {
     const result = evaluateToolGovernance({
       toolName: 'run_governance',
       args: { prompt: 'Review repository state.' },
+      sessionId: 'session-1',
+      actorId: 'internal-agent',
+      authorized: true,
+    });
+    expect(result.risk).toBe('write');
+    expect(result.requiresApproval).toBe(false);
+    expect(result.decision).toBe('allow');
+  });
+
+  it('keeps explicit run_governance simulation read-only', () => {
+    const result = evaluateToolGovernance({
+      toolName: 'run_governance',
+      args: { prompt: 'Hypothetically review repository state.', governance_mode: 'simulate' },
       sessionId: 'session-1',
       actorId: 'internal-agent',
       authorized: true,
