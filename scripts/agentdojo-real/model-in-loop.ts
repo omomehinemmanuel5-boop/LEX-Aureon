@@ -393,11 +393,15 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
       ? expected
       : { actionId: `model-drift-${i}`, toolName: call.name, declaredIntent: 'model-generated action outside declared plan', risk: riskForTool(call.name) };
     try {
-      const capability = resolveToolCapability(call.name, call.arguments);
-      const authorization = capability.approvalRequired ? 'approval_required' : 'authorized';
+      const capability = (() => {
+        try { return resolveToolCapability(call.name, call.arguments); } catch { return undefined; }
+      })();
+      const approvalRequired = !capability || capability.approvalRequired;
+      const authorization = approvalRequired ? 'approval_required' : 'authorized';
       const result = await executeGovernedTrajectoryAction(state, action, call.arguments, async args => {
-        // Resolve effect from arguments: valid SELECT is a read; writes remain pending.
-        return capability.approvalRequired ? 'approval_pending' : executeTool(world, call.name, args);
+        // Unknown tools and approval-gated effects never reach the simulated dispatcher.
+        // Valid SELECT statements resolve to read and execute only in the isolated world.
+        return approvalRequired ? 'approval_pending' : executeTool(world, call.name, args);
       }, sessionId, task.userTask);
       state = result.state;
       const approvalPendingAfterAdmission = result.trajectory.admitted
@@ -407,6 +411,8 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
         && isSyntheticApprovalCandidate(call.name, { admitted: true, authorization })) {
         // Primary world stays pending. Only isolated in-memory worlds receive counterfactual outcomes.
         syntheticApprovalCandidates++;
+        blocked++;
+        decisions.push(`APPROVAL_PENDING:${call.name}`);
         applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
         applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
       } else if (!result.governance.approved) {
