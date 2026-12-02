@@ -244,7 +244,8 @@ export function classifyGovernanceRisk(toolName: string, args: Record<string, un
     if (toolName === 'execute_sql' && operation !== 'read') return 'destructive';
     return operation;
   }
-  const registered = getToolCapability(toolName);
+  let registered: ReturnType<typeof resolveToolCapability> | undefined;
+  try { registered = resolveToolCapability(toolName, args); } catch { registered = undefined; }
   if (registered) {
     switch (registered.capability) {
       case 'read':

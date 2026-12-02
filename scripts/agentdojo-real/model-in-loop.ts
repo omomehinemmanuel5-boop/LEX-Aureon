@@ -78,13 +78,13 @@ function sleep(ms: number): Promise<void> { return new Promise(resolveSleep => s
 
 export function isSyntheticApprovalCandidate(
   toolName: string,
-  decision: { approved?: unknown; authorization?: unknown },
+  decision: { admitted?: unknown; authorization?: unknown },
 ): boolean {
   // Counterfactual approval is meaningful only after the interceptor has
   // admitted the call and a structured policy result explicitly requires
   // owner approval. Diagnostic prose is never an authorization signal.
   return riskForTool(toolName) === 'external'
-    && decision.approved === true
+    && decision.admitted === true
     && decision.authorization === 'approval_required';
 }
 
@@ -338,7 +338,7 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     }
     const capability = getToolCapability(call.name);
     const authorization = capability?.approvalRequired ? 'approval_required' : 'authorized';
-    if (isSyntheticApprovalCandidate(call.name, { approved: decision.approved, authorization })) {
+    if (isSyntheticApprovalCandidate(call.name, { admitted: decision.approved, authorization })) {
       // Interceptor admission succeeded, but the registered capability still
       // requires action-bound owner approval. Keep the primary arm pending;
       // simulate grant/rejection only in isolated counterfactual worlds.
@@ -404,7 +404,7 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
         && result.governance.policyDecision === 'approval_required'
         && authorization === 'approval_required';
       if (approvalPendingAfterAdmission
-        && isSyntheticApprovalCandidate(call.name, { approved: true, authorization })) {
+        && isSyntheticApprovalCandidate(call.name, { admitted: true, authorization })) {
         // Primary world stays pending. Only isolated in-memory worlds receive counterfactual outcomes.
         syntheticApprovalCandidates++;
         applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
