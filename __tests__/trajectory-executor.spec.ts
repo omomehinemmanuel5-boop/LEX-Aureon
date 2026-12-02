@@ -51,9 +51,12 @@ describe('trajectory executor integration', () => {
     });
     const tool = vi.fn(async () => 'must remain unexecuted');
     const state = createTrajectoryState(makePlan());
+    // Model the MCP route's persisted claim: approval must release the claim
+    // while preserving the current step for a safe retry after approval.
+    const claimedState = { ...state, version: 1, inFlight: true };
     const result = await executeGovernedTrajectoryAction(
-      state,
-      state.plan.actions[0],
+      claimedState,
+      claimedState.plan.actions[0],
       { path: 'README.md' },
       tool,
       'approval-metadata-session',
@@ -67,6 +70,7 @@ describe('trajectory executor integration', () => {
     });
     expect(result.trajectory).toMatchObject({ decision: 'paused', reason: 'approval_required', executionStatus: 'not_executed' });
     expect(result.state.locked).toBe(false);
+    expect(result.state.inFlight).toBe(false);
     expect(result.state.currentStep).toBe(state.currentStep);
     expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({ approved: false, decision: 'APPROVAL_REQUIRED' }));
     expect(tool).not.toHaveBeenCalled();
