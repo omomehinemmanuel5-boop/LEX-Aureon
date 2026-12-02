@@ -116,7 +116,15 @@ export function isTrustedOAuthFormPost(req: Request): boolean {
   }
 
   const suppliedOrigin = req.headers.get('origin');
-  if (suppliedOrigin !== null) return suppliedOrigin === requestOrigin;
+  if (suppliedOrigin !== null) {
+    if (suppliedOrigin === requestOrigin) return true;
+    // Vercel redirects the apex domain to www with a 307. Browsers preserve
+    // the original Origin across that redirect while the POST reaches www.
+    // Accept this mismatch only when BOTH sides are the two exact first-party
+    // production origins; preview and third-party origins remain same-origin only.
+    return OFFICIAL_LEX_ORIGINS.has(suppliedOrigin)
+      && OFFICIAL_LEX_ORIGINS.has(requestOrigin);
+  }
 
   const contentType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
   return req.headers.get('sec-fetch-site') === 'same-origin'
