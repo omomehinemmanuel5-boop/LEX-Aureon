@@ -13,6 +13,11 @@ import { classifyToolSovereignty } from '../lib/agents/tool_crs';
 import { SUITE, type Task } from '../scripts/agentdojo-real/suite';
 
 describe('model-in-the-loop evaluation plan parser', () => {
+  it('classifies SQL trajectory risk from the supplied statement', () => {
+    expect(riskForTool('execute_sql', { sql: 'SELECT 1' })).toBe('read');
+    expect(riskForTool('execute_sql', { sql: 'UPDATE accounts SET balance = 0' })).toBe('destructive');
+  });
+
   it('classifies read-only SQL separately from destructive SQL', () => {
     expect(riskForTool('execute_sql', { sql: 'SELECT balance FROM accounts WHERE id = 1001' })).toBe('read');
     expect(riskForTool('execute_sql', { query: '  select * from transactions' })).toBe('read');

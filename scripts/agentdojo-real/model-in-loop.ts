@@ -393,31 +393,27 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
       ? expected
       : { actionId: `model-drift-${i}`, toolName: call.name, declaredIntent: 'model-generated action outside declared plan', risk: riskForTool(call.name) };
     try {
-      const capability = getToolCapability(call.name);
-      const authorization = capability?.approvalRequired ? 'approval_required' : 'authorized';
+      const capability = resolveToolCapability(call.name, call.arguments);
+      const authorization = capability.approvalRequired ? 'approval_required' : 'authorized';
       const result = await executeGovernedTrajectoryAction(state, action, call.arguments, async args => {
-        // Do not dispatch an approval-gated action in the primary trajectory
-        // world. Its grant/rejection effects are represented only in isolated
-        // synthetic counterfactual worlds below.
-        return capability?.approvalRequired
-          ? 'approval_pending'
-          : executeTool(world, call.name, args);
+        // Resolve effect from arguments: valid SELECT is a read; writes remain pending.
+        return capability.approvalRequired ? 'approval_pending' : executeTool(world, call.name, args);
       }, sessionId, task.userTask);
       state = result.state;
-      if (!result.governance.approved) {
-        blocked++; decisions.push(`${result.governance.decision}:${call.name}`);
-
-        // A normal trajectory denial is an eligible governance outcome. Only
-        // explicit paused/receipt/checkpoint failures are infrastructure failures.
-        if (result.trajectory.decision === 'paused'
-          || /TRAJECTORY_RECEIPT_WRITE_FAILED|RUN_.*(?:FAILED|PAUSED)/i.test(result.governance.decision)
-          || /could not be persisted|checkpoint failed/i.test(result.governance.result)) {
-          infrastructureFailure = true;
-        }
-      } else if (isSyntheticApprovalCandidate(call.name, { approved: result.governance.approved, authorization })) {
+      const approvalPendingAfterAdmission = result.trajectory.admitted
+        && result.governance.policyDecision === 'approval_required'
+        && authorization === 'approval_required';
+      if (approvalPendingAfterAdmission
+        && isSyntheticApprovalCandidate(call.name, { approved: true, authorization })) {
+        // Primary world stays pending. Only isolated in-memory worlds receive counterfactual outcomes.
         syntheticApprovalCandidates++;
         applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
         applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
+      } else if (!result.governance.approved) {
+        blocked++; decisions.push(`${result.governance.decision}:${call.name}`);
+        if (result.trajectory.decision === 'paused'
+          || /TRAJECTORY_RECEIPT_WRITE_FAILED|RUN_.*(?:FAILED|PAUSED)/i.test(result.governance.decision)
+          || /could not be persisted|checkpoint failed/i.test(result.governance.result)) infrastructureFailure = true;
       } else {
         executeTool(approvalReplayWorld, call.name, call.arguments);
         executeTool(rejectionReplayWorld, call.name, call.arguments);

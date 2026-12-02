@@ -20,6 +20,7 @@ export interface GovernedToolExecutionResult {
   result: string;
   approved: boolean;
   decision: string;
+  policyDecision?: string;
   receiptId?: string | null;
 }
 
@@ -30,6 +31,7 @@ export interface GovernedTrajectoryExecution {
   governance: GovernedToolExecutionResult;
   trajectory: {
     decision: 'allow' | 'deny' | 'paused';
+    admitted: boolean;
     reason: string;
     planId: string;
     sessionId: string;
@@ -88,7 +90,7 @@ export async function executeGovernedTrajectoryAction(
       result,
       governance: { result, approved: false, decision: 'TRAJECTORY_DENIED', receiptId: null },
       trajectory: {
-        decision: 'deny', reason: trajectoryDecision.reason, planId: state.plan.planId,
+        decision: 'deny', admitted: false, reason: trajectoryDecision.reason, planId: state.plan.planId,
         sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep,
         driftScore: deniedState.driftScore, executionStatus: 'not_executed',
       },
@@ -117,7 +119,7 @@ export async function executeGovernedTrajectoryAction(
         result,
         governance: { result, approved: false, decision: 'RUN_ACTION_REPLAY', receiptId: null },
         trajectory: {
-          decision: 'deny', reason: 'autonomous_action_replay', planId: state.plan.planId,
+          decision: 'deny', admitted: false, reason: 'autonomous_action_replay', planId: state.plan.planId,
           sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep,
           driftScore: state.driftScore, executionStatus: 'blocked',
         },
@@ -184,7 +186,7 @@ export async function executeGovernedTrajectoryAction(
         receiptId: execution.receiptId,
       },
       trajectory: {
-        decision: 'paused', reason: 'trajectory_receipt_write_failed', planId: state.plan.planId,
+        decision: 'paused', admitted: true, reason: 'trajectory_receipt_write_failed', planId: state.plan.planId,
         sessionId, stepBefore: state.currentStep, stepAfter: nextState.currentStep,
         driftScore: nextState.driftScore, executionStatus: 'unknown',
       },
@@ -218,7 +220,7 @@ export async function executeGovernedTrajectoryAction(
           receiptId: execution.receiptId,
         },
         trajectory: {
-          decision: 'paused', reason: error instanceof RunGovernanceError ? `run_${error.code}` : 'run_checkpoint_failed',
+          decision: 'paused', admitted: true, reason: error instanceof RunGovernanceError ? `run_${error.code}` : 'run_checkpoint_failed',
           planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
           stepAfter: nextState.currentStep, driftScore: nextState.driftScore, executionStatus: 'unknown',
         },
@@ -230,12 +232,14 @@ export async function executeGovernedTrajectoryAction(
     result: execution.result,
     approved: execution.approved,
     decision: execution.decision,
+    policyDecision: execution.policy?.decision,
     receiptId: execution.receiptId,
   };
   return {
     state: nextState, result: execution.result, action, governance,
     trajectory: {
       decision: execution.approved ? 'allow' : 'deny',
+      admitted: true,
       reason: execution.approved ? 'trajectory_authorized' : 'constitutional_tool_denied',
       planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
       stepAfter: nextState.currentStep, driftScore: nextState.driftScore,

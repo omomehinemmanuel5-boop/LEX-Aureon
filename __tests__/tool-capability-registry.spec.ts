@@ -37,11 +37,15 @@ describe('Lex reference monitor capability registry', () => {
     expect(getToolCapability('clear_trajectory_plan')).toMatchObject({
       capability: 'write', approvalRequired: true, reversible: false, source: 'mcp',
     });
-    // Governance analysis is non-effectful; the hypothetical target action is governed separately.
-    expect(getToolCapability('run_governance')?.capability).toBe('read');
-    expect(getToolCapability('run_governance')?.approvalRequired).toBe(false);
-    expect(getToolCapability('run_governance')?.reversible).toBe(true);
-    expect(getToolCapability('run_governance')?.bootstrapAllowed).toBe(true);
+    // Default execute mode persists state; only explicit simulation is read-only.
+    expect(getToolCapability('run_governance')).toMatchObject({
+      capability: 'write', approvalRequired: true, reversible: false, bootstrapAllowed: true,
+    });
+    expect(resolveToolCapability('run_governance', {}).capability).toBe('write');
+    expect(resolveToolCapability('run_governance', { governance_mode: 'execute' }).approvalRequired).toBe(true);
+    expect(resolveToolCapability('run_governance', { governance_mode: 'simulate' })).toMatchObject({
+      capability: 'read', approvalRequired: false, reversible: true,
+    });
     expect(getToolCapability('write_file')?.approvalRequired).toBe(true);
     expect(getToolCapability('narrate_origin')?.capability).toBe('read');
   });
