@@ -74,6 +74,22 @@ describe('OAuth form origin validation', () => {
     expect(isTrustedOAuthFormPost(req)).toBe(true);
   });
 
+  it('accepts the official apex Origin preserved across Vercel 307 redirect to www', () => {
+    const req = new Request('https://www.lexaureon.com/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: 'https://lexaureon.com', 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(true);
+  });
+
+  it('does not accept a production Origin when the POST target is a preview deployment', () => {
+    const req = new Request(preview + '/oauth/authorize', {
+      method: 'POST',
+      headers: { origin: 'https://lexaureon.com', 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedOAuthFormPost(req)).toBe(false);
+  });
+
   it.each([
     'https://evil.example',
     'https://lexaureonfrontendx-evil.vercel.app',
