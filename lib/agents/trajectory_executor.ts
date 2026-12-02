@@ -31,7 +31,7 @@ export interface GovernedTrajectoryExecution {
   governance: GovernedToolExecutionResult;
   trajectory: {
     decision: 'allow' | 'deny' | 'paused';
-    admitted: boolean;
+    admitted?: boolean;
     reason: string;
     planId: string;
     sessionId: string;
