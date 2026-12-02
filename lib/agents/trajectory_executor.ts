@@ -167,7 +167,10 @@ export async function executeGovernedTrajectoryAction(
   // their existing completion/checkpoint lifecycle until their pause protocol
   // is extended separately.
   const nextState = approvalRequired && !runContext
-    ? state
+    // The MCP route persists active states with compareAndSetTrajectoryState.
+    // Release the claim without advancing the step so the exact action can be
+    // retried after its action-bound approval is consumed.
+    ? { ...state, inFlight: false }
     : reconcileTrajectoryOutcome(state, outcome);
 
   try {
