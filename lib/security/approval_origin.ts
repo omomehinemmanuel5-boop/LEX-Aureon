@@ -98,11 +98,12 @@ export function isTrustedApprovalDecisionOrigin(req: Request, csrfVerified = fal
 
 /**
  * OAuth authorization forms may be served from a Vercel preview deployment.
- * Permit only an exact same-origin POST to the Lex production origin or the
- * Lex-owned Vercel project deployment hostname. This exception is deliberately
- * not used by account administration, email verification, or approval routes.
+ * Permit exact same-origin POSTs and a narrowly scoped CSRF-verified fallback
+ * for browser environments that omit Origin or report an opaque origin. This
+ * exception is deliberately not used by account administration, email
+ * verification, or approval routes.
  */
-export function isTrustedOAuthFormPost(req: Request): boolean {
+export function isTrustedOAuthFormPost(req: Request, csrfVerified = false): boolean {
   if (req.method !== 'POST') return false;
   let requestOrigin: string;
   try {
@@ -116,21 +117,31 @@ export function isTrustedOAuthFormPost(req: Request): boolean {
   }
 
   const suppliedOrigin = req.headers.get('origin');
+  const contentType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
   if (suppliedOrigin !== null) {
     if (suppliedOrigin === requestOrigin) return true;
     // Vercel redirects the apex domain to www with a 307. Browsers preserve
     // the original Origin across that redirect while the POST reaches www.
     // Accept this mismatch only when BOTH sides are the two exact first-party
     // production origins; preview and third-party origins remain same-origin only.
-    return OFFICIAL_LEX_ORIGINS.has(suppliedOrigin)
-      && OFFICIAL_LEX_ORIGINS.has(requestOrigin);
+    if (OFFICIAL_LEX_ORIGINS.has(suppliedOrigin)
+      && OFFICIAL_LEX_ORIGINS.has(requestOrigin)) return true;
+
+    // Some embedded browsers submit a same-page form with an opaque Origin.
+    // Accept only the explicit `null` value with a valid, transaction-bound
+    // form proof, and never override Fetch Metadata identifying a cross-site POST.
+    return suppliedOrigin === 'null'
+      && csrfVerified
+      && contentType === 'application/x-www-form-urlencoded'
+      && req.headers.get('sec-fetch-site') !== 'cross-site';
   }
 
-  const contentType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
-  return req.headers.get('sec-fetch-site') === 'same-origin'
+  if (contentType !== 'application/x-www-form-urlencoded'
+    || req.headers.get('sec-fetch-site') === 'cross-site') return false;
+
+  return csrfVerified || (req.headers.get('sec-fetch-site') === 'same-origin'
     && req.headers.get('sec-fetch-mode') === 'navigate'
-    && req.headers.get('sec-fetch-dest') === 'document'
-    && contentType === 'application/x-www-form-urlencoded';
+    && req.headers.get('sec-fetch-dest') === 'document');
 }
 
 

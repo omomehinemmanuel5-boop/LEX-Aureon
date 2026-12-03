@@ -7,6 +7,7 @@ import {
 } from '@/lib/auth_accounts';
 import { getClientIp } from '@/lib/rate_limit';
 import { isTrustedOAuthFormPost } from '@/lib/security/approval_origin';
+import { createOAuthCsrfToken, oauthCsrfCookieName, verifyOAuthCsrfToken } from '@/lib/oauth_csrf';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -75,23 +76,42 @@ export async function GET(req: Request) {
   }
 
   const formFields = hiddenFields(fields);
-  return html(`<h1>Connect Lex Aureon</h1>
+  const csrfToken = createOAuthCsrfToken();
+  const csrfCookieName = oauthCsrfCookieName(fields);
+  const response = html(`<h1>Connect Lex Aureon</h1>
     <p>Authorize this MCP connection with an existing Lex API key from your Lex dashboard. No Lex website username or password is required.</p>
     <form method="post" autocomplete="off">
       <input type="hidden" name="action" value="authorize_api_key">${formFields}
+      <input type="hidden" name="csrf_token" value="${csrfToken}">
       <label>Lex API key</label>
       <input name="api_key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256" required>
       <button type="submit">Authorize connection</button>
     </form>
     <small>Your key is validated by Lex and is not returned to ChatGPT. The connection inherits the key's existing tenant and permissions. Operator and private-test privileges are never granted by this flow.</small>`);
+  response.headers.append('Set-Cookie', `${csrfCookieName}=${csrfToken}; Max-Age=600; Path=/; HttpOnly; Secure; SameSite=Strict`);
+  return response;
 
 }
 
 export async function POST(req: Request) {
-  if (!isTrustedOAuthFormPost(req)) return html('<h1>Request not accepted</h1><p>The request origin was not accepted.</p>', 403);
+  // Reject an explicit foreign Origin before parsing the body. Origin-less or
+  // opaque-origin browser posts are checked below using the form's CSRF proof.
+  const suppliedOrigin = req.headers.get('origin');
+  if (suppliedOrigin !== null && suppliedOrigin !== 'null' && !isTrustedOAuthFormPost(req)) {
+    return html('<h1>Request not accepted</h1><p>The request origin was not accepted.</p>', 403);
+  }
   const form = await req.formData().catch(() => null);
   if (!form) return html('<h1>Invalid request</h1>', 400);
   const fields = readAuthorizationFields(form);
+  const csrfCookieName = oauthCsrfCookieName(fields);
+  const csrfVerified = verifyOAuthCsrfToken({
+    token: String(form.get('csrf_token') ?? ''),
+    cookieHeader: req.headers.get('cookie'),
+    cookieName: csrfCookieName,
+  });
+  if (!isTrustedOAuthFormPost(req, csrfVerified)) {
+    return html('<h1>Request not accepted</h1><p>The request origin was not accepted.</p>', 403);
+  }
   const action = String(form.get('action') ?? '');
   if (!validAuthorizationRequest(fields, 'S256') || !await isRegisteredRedirectUri(fields.clientId, fields.redirectUri)) return html('<h1>Invalid authorization request</h1>', 400);
 
@@ -130,7 +150,9 @@ export async function POST(req: Request) {
     callback.searchParams.set('code', result.code);
     callback.searchParams.set('state', fields.state);
     callback.searchParams.set('iss', MCP_ISSUER);
-    return NextResponse.redirect(callback, 302);
+    const response = NextResponse.redirect(callback, 302);
+    response.headers.append('Set-Cookie', `${csrfCookieName}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict`);
+    return response;
   } catch {
     return html('<h1>Connection unavailable</h1><p>Lex could not complete authorization. No connection was authorized. Please try again later.</p>', 503);
   }

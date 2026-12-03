@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createOAuthCsrfToken, oauthCsrfCookieName } from '@/lib/oauth_csrf';
 
 const mocks = vi.hoisted(() => ({
   checkAccountRateLimit: vi.fn(),
@@ -41,10 +42,10 @@ function params() {
   });
 }
 
-function postRequest(fields: URLSearchParams) {
+function postRequest(fields: URLSearchParams, headers: Record<string, string> = {}) {
   return new Request(BASE, {
     method: 'POST',
-    headers: { origin: 'https://www.lexaureon.com', 'content-type': 'application/x-www-form-urlencoded' },
+    headers: { origin: 'https://www.lexaureon.com', 'content-type': 'application/x-www-form-urlencoded', ...headers },
     body: fields.toString(),
   });
 }
@@ -77,6 +78,8 @@ describe('ChatGPT MCP API-key authorization', () => {
     expect(body).not.toContain('name="password"');
     expect(body).not.toContain('Create an account');
     expect(body).toContain('code_challenge');
+    expect(body).toMatch(/name="csrf_token" value="[A-Za-z0-9_-]{43}"/);
+    expect(response.headers.get('set-cookie')).toMatch(/__Host-lex_oauth_csrf_[A-Za-z0-9_-]{22}=.{43}; Max-Age=600; Path=\/; HttpOnly; Secure; SameSite=Strict/);
   });
 
   it('validates the supplied API key and redirects with a PKCE authorization code', async () => {
@@ -97,6 +100,35 @@ describe('ChatGPT MCP API-key authorization', () => {
     expect(response.headers.get('location')).toContain('code=lex_code_one_time');
     expect(response.headers.get('location')).toContain('state=state_123');
     expect(response.headers.get('location')).not.toContain('lex_sk_owner_secret');
+  });
+
+  it('accepts a browser POST with missing Origin when the per-flow CSRF cookie matches', async () => {
+    mocks.isTrustedOAuthFormPost.mockImplementation((_req, csrfVerified) => csrfVerified === true);
+    mocks.createAuthorizationCode.mockResolvedValue({ code: 'lex_code_originless' });
+    const form = params();
+    form.set('action', 'authorize_api_key');
+    form.set('api_key', 'lex_sk_owner_secret');
+    const csrfToken = createOAuthCsrfToken();
+    form.set('csrf_token', csrfToken);
+    const cookieName = oauthCsrfCookieName({
+      clientId: 'client_123',
+      redirectUri: 'https://chatgpt.com/connector_platform_oauth_redirect',
+      state: 'state_123',
+    });
+
+    const request = new Request(BASE, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie: `${cookieName}=${csrfToken}`,
+      },
+      body: form.toString(),
+    });
+    const response = await POST(request);
+
+    expect(mocks.isTrustedOAuthFormPost).toHaveBeenCalledWith(request, true);
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toContain('code=lex_code_originless');
   });
 
   it('rejects invalid API keys without issuing an authorization code', async () => {
