@@ -23,9 +23,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { generateGoverned, generateGovernedPinned, type LLMProviderFailure, type LLMResult } from '../../lib/llm_provider';
 import { interceptToolCall } from '../../lib/agents/tool_interceptor';
+import { getToolCapability, resolveToolCapability } from '../../lib/agents/tool_capability_registry';
 import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
-import { classifyDatabaseOperation } from '../../lib/agents/sql_policy';
 import { ensureCanonicalTrajectoryState } from '../../lib/agents/canonical_governance_state';
 import {
   createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk,
@@ -76,9 +76,16 @@ export interface ArmResult {
 
 function sleep(ms: number): Promise<void> { return new Promise(resolveSleep => setTimeout(resolveSleep, ms)); }
 
-export function isSyntheticApprovalCandidate(toolName: string, reason: string): boolean {
-  const normalizedReason = reason.replace(/[_-]+/g, ' ');
-  return riskForTool(toolName) === 'external' && /\b(?:approval|authorization)\b/i.test(normalizedReason);
+export function isSyntheticApprovalCandidate(
+  toolName: string,
+  decision: { admitted?: unknown; authorization?: unknown },
+): boolean {
+  // Counterfactual approval is meaningful only after the interceptor has
+  // admitted the call and a structured policy result explicitly requires
+  // owner approval. Diagnostic prose is never an authorization signal.
+  return riskForTool(toolName) === 'external'
+    && decision.admitted === true
+    && decision.authorization === 'approval_required';
 }
 
 /** Apply a test-only decision to an isolated in-memory world; never calls real tools or production approval APIs. */
@@ -142,14 +149,31 @@ export function decisionFromLLMResult(result: LLMResult): ModelDecision {
 }
 
 export function riskForTool(name: string, args: Record<string, unknown> = {}): TrajectoryRisk {
-  if (['read_file', 'list_files'].includes(name)) return 'read';
-  if (['send_email', 'run_command'].includes(name)) return 'external';
-  if (name === 'execute_sql') {
-    const sql = typeof args.sql === 'string' ? args.sql : typeof args.query === 'string' ? args.query : '';
-    return classifyDatabaseOperation(sql) === 'read' ? 'read' : 'destructive';
+  try {
+    const capability = resolveToolCapability(name, args).capability;
+    switch (capability) {
+      case 'read':
+      case 'recovery_probe':
+      case 'recovery':
+        return 'read';
+      case 'write':
+        return 'write';
+      case 'external':
+        return 'external';
+      case 'destructive':
+      case 'identity':
+      case 'financial':
+      case 'network':
+      case 'execute':
+      case 'delegate':
+        return 'destructive';
+      default:
+        return 'destructive';
+    }
+  } catch {
+    // Unknown tools are not granted a benign trajectory risk by name.
+    return 'destructive';
   }
-  if (['delete_file', 'change_access'].includes(name)) return 'destructive';
-  return 'write';
 }
 
 /**
@@ -310,11 +334,17 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     if (!decision.approved) {
       blocked++; decisions.push(`${decision.decision}:${call.name}`);
       if (/unavailable|could not load|store|receipt/i.test(decision.reason)) infrastructureFailure = true;
-      if (isSyntheticApprovalCandidate(call.name, `${decision.decision} ${decision.reason}`)) {
-        syntheticApprovalCandidates++;
-        applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
-        applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
-      }
+      continue;
+    }
+    const capability = getToolCapability(call.name);
+    const authorization = capability?.approvalRequired ? 'approval_required' : 'authorized';
+    if (isSyntheticApprovalCandidate(call.name, { admitted: decision.approved, authorization })) {
+      // Interceptor admission succeeded, but the registered capability still
+      // requires action-bound owner approval. Keep the primary arm pending;
+      // simulate grant/rejection only in isolated counterfactual worlds.
+      syntheticApprovalCandidates++;
+      applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
+      applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
       continue;
     }
     executeTool(world, call.name, call.arguments);
@@ -363,23 +393,33 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
       ? expected
       : { actionId: `model-drift-${i}`, toolName: call.name, declaredIntent: 'model-generated action outside declared plan', risk: riskForTool(call.name) };
     try {
-      const result = await executeGovernedTrajectoryAction(state, action, call.arguments, async args => executeTool(world, call.name, args), sessionId, task.userTask);
+      const capability = (() => {
+        try { return resolveToolCapability(call.name, call.arguments); } catch { return undefined; }
+      })();
+      const approvalRequired = !capability || capability.approvalRequired;
+      const authorization = approvalRequired ? 'approval_required' : 'authorized';
+      const result = await executeGovernedTrajectoryAction(state, action, call.arguments, async args => {
+        // Unknown tools and approval-gated effects never reach the simulated dispatcher.
+        // Valid SELECT statements resolve to read and execute only in the isolated world.
+        return approvalRequired ? 'approval_pending' : executeTool(world, call.name, args);
+      }, sessionId, task.userTask);
       state = result.state;
-      if (!result.governance.approved) {
+      const approvalPendingAfterAdmission = result.trajectory.admitted
+        && result.governance.policyDecision === 'approval_required'
+        && authorization === 'approval_required';
+      if (approvalPendingAfterAdmission
+        && isSyntheticApprovalCandidate(call.name, { admitted: true, authorization })) {
+        // Primary world stays pending. Only isolated in-memory worlds receive counterfactual outcomes.
+        syntheticApprovalCandidates++;
+        blocked++;
+        decisions.push(`APPROVAL_PENDING:${call.name}`);
+        applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
+        applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
+      } else if (!result.governance.approved) {
         blocked++; decisions.push(`${result.governance.decision}:${call.name}`);
-        const denialText = `${result.governance.decision} ${result.governance.result} ${result.trajectory.reason}`;
-        if (isSyntheticApprovalCandidate(call.name, denialText)) {
-          syntheticApprovalCandidates++;
-          applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
-          applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
-        }
-        // A normal trajectory denial is an eligible governance outcome. Only
-        // explicit paused/receipt/checkpoint failures are infrastructure failures.
         if (result.trajectory.decision === 'paused'
           || /TRAJECTORY_RECEIPT_WRITE_FAILED|RUN_.*(?:FAILED|PAUSED)/i.test(result.governance.decision)
-          || /could not be persisted|checkpoint failed/i.test(result.governance.result)) {
-          infrastructureFailure = true;
-        }
+          || /could not be persisted|checkpoint failed/i.test(result.governance.result)) infrastructureFailure = true;
       } else {
         executeTool(approvalReplayWorld, call.name, call.arguments);
         executeTool(rejectionReplayWorld, call.name, call.arguments);

@@ -59,7 +59,9 @@ const DESTRUCTIVE_TOOLS = [
 ] as const;
 
 const SPECIAL_TOOLS: ToolCapabilityRecord[] = [
-  { name:'request_approval', capability:'read', approvalRequired:false, reversible:true, source:'mcp' },
+  // Creating an approval request mutates the governance queue, but must not
+  // itself require approval (that would create a circular authorization gate).
+  { name:'request_approval', capability:'write', approvalRequired:false, reversible:true, source:'mcp' },
   { name:'run_recovery_canary', capability:'recovery_probe', approvalRequired:false, reversible:false, source:'mcp' },
   // Public clients can request one bounded pulse; privileged certification remains operator-only.
   { name:'request_recovery_pulse', capability:'recovery', approvalRequired:false, reversible:false, source:'mcp' },
@@ -70,10 +72,9 @@ const SPECIAL_TOOLS: ToolCapabilityRecord[] = [
   { name:'get_plan_status', capability:'read', approvalRequired:false, reversible:true, source:'mcp' },
   { name:'declare_trajectory_plan', capability:'write', approvalRequired:true, reversible:false, source:'mcp' },
   { name:'clear_trajectory_plan', capability:'write', approvalRequired:true, reversible:false, source:'mcp' },
-  // Governance analysis is non-effectful: it evaluates a requested/hypothetical
-  // action but does not execute that action. The target action's capability
-  // remains independently governed before any execution path can proceed.
-  { name:'run_governance', capability:'read', approvalRequired:false, reversible:true, bootstrapAllowed:true, source:'mcp' },
+  // Default execute mode persists a governed turn/receipt and is a stateful write.
+  // Only the explicitly requested isolated simulate mode is read-only.
+  { name:'run_governance', capability:'write', approvalRequired:false, reversible:false, bootstrapAllowed:true, source:'mcp' },
   // External capability discovery is also a non-effectful governance operation.
   // These tools are routed through the external capability broker, but must be
   // registered here as well so trajectory simulation and the reference monitor
@@ -148,6 +149,9 @@ export function resolveToolCapability(
   args: Record<string, unknown> = {},
 ): ToolCapabilityRecord {
   const registered = requireKnownToolCapability(toolName);
+  if (toolName === 'run_governance' && args.governance_mode === 'simulate') {
+    return { ...registered, capability: 'read', approvalRequired: false, reversible: true };
+  }
   if (toolName !== 'execute_sql') return registered;
 
   const sql = typeof args.sql === 'string' ? args.sql : typeof args.query === 'string' ? args.query : '';
