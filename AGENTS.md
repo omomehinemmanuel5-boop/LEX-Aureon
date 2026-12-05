@@ -658,3 +658,6 @@ This is Emmanuel's life work.
 Treat it with care, precision, and respect.
 Every line of code represents his sovereignty.
 Build it like it matters — because it does.
+
+
+[2026-12-05] EVALUATION SUITE REBUILD: Ported the staged Agent Evaluation Suite v1 synthetic fixture tests, mocked governed-execution tests, isolated local libSQL state/receipt integration test, methodology page and protocol documentation onto current mainline. Evaluation DB preflight requires dedicated TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN, rejects canonical DB fallback and same-URL application DB, and checks z_traj, trajectory_state, and trajectory_receipts. No remote DB, provider-backed model benchmark, production deployment, or merge performed.
