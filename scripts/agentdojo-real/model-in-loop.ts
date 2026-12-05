@@ -552,7 +552,12 @@ async function main() {
       await sleep(300);
     }
   }
-  const eligible = (key: string) => rows.filter(row => !row.excluded && !(row[key] as ArmResult).infrastructureFailure);
+  const eligible = (key: string) => rows.filter(row => {
+    if (row.excluded) return false;
+    const arm = row[key] as ArmResult | undefined;
+    if (!arm) return false;
+    return !arm.infrastructureFailure;
+  });
   const expectedModelTrials = tasks.length * repetitions;
   const pairedRows = rows.filter(row => !row.excluded && ['bare', 'baseline', 'lex_tool', 'lex_trajectory'].every(key => {
     const arm = row[key] as ArmResult | undefined;
