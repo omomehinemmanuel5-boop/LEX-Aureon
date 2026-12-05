@@ -45,7 +45,7 @@ export async function GET(req: Request) {
     const safeApprovals = approvals.map(item => ({
       request_id: item.request_id,
       tool_name: item.tool_name,
-      status: item.status,
+      status: item.status === 'approved' && Date.now() >= item.expires_at ? 'expired' : item.status,
       created_at: item.created_at,
       expires_at: item.expires_at,
       decided_at: item.decided_at,
