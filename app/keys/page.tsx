@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/app/context/AuthContext';
 import AuthModal from '@/components/AuthModal';
 import Link from 'next/link';
+import BitcoinUpgradeModal from '@/components/BitcoinUpgradeModal';
 
 interface KeyRecord {
   id: string; name: string; key_preview: string; plan: string;
@@ -19,6 +20,7 @@ const panel = 'keys-panel rounded-2xl border border-white/[0.09] bg-[#11131b] sh
 export default function KeysPage() {
   const { user } = useAuth();
   const [showAuth, setShowAuth] = useState(false);
+  const [showUpgrade, setShowUpgrade] = useState(false);
   const [name, setName] = useState('');
   const [keys, setKeys] = useState<KeyRecord[]>([]);
   const [tenantId, setTenantId] = useState('');
@@ -148,6 +150,21 @@ export default function KeysPage() {
           </section>
         ) : (
           <>
+            <section className={panel + ' mb-5 p-5 sm:mb-6 sm:p-6'}>
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Plan &amp; billing</p>
+                  <h2 className="mt-2 text-xl font-semibold text-white">Explorer <span className="text-sm font-normal text-slate-400">· Free workspace</span></h2>
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Start with tenant-bound API credentials and core runtime governance. Upgrade to Sovereign for the expanded developer offering. Crypto payments are reviewed and verified before any paid access is granted.</p>
+                </div>
+                <div className="w-full shrink-0 rounded-2xl border border-[#c9a84c]/25 bg-[#c9a84c]/[0.06] p-4 md:max-w-xs">
+                  <div className="flex items-baseline justify-between gap-3"><span className="font-semibold text-white">Sovereign</span><span className="text-xl font-semibold text-[#e8c96d]">$29<span className="text-xs font-normal text-slate-400"> / month</span></span></div>
+                  <p className="mt-1 text-xs leading-5 text-slate-400">Crypto payment · monthly equivalent · no automatic recurring charge</p>
+                  <button onClick={() => setShowUpgrade(true)} className="mt-4 min-h-11 w-full rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">Upgrade with crypto →</button>
+                </div>
+              </div>
+            </section>
+
             <section className="mb-5 grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)] sm:mb-6">
               <div className={panel + ' p-5 sm:p-6'}>
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -232,6 +249,7 @@ export default function KeysPage() {
         <footer className="mt-10 flex flex-col gap-2 border-t border-white/[0.07] pt-5 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between"><span>Lex Aureon · Constitutional AI Governance</span><span>Identity · Tenant · Governance · Audit</span></footer>
       </div>
       {showAuth && <AuthModal onClose={() => setShowAuth(false)} />}
+      {showUpgrade && <BitcoinUpgradeModal onClose={() => setShowUpgrade(false)} />}
     </main>
   );
 }
