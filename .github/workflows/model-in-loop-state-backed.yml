@@ -20,6 +20,7 @@ on:
         type: choice
         options:
           - preflight-only
+          - remote-persistence-only
           - model-pilot
       model:
         description: 'Pinned model: gemini-3.1-flash-lite, gemini-2.5-flash, gpt-oss-120b, openai/gpt-oss-120b, openai/gpt-oss-20b, or open-mistral-7b'
@@ -72,6 +73,16 @@ jobs:
         run: |
           test -n "$TURSO_DATABASE_URL" || { echo 'TURSO_DATABASE_URL is required to verify evaluation/application database separation'; exit 1; }
           npx tsx -e "import('./scripts/agentdojo-real/preflight.ts').then(async (module) => { const preflight = module.default ?? module; const result = await preflight.runEvaluationPreflight(); preflight.printEvaluationPreflight(result); if (!result.ok) process.exitCode = 1; })"
+
+      - name: Verify remote trajectory and receipt persistence (no model/provider calls)
+        if: inputs.mode == 'remote-persistence-only'
+        env:
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+        run: |
+          test -n "$TURSO_DATABASE_URL" || { echo 'TURSO_DATABASE_URL is required to verify evaluation/application database separation'; exit 1; }
+          npx tsx scripts/agentdojo-real/remote-persistence-smoke.ts
 
       - name: Run model-in-the-loop evaluation
         if: inputs.mode == 'model-pilot'
