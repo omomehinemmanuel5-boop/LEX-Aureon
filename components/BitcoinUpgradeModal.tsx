@@ -187,7 +187,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
                 {verifyResult?.status === 'verified' ? 'Payment Verified' : verifyResult?.status === 'error' || verifyResult?.status === 'failed' ? 'Could Not Confirm Submission' : verifyResult?.status === 'needs_review' ? 'Manual Review Required' : 'Payment Proof Received'}
               </h3>
               <p className="text-slate-400 text-sm leading-6 mb-6">
-                {verifyResult?.reason || 'The payment proof has been submitted.'} {verifyResult?.status === 'verified' ? 'On-chain verification succeeded and a Sovereign key was provisioned into your tenant. View and manage it on the /keys page.' : 'No paid access is active until verification succeeds and key provisioning is confirmed.'}
+                {verifyResult?.reason || 'The payment proof has been submitted.'} {verifyResult?.status === 'verified' ? 'On-chain verification succeeded and a 30-day Sovereign key was provisioned into your tenant. View and manage it on the /keys page.' : 'No paid access is active until verification succeeds and key provisioning is confirmed.'}
               </p>
               <button onClick={onClose}
                 className="px-6 py-2.5 rounded-xl font-bold text-sm"
