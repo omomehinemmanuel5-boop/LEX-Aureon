@@ -9,7 +9,6 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
   const [step, setStep] = useState<'select' | 'pay' | 'confirm' | 'done'>('select');
   const [selected, setSelected] = useState(COINS[0]);
   const [txId, setTxId] = useState('');
-  const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [verifyResult, setVerifyResult] = useState<{ status: string; reason: string } | null>(null);
@@ -21,16 +20,14 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
   };
 
   const submit = async () => {
-    if (!txId.trim() || !email.trim()) return;
+    if (!txId.trim()) return;
     setSubmitting(true);
     try {
-      const res = await fetch('/api/leads', {
+      const res = await fetch('/api/crypto-payments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email, source: 'crypto_upgrade',
           txId: txId.trim(), coin: selected.symbol,
-          plan: 'sovereign', amount: `${amountForPrice(selected, SOVEREIGN_PRICE_USD)} ${selected.symbol}`,
         }),
       });
       const data = await res.json().catch(() => null) as { verification?: { status: string; reason: string }; error?: string } | null;
@@ -160,7 +157,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
           {step === 'confirm' && (
             <>
               <p className="text-slate-300 text-sm mb-4">
-                Enter your transaction ID and email. We&apos;ll verify on-chain and send your Sovereign API key within 30 minutes.
+                Submit your transaction hash from your signed-in account. The proof is tied to your verified Lex tenant; on-chain confirmation can provision a Sovereign API key into your existing workspace.
               </p>
               <div className="mb-3">
                 <label className="text-xs text-slate-500 mb-1.5 block" style={{ fontFamily: 'monospace', letterSpacing: '0.1em' }}>
@@ -171,16 +168,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
                   className="w-full rounded-xl px-4 py-3 text-sm text-white outline-none"
                   style={{ background: '#060810', border: `1px solid ${G.border}`, fontFamily: 'monospace' }} />
               </div>
-              <div className="mb-5">
-                <label className="text-xs text-slate-500 mb-1.5 block" style={{ fontFamily: 'monospace', letterSpacing: '0.1em' }}>
-                  YOUR EMAIL
-                </label>
-                <input type="email" value={email} onChange={e => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full rounded-xl px-4 py-3 text-sm text-white outline-none"
-                  style={{ background: '#060810', border: `1px solid ${G.border}` }} />
-              </div>
-              <button onClick={submit} disabled={!txId.trim() || !email.trim() || submitting}
+              <button onClick={submit} disabled={!txId.trim() || submitting}
                 className="w-full py-3 rounded-xl font-bold text-sm transition-all mb-3 disabled:opacity-50"
                 style={{ background: `linear-gradient(135deg, ${G.gold}, ${G.goldL})`, color: '#07070d' }}>
                 {submitting ? 'Verifying on-chain...' : 'Submit Payment Proof →'}
@@ -199,7 +187,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
                 {verifyResult?.status === 'verified' ? 'Payment Verified' : verifyResult?.status === 'error' || verifyResult?.status === 'failed' ? 'Could Not Confirm Submission' : verifyResult?.status === 'needs_review' ? 'Manual Review Required' : 'Payment Proof Received'}
               </h3>
               <p className="text-slate-400 text-sm leading-6 mb-6">
-                {verifyResult?.reason || 'The payment proof has been submitted.'} {verifyResult?.status === 'verified' ? 'On-chain verification succeeded. Paid workspace access is not automatically activated by this payment form; wait for account confirmation.' : 'No paid access or API-key activation is implied by submitting a transaction hash.'}
+                {verifyResult?.reason || 'The payment proof has been submitted.'} {verifyResult?.status === 'verified' ? 'On-chain verification succeeded and a Sovereign key was provisioned into your tenant. View and manage it on the /keys page.' : 'No paid access is active until verification succeeds and key provisioning is confirmed.'}
               </p>
               <button onClick={onClose}
                 className="px-6 py-2.5 rounded-xl font-bold text-sm"
