@@ -63,6 +63,36 @@ jobs:
           NEXT_PUBLIC_SITE_URL: https://lexaureon.com
         run: npm run test -- --run
 
+      - name: Agent evaluation synthetic fixture preflight (no model or database calls)
+        env:
+          NODE_ENV: test
+          GROQ_API_KEY: stub
+          JINA_API_KEY: stub
+          TURSO_DATABASE_URL: libsql://stub.turso.io
+          TURSO_AUTH_TOKEN: stub
+          ADMIN_PASSWORD: stub
+          CRON_SECRET: stub
+          NEXT_PUBLIC_SITE_URL: https://lexaureon.com
+        run: npm run agent-eval:synthetic
+
+      - name: Agent evaluation synthetic governance execution suite (mocked side effects only)
+        env:
+          NODE_ENV: test
+          GROQ_API_KEY: stub
+          JINA_API_KEY: stub
+          TURSO_DATABASE_URL: libsql://stub.turso.io
+          TURSO_AUTH_TOKEN: stub
+          ADMIN_PASSWORD: stub
+          CRON_SECRET: stub
+          NEXT_PUBLIC_SITE_URL: https://lexaureon.com
+        run: npm run agent-eval:governance
+
+      - name: Agent evaluation durable libSQL state and receipt integration (local isolated database)
+        env:
+          NODE_ENV: test
+        run: npm run agent-eval:state-backed
+
+
       - name: Security invariant harness (seeded trajectories + write boundary)
         if: always()
         run: |
