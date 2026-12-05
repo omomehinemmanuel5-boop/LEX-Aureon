@@ -34,6 +34,11 @@ import { z } from 'zod';
 import { getClient } from '@/lib/db';
 import { env } from '@/lib/env';
 import { logger, errorFields } from '@/lib/logger';
+import { verifyPayment, type CoinId } from '@/lib/crypto_verify';
+import { amountForPrice, getCoinConfig } from '@/lib/crypto_coins';
+import { generateApiKey } from '@/lib/api_keys';
+import { sendKeyDeliveryEmail } from '@/lib/notify';
+import { SOVEREIGN_PRICE_USD } from '@/lib/pricing';
 
 const LeadSchema = z.object({
   email:  z.string().email().max(254),
