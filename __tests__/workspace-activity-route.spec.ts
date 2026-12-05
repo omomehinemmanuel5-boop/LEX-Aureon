@@ -4,12 +4,14 @@ const mocks = vi.hoisted(() => ({
   accountFromCookie: vi.fn(),
   execute: vi.fn(),
   initSchema: vi.fn(),
+  initApiKeySchema: vi.fn(),
   ensureApprovalRequestSchema: vi.fn(),
   listApprovalRequests: vi.fn(),
 }));
 
 vi.mock('@/lib/auth_accounts', () => ({ accountFromCookie: mocks.accountFromCookie }));
 vi.mock('@/lib/db', () => ({ getClient: () => ({ execute: mocks.execute }), initSchema: mocks.initSchema }));
+vi.mock('@/lib/api_keys', () => ({ initApiKeySchema: mocks.initApiKeySchema }));
 vi.mock('@/lib/approval_requests', () => ({
   ensureApprovalRequestSchema: mocks.ensureApprovalRequestSchema,
   listApprovalRequests: mocks.listApprovalRequests,
