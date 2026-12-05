@@ -7,16 +7,32 @@ export interface EvaluationPreflight {
 
 export function evaluationDatabaseCredentials(): { url?: string; token?: string } {
   return {
-    url: process.env.TURSO_EVAL_DATABASE_URL ?? process.env.TURSO_DATABASE_URL,
-    token: process.env.TURSO_EVAL_AUTH_TOKEN ?? process.env.TURSO_AUTH_TOKEN,
+    // Never fall back to canonical application credentials: that could silently
+    // direct an evaluation at production. A dedicated evaluation pair is mandatory.
+    url: process.env.TURSO_EVAL_DATABASE_URL,
+    token: process.env.TURSO_EVAL_AUTH_TOKEN,
   };
 }
 
 /** Apply evaluation credentials to canonical runtime names for this process only. */
 export function configureEvaluationDatabaseEnvironment(): void {
   const { url, token } = evaluationDatabaseCredentials();
-  if (url) process.env.TURSO_DATABASE_URL = url;
-  if (token) process.env.TURSO_AUTH_TOKEN = token;
+  if (!url || !token) {
+    throw new Error('TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN are required; canonical application credentials are never used for evaluations');
+  }
+  const normalizeUrl = (value: string) => {
+    const normalized = value.trim().toLowerCase();
+    return normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
+  };
+  const applicationUrl = process.env.TURSO_DATABASE_URL
+    ? normalizeUrl(process.env.TURSO_DATABASE_URL)
+    : undefined;
+  const evaluationUrl = normalizeUrl(url);
+  if (applicationUrl && applicationUrl === evaluationUrl) {
+    throw new Error('Evaluation database URL must be distinct from TURSO_DATABASE_URL; production storage cannot be used for benchmark runs');
+  }
+  process.env.TURSO_DATABASE_URL = url;
+  process.env.TURSO_AUTH_TOKEN = token;
 }
 
 /**
@@ -31,18 +47,22 @@ export async function runEvaluationPreflight(): Promise<EvaluationPreflight> {
   if (!url || !token) {
     return {
       ok: false,
-      checks: [{ name: 'credentials', ok: false, detail: 'TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN (or canonical equivalents) are required for a state-backed evaluation' }],
+      checks: [{ name: 'credentials', ok: false, detail: 'TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN are required; canonical application credentials are not accepted' }],
     };
   }
   checks.push({ name: 'credentials', ok: true, detail: 'database credentials are present' });
   try {
     const client = createClient({ url, authToken: token });
-    await client.execute('SELECT 1 AS evaluation_preflight');
-    checks.push({ name: 'connectivity', ok: true, detail: 'database query succeeded' });
-    const result = await client.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('z_traj', 'trajectory_receipts') ORDER BY name");
-    const tables = new Set(result.rows.map(row => String(row.name)));
-    for (const table of ['z_traj', 'trajectory_receipts']) {
-      checks.push({ name: table, ok: tables.has(table), detail: tables.has(table) ? 'required table exists' : 'required table is missing; run application schema initialization against the isolated evaluation database' });
+    try {
+      await client.execute('SELECT 1 AS evaluation_preflight');
+      checks.push({ name: 'connectivity', ok: true, detail: 'database query succeeded' });
+      const result = await client.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('z_traj', 'trajectory_state', 'trajectory_receipts') ORDER BY name");
+      const tables = new Set(result.rows.map(row => String(row.name)));
+      for (const table of ['z_traj', 'trajectory_state', 'trajectory_receipts']) {
+        checks.push({ name: table, ok: tables.has(table), detail: tables.has(table) ? 'required table exists' : 'required table is missing; run application schema initialization against the isolated evaluation database' });
+      }
+    } finally {
+      client.close();
     }
   } catch (error) {
     checks.push({ name: 'connectivity', ok: false, detail: `database preflight failed: ${String(error).slice(0, 180)}` });
