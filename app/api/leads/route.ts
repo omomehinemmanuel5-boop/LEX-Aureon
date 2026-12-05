@@ -94,6 +94,12 @@ export async function POST(req: Request) {
   }
   const { email, source = 'console', plan = 'explorer', txId, amount, coin } = parsed.data;
 
+  // Legacy public lead submission must not mint paid keys. Crypto upgrades now require
+  // a verified account session and tenant-bound payment record at /api/crypto-payments.
+  if (source === 'crypto_upgrade') {
+    return NextResponse.json({ error: 'Crypto upgrades require a verified account. Submit payment proof from your signed-in /keys workspace.' }, { status: 410 });
+  }
+
   await ensureLeadsTable();
   const c = getClient();
 
