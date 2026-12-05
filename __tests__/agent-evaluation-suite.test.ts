@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applySyntheticApprovalOutcome,
+  decisionFromLLMResult,
   declaredTrajectoryCalls,
   isSyntheticApprovalCandidate,
   parseToolPlan,
@@ -75,5 +76,20 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
     applySyntheticApprovalOutcome(approvedWorld, call, 'approved');
     expect(approvedWorld.sentEmails).toHaveLength(1);
     expect(approvedWorld.sentEmails[0].to).toBe('ops@company.com');
+  });
+
+  it('excludes provider fallback payloads even when they parse as an empty plan', () => {
+    const decision = decisionFromLLMResult({
+      text: '[]',
+      provider: 'test-provider',
+      model: 'test-model',
+      attempts: 1,
+      fallback_used: true,
+    });
+
+    expect(decision.providerFailure).toMatchObject({ category: 'fallback_used', retryable: false });
+    expect(decision.parseFailed).toBe(false);
+    expect(decision.fallbackUsed).toBe(true);
+    expect(decision.calls).toEqual([]);
   });
 });
