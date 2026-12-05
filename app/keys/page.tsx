@@ -306,6 +306,7 @@ export default function KeysPage() {
                   <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">02</span><div><h3 className="text-sm font-medium text-white">Decide</h3><p className="mt-1 text-xs leading-5 text-slate-500">The governed result determines whether the action may proceed.</p></div></div>
                   <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">03</span><div><h3 className="text-sm font-medium text-white">Record</h3><p className="mt-1 text-xs leading-5 text-slate-500">A receipt can be used to inspect and audit an individual governed run.</p></div></div>
                 </div>
+                </div>
               </div>
             </section>
 
