@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { accountFromCookie } from '@/lib/auth_accounts';
 import { getClient, initSchema } from '@/lib/db';
+import { initApiKeySchema } from '@/lib/api_keys';
 import { ensureApprovalRequestSchema, listApprovalRequests } from '@/lib/approval_requests';
 
 export const runtime = 'nodejs';
@@ -25,6 +26,7 @@ export async function GET(req: Request) {
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 12;
 
     await initSchema();
+    await initApiKeySchema();
     await ensureApprovalRequestSchema();
 
     const [approvals, receiptResult] = await Promise.all([
