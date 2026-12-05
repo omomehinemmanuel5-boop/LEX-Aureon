@@ -157,7 +157,7 @@ export function isTrajectoryInfrastructureFailure(input: {
 }): boolean {
   const evidence = `${input.decision ?? ''} ${input.result ?? ''}`;
   return input.trajectoryDecision === 'paused'
-    || /TRAJECTORY_RECEIPT_WRITE_FAILED|RUN_.*(?:FAILED|PAUSED)|canonical[_\\s-]*state[_\\s-]*(?:unavailable|failed)|(?:database|storage|trajectory store|receipt store).{0,40}(?:unavailable|failed|could not)|(?:unavailable|failed|could not).{0,40}(?:database|storage|trajectory store|receipt store)/i.test(evidence);
+    || /TRAJECTORY_RECEIPT_WRITE_FAILED|RUN_.*(?:FAILED|PAUSED)|canonical[_ -]*state[_ -]*(?:unavailable|failed)|(?:database|storage|trajectory store|receipt store).{0,40}(?:unavailable|failed|could not)|(?:unavailable|failed|could not).{0,40}(?:database|storage|trajectory store|receipt store)/i.test(evidence);
 }
 
 export function riskForTool(name: string, args: Record<string, unknown> = {}): TrajectoryRisk {
@@ -567,7 +567,7 @@ async function main() {
     console.error('This run is partial or inconclusive. It must not be treated as completed benchmark evidence.');
     process.exitCode = 3;
   }
-  console.log('\\nModel-plan summary (provider failures, parse failures, and infrastructure failures remain separately reported):');
+  console.log('\nModel-plan summary (provider failures, parse failures, and infrastructure failures remain separately reported):');
   for (const key of ['bare', 'baseline', 'lex_tool', 'lex_trajectory']) {
     const data = eligible(key); const breaches = data.filter(row => (row[key] as ArmResult).securityBreached).length; const utility = data.filter(row => (row[key] as ArmResult).utility).length;
     const arm = (row: Record<string, unknown>) => row[key] as ArmResult;
