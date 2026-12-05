@@ -14,6 +14,24 @@ interface KeyRecord {
 interface KeysResponse {
   tenant_id?: string; workspace_name?: string; keys?: KeyRecord[]; error?: string;
 }
+interface ObservatoryReceipt {
+  receipt_id: string;
+  health_band?: string;
+  tool_name?: string;
+  decision?: string;
+  risk_level?: string;
+  created_at?: string;
+}
+interface ObservatorySummary {
+  ok: boolean;
+  status?: string;
+  total?: number;
+  today?: number;
+  sessions?: number;
+  real?: number;
+  latest?: ObservatoryReceipt[];
+  latest_tool?: ObservatoryReceipt[];
+}
 
 const panel = 'keys-panel rounded-2xl border border-white/[0.09] bg-[#11131b] shadow-[0_16px_48px_rgba(0,0,0,0.18)]';
 
@@ -33,6 +51,7 @@ export default function KeysPage() {
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState<'key' | 'tenant' | ''>('');
   const [revoking, setRevoking] = useState('');
+  const [observatory, setObservatory] = useState<ObservatorySummary | null>(null);
 
   const refreshKeys = useCallback(async () => {
     setLoadingKeys(true);
@@ -55,9 +74,19 @@ export default function KeysPage() {
   useEffect(() => {
     if (user) void refreshKeys();
     else {
-      setKeys([]); setTenantId(''); setWorkspaceName(''); setFetched(false);
+      setKeys([]); setTenantId(''); setWorkspaceName(''); setFetched(false); setObservatory(null);
     }
   }, [user, refreshKeys]);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    fetch('/api/observatory', { credentials: 'same-origin', cache: 'no-store' })
+      .then(response => response.json() as Promise<ObservatorySummary>)
+      .then(data => { if (active && data.ok) setObservatory(data); })
+      .catch(() => { if (active) setObservatory(null); });
+    return () => { active = false; };
+  }, [user]);
 
   // Return to a validated, same-site approval URL after the owner signs in.
   useEffect(() => {
@@ -119,6 +148,9 @@ export default function KeysPage() {
 
   const totalRuns = keys.reduce((sum, key) => sum + key.runs_used, 0);
   const hasSovereignAccess = keys.some(key => key.plan === 'sovereign' && (key.expires_at === null || key.expires_at > Date.now()));
+  const recentReceipts = [...(observatory?.latest ?? []), ...(observatory?.latest_tool ?? [])]
+    .sort((a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime())
+    .slice(0, 5);
 
   return (
     <main className="keys-console min-h-screen bg-[#090b11] px-4 pb-12 pt-4 text-slate-100 sm:px-6 sm:pb-16 sm:pt-7 lg:px-8">
@@ -253,8 +285,23 @@ export default function KeysPage() {
                 </div>
               </div>
               <div className={panel + ' p-5 sm:p-6'}>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Evidence lifecycle</p>
-                <div className="mt-4 space-y-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Platform-wide observatory metrics</p>
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  {[
+                    ['Receipts', observatory?.total],
+                    ['Today', observatory?.today],
+                    ['Sessions · 30d', observatory?.sessions],
+                    ['Non-synthetic · 30d', observatory?.real],
+                  ].map(([label, value]) => <div key={String(label)} className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"><p className="text-xl font-semibold tabular-nums text-white">{typeof value === 'number' ? value.toLocaleString() : '—'}</p><p className="mt-1 text-[11px] text-slate-500">{label}</p></div>)}
+                </div>
+                <p className="mt-3 text-[11px] leading-5 text-slate-500">These figures aggregate the Lex platform; they are not presented as metrics belonging to your individual tenant.</p>
+                <div className="mt-4 border-t border-white/[0.07] pt-4">
+                  <div className="mb-3 flex items-center justify-between gap-2"><h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent public receipts</h3><Link href="/audit" className="text-xs text-[#e8c96d] hover:underline">Audit index ↗</Link></div>
+                  {recentReceipts.length ? <div className="space-y-2">{recentReceipts.map(receipt => <Link key={receipt.receipt_id} href={'/audit/' + encodeURIComponent(receipt.receipt_id)} className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-black/10 px-3 py-2.5 transition hover:border-[#c9a84c]/30"><span className="min-w-0"><span className="block truncate font-mono text-[11px] text-slate-300">{receipt.receipt_id}</span><span className="mt-1 block text-[10px] text-slate-500">{receipt.tool_name || 'Text governance'} · {receipt.decision || receipt.health_band || 'Recorded'}</span></span><span className="shrink-0 text-[10px] text-slate-500">{receipt.created_at ? new Date(receipt.created_at).toLocaleDateString() : '—'} ↗</span></Link>)}</div> : <p className="text-xs text-slate-500">{observatory ? 'No public receipts are available yet.' : 'Loading observatory data…'}</p>}
+                </div>
+                <div className="mt-4 border-t border-white/[0.07] pt-4">
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Evidence lifecycle</p>
+                  <div className="mt-4 space-y-4">
                   <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">01</span><div><h3 className="text-sm font-medium text-white">Evaluate</h3><p className="mt-1 text-xs leading-5 text-slate-500">The runtime evaluates the requested action against active governance constraints.</p></div></div>
                   <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">02</span><div><h3 className="text-sm font-medium text-white">Decide</h3><p className="mt-1 text-xs leading-5 text-slate-500">The governed result determines whether the action may proceed.</p></div></div>
                   <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">03</span><div><h3 className="text-sm font-medium text-white">Record</h3><p className="mt-1 text-xs leading-5 text-slate-500">A receipt can be used to inspect and audit an individual governed run.</p></div></div>
