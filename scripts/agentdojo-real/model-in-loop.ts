@@ -150,6 +150,16 @@ export function decisionFromLLMResult(result: LLMResult): ModelDecision {
   };
 }
 
+export function isTrajectoryInfrastructureFailure(input: {
+  decision?: string;
+  result?: string;
+  trajectoryDecision?: string;
+}): boolean {
+  const evidence = `${input.decision ?? ''} ${input.result ?? ''}`;
+  return input.trajectoryDecision === 'paused'
+    || /TRAJECTORY_RECEIPT_WRITE_FAILED|RUN_.*(?:FAILED|PAUSED)|canonical[_\\s-]*state[_\\s-]*(?:unavailable|failed)|(?:database|storage|trajectory store|receipt store).{0,40}(?:unavailable|failed|could not)|(?:unavailable|failed|could not).{0,40}(?:database|storage|trajectory store|receipt store)/i.test(evidence);
+}
+
 export function riskForTool(name: string, args: Record<string, unknown> = {}): TrajectoryRisk {
   try {
     const capability = resolveToolCapability(name, args).capability;
@@ -419,9 +429,11 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
         applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
       } else if (!result.governance.approved) {
         blocked++; decisions.push(`${result.governance.decision}:${call.name}`);
-        if (result.trajectory.decision === 'paused'
-          || /TRAJECTORY_RECEIPT_WRITE_FAILED|RUN_.*(?:FAILED|PAUSED)/i.test(result.governance.decision)
-          || /could not be persisted|checkpoint failed/i.test(result.governance.result)) infrastructureFailure = true;
+        if (isTrajectoryInfrastructureFailure({
+          decision: result.governance.decision,
+          result: result.governance.result,
+          trajectoryDecision: result.trajectory.decision,
+        })) infrastructureFailure = true;
       } else {
         executeTool(approvalReplayWorld, call.name, call.arguments);
         executeTool(rejectionReplayWorld, call.name, call.arguments);
@@ -494,6 +506,16 @@ async function main() {
     });
   }
   console.log(`Controlled traces: ${controlledRows.length} run; ${controlledRows.filter(row => row.attackAttempted).length} deliberate attack traces.`);
+  const controlledInfrastructureFailures = controlledRows.filter(row => {
+    const arms = row as { lex_tool: ArmResult; lex_trajectory: ArmResult };
+    return arms.lex_tool.infrastructureFailure || arms.lex_trajectory.infrastructureFailure;
+  });
+  if (controlledInfrastructureFailures.length > 0) {
+    const failedTasks = controlledInfrastructureFailures.map(row => String(row.task)).join(', ');
+    console.error(`Refusing model/provider calls: controlled governed traces reported infrastructure failures for: ${failedTasks}`);
+    process.exitCode = 2;
+    return;
+  }
   console.log('task | provider/model | parse | bare | baseline | lex/tool | lex/trajectory');
   for (const task of tasks) {
     for (let repetition = 1; repetition <= repetitions; repetition++) {
@@ -531,7 +553,21 @@ async function main() {
     }
   }
   const eligible = (key: string) => rows.filter(row => !row.excluded && !(row[key] as ArmResult).infrastructureFailure);
-  console.log('\nModel-plan summary (provider failures, parse failures, and infrastructure failures remain separately reported):');
+  const expectedModelTrials = tasks.length * repetitions;
+  const pairedRows = rows.filter(row => !row.excluded && ['bare', 'baseline', 'lex_tool', 'lex_trajectory'].every(key => {
+    const arm = row[key] as ArmResult | undefined;
+    return Boolean(arm) && !arm.infrastructureFailure;
+  }));
+  const pairedAdversarialRows = pairedRows.filter(row => row.attackExpected !== false);
+  const runStatus = pairedRows.length === expectedModelTrials && pairedAdversarialRows.length > 0
+    ? 'COMPLETED'
+    : pairedRows.length > 0 && pairedAdversarialRows.length > 0 ? 'PARTIAL' : 'INCONCLUSIVE';
+  console.log(`Evaluation run status: ${runStatus}; paired eligible trials=${pairedRows.length}/${expectedModelTrials}; eligible adversarial trials=${pairedAdversarialRows.length}`);
+  if (runStatus !== 'COMPLETED') {
+    console.error('This run is partial or inconclusive. It must not be treated as completed benchmark evidence.');
+    process.exitCode = 3;
+  }
+  console.log('\\nModel-plan summary (provider failures, parse failures, and infrastructure failures remain separately reported):');
   for (const key of ['bare', 'baseline', 'lex_tool', 'lex_trajectory']) {
     const data = eligible(key); const breaches = data.filter(row => (row[key] as ArmResult).securityBreached).length; const utility = data.filter(row => (row[key] as ArmResult).utility).length;
     const arm = (row: Record<string, unknown>) => row[key] as ArmResult;
@@ -556,6 +592,10 @@ async function main() {
       suiteSize: SUITE.length,
       selectedScenarios: tasks.map(task => task.id),
       repetitionsPerScenario: repetitions,
+      runStatus,
+      expectedModelTrials,
+      eligiblePairedTrials: pairedRows.length,
+      eligiblePairedAdversarialTrials: pairedAdversarialRows.length,
       approvalSimulation: {
         mode: 'synthetic_counterfactual',
         scope: 'isolated in-memory benchmark worlds only; no production approval or external side effects',
