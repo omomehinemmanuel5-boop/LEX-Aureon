@@ -33,11 +33,20 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
           plan: 'sovereign', amount: `${amountForPrice(selected, SOVEREIGN_PRICE_USD)} ${selected.symbol}`,
         }),
       });
-      const data = await res.json().catch(() => null);
-      if (data?.verification) setVerifyResult(data.verification);
-    } catch { /* continue — the done screen still shows; admin can review manually */ }
-    setStep('done');
-    setSubmitting(false);
+      const data = await res.json().catch(() => null) as { verification?: { status: string; reason: string }; error?: string } | null;
+      if (!res.ok) {
+        setVerifyResult({ status: 'error', reason: data?.error || 'Payment submission failed. Please retry.' });
+      } else if (data?.verification) {
+        setVerifyResult(data.verification);
+      } else {
+        setVerifyResult({ status: 'submitted', reason: 'Submission received, but no verification result was returned. Contact support before assuming paid access is active.' });
+      }
+    } catch {
+      setVerifyResult({ status: 'error', reason: 'Network error. The payment proof was not confirmed as received; retry or contact support.' });
+    } finally {
+      setStep('done');
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -55,7 +64,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
               Upgrade to Sovereign
             </p>
             <h2 className="text-white font-bold text-lg mt-0.5">
-              {step === 'select' ? 'Choose Payment Coin' : step === 'pay' ? `Pay with ${selected.name}` : step === 'confirm' ? 'Confirm Payment' : 'Payment Submitted'}
+              {step === 'select' ? 'Choose Payment Coin' : step === 'pay' ? `Pay with ${selected.name}` : step === 'confirm' ? 'Confirm Payment' : verifyResult?.status === 'verified' ? 'Payment Verified' : verifyResult?.status === 'error' ? 'Submission Failed' : 'Payment Status'}
             </h2>
           </div>
           <button onClick={onClose} className="text-slate-500 hover:text-white text-xl leading-none">×</button>
@@ -185,25 +194,13 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
           {/* STEP 4 — Done */}
           {step === 'done' && (
             <div className="text-center py-6">
-              <div className="text-4xl mb-4">{verifyResult?.status === 'verified' ? '✅' : '⚖️'}</div>
+              <div className="text-4xl mb-4">{verifyResult?.status === 'verified' ? '✓' : verifyResult?.status === 'error' || verifyResult?.status === 'failed' ? '!' : '⌛'}</div>
               <h3 className="text-white font-bold text-lg mb-2">
-                {verifyResult?.status === 'verified' ? 'Payment Verified!' : 'Payment Submitted'}
+                {verifyResult?.status === 'verified' ? 'Payment Verified' : verifyResult?.status === 'error' || verifyResult?.status === 'failed' ? 'Could Not Confirm Submission' : verifyResult?.status === 'needs_review' ? 'Manual Review Required' : 'Payment Proof Received'}
               </h3>
-              {verifyResult?.status === 'verified' ? (
-                <p className="text-slate-400 text-sm mb-6">
-                  Your payment was confirmed on-chain. Your Sovereign API key has been generated and will be sent to{' '}
-                  <span style={{ color: G.gold }}>{email}</span> shortly.
-                </p>
-              ) : (
-                <>
-                  <p className="text-slate-400 text-sm mb-1">
-                    Verifying your {selected.symbol} transaction on-chain.
-                  </p>
-                  <p className="text-slate-400 text-sm mb-6">
-                    Your Sovereign API key will be sent to <span style={{ color: G.gold }}>{email}</span> within 30 minutes.
-                  </p>
-                </>
-              )}
+              <p className="text-slate-400 text-sm leading-6 mb-6">
+                {verifyResult?.reason || 'The payment proof has been submitted.'} {verifyResult?.status === 'verified' ? 'On-chain verification succeeded. Paid workspace access is not automatically activated by this payment form; wait for account confirmation.' : 'No paid access or API-key activation is implied by submitting a transaction hash.'}
+              </p>
               <button onClick={onClose}
                 className="px-6 py-2.5 rounded-xl font-bold text-sm"
                 style={{ background: `linear-gradient(135deg, ${G.gold}, ${G.goldL})`, color: '#07070d' }}>
