@@ -59,6 +59,7 @@ export default function KeysPage() {
   const [activity, setActivity] = useState<WorkspaceActivity | null>(null);
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityError, setActivityError] = useState('');
+  const [approvalFilter, setApprovalFilter] = useState<'all' | WorkspaceApproval['status']>('all');
 
   const refreshKeys = useCallback(async () => {
     setLoadingKeys(true);
@@ -170,7 +171,8 @@ export default function KeysPage() {
 
   const totalRuns = keys.reduce((sum, key) => sum + key.runs_used, 0);
   const hasSovereignAccess = keys.some(key => key.plan === 'sovereign' && (key.expires_at === null || key.expires_at > Date.now()));
-  const recentApprovals = (activity?.approvals ?? []).slice(0, 6);
+  const filteredApprovals = (activity?.approvals ?? []).filter(item => approvalFilter === 'all' || item.status === approvalFilter);
+  const recentApprovals = filteredApprovals.slice(0, 6);
   const recentReceipts = (activity?.receipts ?? []).slice(0, 6);
   const pendingApprovals = (activity?.approvals ?? []).filter(item => item.status === 'pending').length;
 
@@ -283,7 +285,7 @@ export default function KeysPage() {
                 </div>
                 <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
                   <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{activity?.approvals.length ?? '—'}</p><p className="mt-1 text-xs text-slate-500">Approval records</p></div>
-                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{pendingApprovals}</p><p className="mt-1 text-xs text-slate-500">Pending approvals</p></div>
+                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{activity ? pendingApprovals : '—'}</p><p className="mt-1 text-xs text-slate-500">Pending approvals</p></div>
                   <div className="col-span-2 rounded-xl border border-white/[0.07] bg-white/[0.025] p-4 sm:col-span-1"><p className="text-2xl font-semibold tabular-nums text-white">{activity?.receipts.length ?? '—'}</p><p className="mt-1 text-xs text-slate-500">Tenant receipts loaded</p></div>
                 </div>
                 {activityError && <p role="alert" className="mt-4 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-3 py-2 text-xs text-red-200">{activityError}</p>}
@@ -298,7 +300,10 @@ export default function KeysPage() {
                 <div className={panel + ' min-w-0 p-5 sm:p-6'}>
                   <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Human authorization</p><h3 className="mt-2 text-lg font-semibold text-white">Approval history</h3></div><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] text-slate-400">{activity?.approvals.length ?? 0} records</span></div>
                   <p className="mt-2 text-xs leading-5 text-slate-500">Pending, approved, denied, consumed and expired requests for this tenant.</p>
-                  <div className="mt-4 space-y-2">
+                  <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Filter approval history">
+                    {(['all', 'pending', 'approved', 'denied', 'used', 'expired'] as const).map(filter => <button key={filter} onClick={() => setApprovalFilter(filter)} aria-pressed={approvalFilter === filter} className={'shrink-0 rounded-full border px-3 py-1.5 text-[10px] font-medium capitalize transition ' + (approvalFilter === filter ? 'border-[#c9a84c]/40 bg-[#c9a84c]/10 text-[#e8c96d]' : 'border-white/10 text-slate-400 hover:text-white')}>{filter === 'all' ? 'All statuses' : filter}</button>)}
+                  </div>
+                  <div className="mt-3 space-y-2">
                     {activityLoading && !activity ? <p className="py-5 text-center text-xs text-slate-500">Loading approval history…</p> : recentApprovals.length ? recentApprovals.map(item => <div key={item.request_id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/10 p-3"><div className="min-w-0"><p className="truncate text-sm font-medium text-slate-200">{item.tool_name}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{item.request_id.slice(0, 12)}… · {new Date(item.created_at).toLocaleString()}</p></div><span className={'shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase ' + (item.status === 'approved' || item.status === 'used' ? 'bg-emerald-400/10 text-emerald-300' : item.status === 'pending' ? 'bg-amber-400/10 text-amber-300' : 'bg-white/[0.06] text-slate-400')}>{item.status}</span></div>) : <p className="rounded-xl border border-dashed border-white/10 px-3 py-7 text-center text-xs text-slate-500">{activityError ? 'Approval history is unavailable.' : 'No approval requests have been recorded for this tenant yet.'}</p>}
                   </div>
                 </div>
