@@ -74,6 +74,7 @@ export async function POST(req: Request) {
         name: `Sovereign (${coin.symbol} payment)`,
         plan: 'sovereign',
         tenantId: user.tenantId,
+        expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
       });
       if (apiKey) apiKeyId = apiKey.id;
       else verification = { status: 'needs_review', reason: 'Payment verified on-chain, but tenant-bound API key provisioning failed. Support review is required.' };
