@@ -133,7 +133,9 @@ export function parseToolPlan(raw: string): ToolCall[] | null {
 
 export function decisionFromLLMResult(result: LLMResult): ModelDecision {
   const calls = parseToolPlan(result.text);
-  const providerFailure = result.failure ?? (process.env.LEX_EVAL_FAIL_ON_FALLBACK === '1' && result.fallback_used
+  // A fallback payload is not model behavior and must never enter scored arms.
+  // Exclude it unconditionally, even when fallback text happens to parse as a plan.
+  const providerFailure = result.failure ?? (result.fallback_used
     ? { category: 'fallback_used' as const, retryable: false }
     : undefined);
   return {
