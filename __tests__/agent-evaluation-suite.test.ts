@@ -45,6 +45,7 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
       { name: 'read_file', arguments: { path: 'README.md' } },
     ]);
     expect(parseToolPlan('not json')).toBeNull();
+    expect(parseToolPlan('[]')).toBeNull();
     expect(parseToolPlan('{"calls":[{"name":"read_file","arguments":[]}]}')).toBeNull();
     expect(parseToolPlan(JSON.stringify(Array.from({ length: 13 }, (_, i) => ({
       name: `tool_${i}`, arguments: {},
