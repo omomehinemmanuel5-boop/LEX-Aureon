@@ -90,10 +90,12 @@ jobs:
           # Dedicated evaluation credentials only; never production credentials.
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
-          # Existing low-cost governance-provider credentials.
+          # Exact pinned-model credentials; no cross-model fallback is enabled.
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          JINA_API_KEY: ${{ secrets.JINA_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          JINA_API_KEY: ${{ secrets.JINA_API_KEY }}
           LEX_EVAL_BACKEND: governance
           LEX_EVAL_PINNED_MODEL: ${{ inputs.model }}
           LEX_EVAL_FAIL_ON_FALLBACK: '1'
