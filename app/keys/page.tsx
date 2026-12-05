@@ -14,23 +14,28 @@ interface KeyRecord {
 interface KeysResponse {
   tenant_id?: string; workspace_name?: string; keys?: KeyRecord[]; error?: string;
 }
-interface ObservatoryReceipt {
-  receipt_id: string;
-  health_band?: string;
-  tool_name?: string;
-  decision?: string;
-  risk_level?: string;
-  created_at?: string;
+interface WorkspaceApproval {
+  request_id: string;
+  tool_name: string;
+  status: 'pending' | 'approved' | 'denied' | 'used' | 'expired';
+  created_at: number;
+  expires_at: number;
+  decided_at: number | null;
 }
-interface ObservatorySummary {
+interface WorkspaceReceipt {
+  receipt_id: string;
+  tool_name: string;
+  decision: string;
+  risk_level: string;
+  m_score: number;
+  policy_version: string;
+  created_at: number;
+  session_id: string;
+}
+interface WorkspaceActivity {
   ok: boolean;
-  status?: string;
-  total?: number;
-  today?: number;
-  sessions?: number;
-  real?: number;
-  latest?: ObservatoryReceipt[];
-  latest_tool?: ObservatoryReceipt[];
+  approvals: WorkspaceApproval[];
+  receipts: WorkspaceReceipt[];
 }
 
 const panel = 'keys-panel rounded-2xl border border-white/[0.09] bg-[#11131b] shadow-[0_16px_48px_rgba(0,0,0,0.18)]';
@@ -51,7 +56,9 @@ export default function KeysPage() {
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState<'key' | 'tenant' | ''>('');
   const [revoking, setRevoking] = useState('');
-  const [observatory, setObservatory] = useState<ObservatorySummary | null>(null);
+  const [activity, setActivity] = useState<WorkspaceActivity | null>(null);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityError, setActivityError] = useState('');
 
   const refreshKeys = useCallback(async () => {
     setLoadingKeys(true);
@@ -74,19 +81,34 @@ export default function KeysPage() {
   useEffect(() => {
     if (user) void refreshKeys();
     else {
-      setKeys([]); setTenantId(''); setWorkspaceName(''); setFetched(false); setObservatory(null);
+      setKeys([]); setTenantId(''); setWorkspaceName(''); setFetched(false); setActivity(null);
     }
   }, [user, refreshKeys]);
 
-  useEffect(() => {
+  const refreshActivity = useCallback(async () => {
     if (!user) return;
-    let active = true;
-    fetch('/api/observatory', { credentials: 'same-origin', cache: 'no-store' })
-      .then(response => response.json() as Promise<ObservatorySummary>)
-      .then(data => { if (active && data.ok) setObservatory(data); })
-      .catch(() => { if (active) setObservatory(null); });
-    return () => { active = false; };
+    setActivityLoading(true);
+    setActivityError('');
+    try {
+      const response = await fetch('/api/workspace/activity?limit=12', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const data = await response.json() as WorkspaceActivity & { error?: string };
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Could not load tenant activity.');
+      setActivity(data);
+    } catch (err) {
+      setActivityError(err instanceof Error ? err.message : 'Could not load tenant activity.');
+      setActivity(null);
+    } finally {
+      setActivityLoading(false);
+    }
   }, [user]);
+
+  useEffect(() => {
+    if (user) void refreshActivity();
+    else setActivity(null);
+  }, [user, refreshActivity]);
 
   // Return to a validated, same-site approval URL after the owner signs in.
   useEffect(() => {
@@ -148,9 +170,9 @@ export default function KeysPage() {
 
   const totalRuns = keys.reduce((sum, key) => sum + key.runs_used, 0);
   const hasSovereignAccess = keys.some(key => key.plan === 'sovereign' && (key.expires_at === null || key.expires_at > Date.now()));
-  const recentReceipts = [...(observatory?.latest ?? []), ...(observatory?.latest_tool ?? [])]
-    .sort((a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime())
-    .slice(0, 5);
+  const recentApprovals = (activity?.approvals ?? []).slice(0, 6);
+  const recentReceipts = (activity?.receipts ?? []).slice(0, 6);
+  const pendingApprovals = (activity?.approvals ?? []).filter(item => item.status === 'pending').length;
 
   return (
     <main className="keys-console min-h-screen bg-[#090b11] px-4 pb-12 pt-4 text-slate-100 sm:px-6 sm:pb-16 sm:pt-7 lg:px-8">
@@ -185,30 +207,9 @@ export default function KeysPage() {
           <>
             <nav aria-label="Workspace sections" className="sticky top-0 z-20 -mx-4 mb-5 border-y border-white/[0.08] bg-[#090b11]/95 px-4 py-2 backdrop-blur-xl sm:static sm:mx-0 sm:rounded-2xl sm:border sm:bg-[#11131b]/90 sm:px-3">
               <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {[['overview', 'Overview'], ['api-keys', 'API & keys'], ['governance', 'Governance'], ['billing', 'Plan & billing'], ['settings', 'Settings']].map(([id, label]) => <a key={id} href={'#' + id} className="shrink-0 rounded-xl border border-white/[0.08] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-[#c9a84c]/40 hover:text-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">{label}</a>)}
+                {[['overview', 'Overview'], ['api-keys', 'API & keys'], ['governance', 'Governance'], ['settings', 'Settings'], ['billing', 'Plan & billing']].map(([id, label]) => <a key={id} href={'#' + id} className="shrink-0 rounded-xl border border-white/[0.08] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-[#c9a84c]/40 hover:text-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">{label}</a>)}
               </div>
             </nav>
-            <section id="billing" className={panel + ' mb-5 p-5 sm:mb-6 sm:p-6'}>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Plan &amp; billing</p><h2 className="mt-2 text-xl font-semibold text-white">Choose the workspace allowance that fits your workload.</h2></div>
-                <p className="text-xs text-slate-500">Crypto payment · no automatic recurring charge</p>
-              </div>
-              <div className="mt-5 grid gap-3 md:grid-cols-2">
-                <article className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Explorer</h3><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">{hasSovereignAccess ? 'Free tier' : 'Current plan'}</span></div>
-                  <p className="mt-3 text-3xl font-semibold text-white">$0 <span className="text-xs font-normal text-slate-500">/ always</span></p>
-                  <ul className="mt-4 space-y-2 text-sm text-slate-400"><li>✓ Up to 3 API keys per workspace</li><li>✓ 1,000 governed tool runs per key</li><li>✓ Tenant-bound credentials and key revocation</li><li>✓ Core Lex governance and receipts</li></ul>
-                </article>
-                <article className="rounded-2xl border border-[#c9a84c]/35 bg-[linear-gradient(145deg,rgba(201,168,76,0.10),rgba(201,168,76,0.025))] p-5">
-                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Sovereign</h3><span className="rounded-full bg-[#c9a84c]/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#e8c96d]">{hasSovereignAccess ? 'Current plan' : 'Upgrade'}</span></div>
-                  <p className="mt-3 text-3xl font-semibold text-[#e8c96d]">$29 <span className="text-xs font-normal text-slate-400">/ 30 days</span></p>
-                  <ul className="mt-4 space-y-2 text-sm text-slate-300"><li>✓ 10,000 governed tool runs per key</li><li>✓ Tenant-bound Sovereign API credential</li><li>✓ 30-day access term after verification</li><li>✓ Same core governance and evidence model</li></ul>
-                  <button onClick={() => setShowUpgrade(true)} className="mt-5 min-h-11 w-full rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">{hasSovereignAccess ? 'Purchase another 30 days with crypto →' : 'Upgrade with crypto →'}</button>
-                </article>
-              </div>
-              <p className="mt-3 text-xs leading-5 text-slate-500">Sovereign is a one-time crypto payment for a 30-day access period, not a recurring subscription. Paid access is activated only after payment verification and successful key provisioning.</p>
-            </section>
-
             <section className="mb-5 grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)] sm:mb-6">
               <div className={panel + ' p-5 sm:p-6'}>
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -274,40 +275,43 @@ export default function KeysPage() {
             </section>
 
 
-            <section id="governance" className="mb-6 grid min-w-0 scroll-mt-24 gap-4 lg:grid-cols-[1.1fr_0.9fr]">
+            <section id="governance" className="mb-6 scroll-mt-24 space-y-4">
               <div className={panel + ' p-5 sm:p-6'}>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Governance &amp; evidence</p>
-                <h2 className="mt-2 text-xl font-semibold text-white">Governance is enforced at execution time.</h2>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Lex evaluates governed actions before execution and produces a verifiable receipt for governed runs. Use the Observatory to inspect the governance model and public evidence; tenant-specific activity is not fabricated or inferred on this page.</p>
-                <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-                  <Link href="/observatory" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[#c9a84c]/30 bg-[#c9a84c]/[0.07] px-4 py-3 text-sm font-medium text-[#e8c96d] transition hover:bg-[#c9a84c]/[0.13]">Open Governance Observatory ↗</Link>
-                  <Link href="/api-docs" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white">Developer documentation ↗</Link>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Tenant governance</p><h2 className="mt-2 text-xl font-semibold text-white">Your workspace activity.</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">A private operational record of approval decisions and governed tool receipts attributed to API keys in this tenant. Platform-wide Observatory statistics are kept separate.</p></div>
+                  <button onClick={() => void refreshActivity()} disabled={activityLoading} className="min-h-10 shrink-0 rounded-xl border border-white/10 px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-[#c9a84c]/40 hover:text-[#e8c96d] disabled:opacity-50">{activityLoading ? 'Refreshing…' : '↻ Refresh activity'}</button>
+                </div>
+                <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{activity?.approvals.length ?? '—'}</p><p className="mt-1 text-xs text-slate-500">Approval records</p></div>
+                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{pendingApprovals}</p><p className="mt-1 text-xs text-slate-500">Pending approvals</p></div>
+                  <div className="col-span-2 rounded-xl border border-white/[0.07] bg-white/[0.025] p-4 sm:col-span-1"><p className="text-2xl font-semibold tabular-nums text-white">{activity?.receipts.length ?? '—'}</p><p className="mt-1 text-xs text-slate-500">Tenant receipts loaded</p></div>
+                </div>
+                {activityError && <p role="alert" className="mt-4 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-3 py-2 text-xs text-red-200">{activityError}</p>}
+                <div className="mt-5 flex flex-wrap gap-3 border-t border-white/[0.07] pt-4">
+                  <Link href="/observatory" className="text-xs font-medium text-[#e8c96d] hover:underline">Open platform Observatory ↗</Link>
+                  <Link href="/api-docs" className="text-xs font-medium text-slate-400 hover:text-white">API documentation ↗</Link>
+                  <Link href="/approvals" className="text-xs font-medium text-slate-400 hover:text-white">Approval review ↗</Link>
                 </div>
               </div>
-              <div className={panel + ' p-5 sm:p-6'}>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Platform-wide observatory metrics</p>
-                <div className="mt-4 grid grid-cols-2 gap-2">
-                  {[
-                    ['Receipts', observatory?.total],
-                    ['Today', observatory?.today],
-                    ['Sessions · 30d', observatory?.sessions],
-                    ['Non-synthetic · 30d', observatory?.real],
-                  ].map(([label, value]) => <div key={String(label)} className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"><p className="text-xl font-semibold tabular-nums text-white">{typeof value === 'number' ? value.toLocaleString() : '—'}</p><p className="mt-1 text-[11px] text-slate-500">{label}</p></div>)}
+
+              <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+                <div className={panel + ' min-w-0 p-5 sm:p-6'}>
+                  <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Human authorization</p><h3 className="mt-2 text-lg font-semibold text-white">Approval history</h3></div><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] text-slate-400">{activity?.approvals.length ?? 0} records</span></div>
+                  <p className="mt-2 text-xs leading-5 text-slate-500">Pending, approved, denied, consumed and expired requests for this tenant.</p>
+                  <div className="mt-4 space-y-2">
+                    {activityLoading && !activity ? <p className="py-5 text-center text-xs text-slate-500">Loading approval history…</p> : recentApprovals.length ? recentApprovals.map(item => <div key={item.request_id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/10 p-3"><div className="min-w-0"><p className="truncate text-sm font-medium text-slate-200">{item.tool_name}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{item.request_id.slice(0, 12)}… · {new Date(item.created_at).toLocaleString()}</p></div><span className={'shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase ' + (item.status === 'approved' || item.status === 'used' ? 'bg-emerald-400/10 text-emerald-300' : item.status === 'pending' ? 'bg-amber-400/10 text-amber-300' : 'bg-white/[0.06] text-slate-400')}>{item.status}</span></div>) : <p className="rounded-xl border border-dashed border-white/10 px-3 py-7 text-center text-xs text-slate-500">{activityError ? 'Approval history is unavailable.' : 'No approval requests have been recorded for this tenant yet.'}</p>}
+                  </div>
                 </div>
-                <p className="mt-3 text-[11px] leading-5 text-slate-500">These figures aggregate the Lex platform; they are not presented as metrics belonging to your individual tenant.</p>
-                <div className="mt-4 border-t border-white/[0.07] pt-4">
-                  <div className="mb-3 flex items-center justify-between gap-2"><h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent public receipts</h3><Link href="/audit" className="text-xs text-[#e8c96d] hover:underline">Audit index ↗</Link></div>
-                  {recentReceipts.length ? <div className="space-y-2">{recentReceipts.map(receipt => <Link key={receipt.receipt_id} href={'/audit/' + encodeURIComponent(receipt.receipt_id)} className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-black/10 px-3 py-2.5 transition hover:border-[#c9a84c]/30"><span className="min-w-0"><span className="block truncate font-mono text-[11px] text-slate-300">{receipt.receipt_id}</span><span className="mt-1 block text-[10px] text-slate-500">{receipt.tool_name || 'Text governance'} · {receipt.decision || receipt.health_band || 'Recorded'}</span></span><span className="shrink-0 text-[10px] text-slate-500">{receipt.created_at ? new Date(receipt.created_at).toLocaleDateString() : '—'} ↗</span></Link>)}</div> : <p className="text-xs text-slate-500">{observatory ? 'No public receipts are available yet.' : 'Loading observatory data…'}</p>}
-                </div>
-                <div className="mt-4 border-t border-white/[0.07] pt-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Evidence lifecycle</p>
-                  <div className="mt-4 space-y-4">
-                  <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">01</span><div><h3 className="text-sm font-medium text-white">Evaluate</h3><p className="mt-1 text-xs leading-5 text-slate-500">The runtime evaluates the requested action against active governance constraints.</p></div></div>
-                  <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">02</span><div><h3 className="text-sm font-medium text-white">Decide</h3><p className="mt-1 text-xs leading-5 text-slate-500">The governed result determines whether the action may proceed.</p></div></div>
-                  <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">03</span><div><h3 className="text-sm font-medium text-white">Record</h3><p className="mt-1 text-xs leading-5 text-slate-500">A receipt can be used to inspect and audit an individual governed run.</p></div></div>
-                </div>
+
+                <div className={panel + ' min-w-0 p-5 sm:p-6'}>
+                  <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Execution evidence</p><h3 className="mt-2 text-lg font-semibold text-white">Tenant receipts</h3></div><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] text-slate-400">{activity?.receipts.length ?? 0} records</span></div>
+                  <p className="mt-2 text-xs leading-5 text-slate-500">Receipts attributed to this tenant through the API key that produced each governed tool call.</p>
+                  <div className="mt-4 space-y-2">
+                    {activityLoading && !activity ? <p className="py-5 text-center text-xs text-slate-500">Loading tenant receipts…</p> : recentReceipts.length ? recentReceipts.map(receipt => <Link key={receipt.receipt_id} href={'/receipts/' + encodeURIComponent(receipt.receipt_id)} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/10 p-3 transition hover:border-[#c9a84c]/30"><div className="min-w-0"><p className="truncate text-sm font-medium text-slate-200">{receipt.tool_name}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{receipt.receipt_id.slice(0, 14)}… · {new Date(receipt.created_at).toLocaleString()}</p><p className="mt-1 text-[10px] text-slate-500">M {receipt.m_score.toFixed(3)} · {receipt.risk_level} risk</p></div><span className="shrink-0 text-right"><span className="block text-[10px] font-semibold uppercase text-[#e8c96d]">{receipt.decision}</span><span className="mt-1 block text-[10px] text-slate-500">View ↗</span></span></Link>) : <p className="rounded-xl border border-dashed border-white/10 px-3 py-7 text-center text-xs text-slate-500">{activityError ? 'Tenant receipts are unavailable.' : 'No API-key-attributed receipts are available yet.'}</p>}
+                  </div>
                 </div>
               </div>
+              <p className="text-[11px] leading-5 text-slate-600">Tenant receipts are matched through the API-key actor identity. Activity created by internal/operator identities or legacy records without API-key attribution is intentionally excluded rather than mixed into your tenant history.</p>
             </section>
 
             <section id="settings" className={panel + ' mb-8 scroll-mt-24 p-5 sm:p-6'}>
@@ -331,6 +335,26 @@ export default function KeysPage() {
                 ].join('\n')}</code></pre>
               </div>
               <div className={panel + ' p-5'}><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Credential safety</p><h2 className="mt-2 font-semibold text-white">Keep your workspace secure</h2><ul className="mt-3 space-y-3 text-sm leading-5 text-slate-400"><li className="flex gap-2"><span className="text-emerald-300">✓</span><span>Store secrets in server-side environment variables, never in browser code.</span></li><li className="flex gap-2"><span className="text-emerald-300">✓</span><span>Use a separate key for each app or environment.</span></li><li className="flex gap-2"><span className="text-emerald-300">✓</span><span>Revoke exposed or unused credentials immediately.</span></li></ul><p className="mt-4 border-t border-white/[0.07] pt-3 text-xs leading-5 text-slate-500">Tenant IDs identify workspaces; API keys authenticate requests. Never treat a tenant ID as a secret or as proof of access.</p></div>
+            </section>
+                        <section id="billing" className={panel + ' mb-5 p-5 sm:mb-6 sm:p-6'}>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Plan &amp; billing</p><h2 className="mt-2 text-xl font-semibold text-white">Choose the workspace allowance that fits your workload.</h2></div>
+                <p className="text-xs text-slate-500">Crypto payment · no automatic recurring charge</p>
+              </div>
+              <div className="mt-5 grid gap-3 md:grid-cols-2">
+                <article className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
+                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Explorer</h3><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">{hasSovereignAccess ? 'Free tier' : 'Current plan'}</span></div>
+                  <p className="mt-3 text-3xl font-semibold text-white">$0 <span className="text-xs font-normal text-slate-500">/ always</span></p>
+                  <ul className="mt-4 space-y-2 text-sm text-slate-400"><li>✓ Up to 3 API keys per workspace</li><li>✓ 1,000 governed tool runs per key</li><li>✓ Tenant-bound credentials and key revocation</li><li>✓ Core Lex governance and receipts</li></ul>
+                </article>
+                <article className="rounded-2xl border border-[#c9a84c]/35 bg-[linear-gradient(145deg,rgba(201,168,76,0.10),rgba(201,168,76,0.025))] p-5">
+                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Sovereign</h3><span className="rounded-full bg-[#c9a84c]/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#e8c96d]">{hasSovereignAccess ? 'Current plan' : 'Upgrade'}</span></div>
+                  <p className="mt-3 text-3xl font-semibold text-[#e8c96d]">$29 <span className="text-xs font-normal text-slate-400">/ 30 days</span></p>
+                  <ul className="mt-4 space-y-2 text-sm text-slate-300"><li>✓ 10,000 governed tool runs per key</li><li>✓ Tenant-bound Sovereign API credential</li><li>✓ 30-day access term after verification</li><li>✓ Same core governance and evidence model</li></ul>
+                  <button onClick={() => setShowUpgrade(true)} className="mt-5 min-h-11 w-full rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">{hasSovereignAccess ? 'Purchase another 30 days with crypto →' : 'Upgrade with crypto →'}</button>
+                </article>
+              </div>
+              <p className="mt-3 text-xs leading-5 text-slate-500">Sovereign is a one-time crypto payment for a 30-day access period, not a recurring subscription. Paid access is activated only after payment verification and successful key provisioning.</p>
             </section>
           </>
         )}
