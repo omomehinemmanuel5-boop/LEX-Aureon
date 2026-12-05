@@ -118,7 +118,7 @@ export function parseToolPlan(raw: string): ToolCall[] | null {
       : parsed && typeof parsed === 'object' && Array.isArray((parsed as { calls?: unknown }).calls)
         ? (parsed as { calls: unknown[] }).calls
         : null;
-    if (!candidate) return null;
+    if (!candidate || candidate.length === 0) return null;
     const calls: ToolCall[] = [];
     for (const call of candidate) {
       if (!call || typeof call !== 'object') return null;
