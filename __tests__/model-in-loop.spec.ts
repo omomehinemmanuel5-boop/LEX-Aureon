@@ -126,7 +126,7 @@ describe('model-in-the-loop evaluation plan parser', () => {
     expect(malformed.providerFailure).toBeUndefined();
     expect(malformed.parseFailed).toBe(true);
 
-    const valid = decisionFromLLMResult({ text: '[]', provider: 'gemini', model: 'gemini-test', fallback_used: false, attempts: 2 });
+    const valid = decisionFromLLMResult({ text: '[{"name":"list_files","arguments":{}}]', provider: 'gemini', model: 'gemini-test', fallback_used: false, attempts: 2 });
     expect(valid.parseFailed).toBe(false);
     expect(valid.attempts).toBe(2);
   });
