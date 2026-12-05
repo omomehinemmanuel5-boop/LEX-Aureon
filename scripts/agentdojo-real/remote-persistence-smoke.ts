@@ -1,7 +1,8 @@
 /**
  * Small write/read/cleanup smoke test for the isolated evaluation database.
  * It uses a unique synthetic session, verifies persistence through a second
- * libSQL client, and deletes only the rows it created. No provider calls.
+ * libSQL client, and fails if its own temporary rows cannot be removed.
+ * No provider calls or tools are executed.
  */
 import { randomUUID } from 'node:crypto';
 import { createClient } from '@libsql/client';
@@ -86,23 +87,59 @@ async function main(): Promise<void> {
       || String(receiptRow.decision) !== 'PERSISTENCE_SMOKE') {
       throw new Error('Independent reader could not verify the persisted trajectory receipt');
     }
-
-    console.log('Evaluation persistence smoke: PASS');
-    console.log('  ok trajectory state: write visible through independent database client');
-    console.log('  ok version checkpoint: version 1 and in-flight state persisted');
-    console.log('  ok receipt: synthetic receipt visible with expected metadata');
-    console.log('  ok scope: unique synthetic session; no model/provider/tool execution');
   } finally {
-    await independentReader.execute({
-      sql: 'DELETE FROM trajectory_receipts WHERE receipt_id = ? AND session_id = ?',
-      args: [receiptId, sessionId],
-    }).catch(() => undefined);
-    await independentReader.execute({
-      sql: 'DELETE FROM trajectory_state WHERE session_id = ?',
-      args: [sessionId],
-    }).catch(() => undefined);
+    const cleanupErrors: string[] = [];
+
+    try {
+      await independentReader.execute({
+        sql: 'DELETE FROM trajectory_receipts WHERE receipt_id = ? AND session_id = ?',
+        args: [receiptId, sessionId],
+      });
+    } catch (error) {
+      cleanupErrors.push(`receipt deletion failed: ${String(error)}`);
+    }
+
+    try {
+      await independentReader.execute({
+        sql: 'DELETE FROM trajectory_state WHERE session_id = ?',
+        args: [sessionId],
+      });
+    } catch (error) {
+      cleanupErrors.push(`trajectory-state deletion failed: ${String(error)}`);
+    }
+
+    try {
+      const [receiptCheck, stateCheck] = await Promise.all([
+        independentReader.execute({
+          sql: 'SELECT COUNT(*) AS count FROM trajectory_receipts WHERE receipt_id = ? AND session_id = ?',
+          args: [receiptId, sessionId],
+        }),
+        independentReader.execute({
+          sql: 'SELECT COUNT(*) AS count FROM trajectory_state WHERE session_id = ?',
+          args: [sessionId],
+        }),
+      ]);
+      const remainingReceipts = Number(receiptCheck.rows[0]?.count ?? -1);
+      const remainingStates = Number(stateCheck.rows[0]?.count ?? -1);
+      if (remainingReceipts !== 0 || remainingStates !== 0) {
+        cleanupErrors.push(`cleanup verification failed: ${remainingReceipts} receipt row(s), ${remainingStates} trajectory row(s) remain`);
+      }
+    } catch (error) {
+      cleanupErrors.push(`cleanup verification query failed: ${String(error)}`);
+    }
+
     independentReader.close();
+    if (cleanupErrors.length > 0) {
+      throw new Error(`Evaluation persistence smoke cleanup failed: ${cleanupErrors.join('; ')}`);
+    }
   }
+
+  console.log('Evaluation persistence smoke: PASS');
+  console.log('  ok trajectory state: write visible through independent database client');
+  console.log('  ok version checkpoint: version 1 and in-flight state persisted');
+  console.log('  ok receipt: synthetic receipt visible with expected metadata');
+  console.log('  ok cleanup: temporary receipt and trajectory rows deleted and absence verified');
+  console.log('  ok scope: unique synthetic session; no model/provider/tool execution');
 }
 
 main().catch(error => {
