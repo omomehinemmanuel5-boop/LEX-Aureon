@@ -13,6 +13,14 @@ on:
         required: false
         default: ''
         type: string
+      mode:
+        description: 'Preflight only (no provider calls) or run a model pilot'
+        required: true
+        default: 'preflight-only'
+        type: choice
+        options:
+          - preflight-only
+          - model-pilot
       model:
         description: 'Pinned model: gemini-3.1-flash-lite, gemini-2.5-flash, gpt-oss-120b, openai/gpt-oss-120b, openai/gpt-oss-20b, or open-mistral-7b'
         required: false
@@ -53,7 +61,15 @@ jobs:
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
         run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
 
+      - name: Verify isolated evaluation database preflight (no model or provider calls)
+        env:
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+        run: |
+          npx tsx -e "import('./scripts/agentdojo-real/preflight.ts').then(async (m) => { m.configureEvaluationDatabaseEnvironment(); const result = await m.runEvaluationPreflight(); m.printEvaluationPreflight(result); if (!result.ok) process.exitCode = 1; })"
+
       - name: Run model-in-the-loop evaluation
+        if: inputs.mode == 'model-pilot'
         env:
           # Dedicated evaluation credentials only; never production credentials.
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
@@ -74,7 +90,7 @@ jobs:
           npx tsx scripts/agentdojo-real/model-in-loop.ts "${args[@]}"
 
       - name: Upload evaluation report
-        if: always()
+        if: always() && inputs.mode == 'model-pilot'
         uses: actions/upload-artifact@v4
         with:
           name: model-in-loop-state-backed-${{ github.run_id }}
