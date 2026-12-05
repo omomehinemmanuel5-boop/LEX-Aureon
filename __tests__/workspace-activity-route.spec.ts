@@ -24,7 +24,7 @@ describe('GET /api/workspace/activity', () => {
     mocks.listApprovalRequests.mockResolvedValue([{
       request_id: 'request-a', owner_id: 'owner-a', session_id: 'session-a',
       tool_name: 'deploy', args_json: '{"secret":"must-not-leak"}',
-      status: 'approved', created_at: 100, expires_at: 200, decided_at: 150, decided_by: 'owner-a',
+      status: 'approved', created_at: 100, expires_at: Date.now() + 60_000, decided_at: 150, decided_by: 'owner-a',
     }]);
     mocks.execute.mockResolvedValue({ rows: [{
       receipt_id: 'receipt-a', tool_name: 'deploy', decision: 'APPROVED',
