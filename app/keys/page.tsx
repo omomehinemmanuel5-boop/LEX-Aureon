@@ -248,7 +248,7 @@ export default function KeysPage() {
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Lex evaluates governed actions before execution and produces a verifiable receipt for governed runs. Use the Observatory to inspect the governance model and public evidence; tenant-specific activity is not fabricated or inferred on this page.</p>
                 <div className="mt-5 flex flex-col gap-3 sm:flex-row">
                   <Link href="/observatory" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[#c9a84c]/30 bg-[#c9a84c]/[0.07] px-4 py-3 text-sm font-medium text-[#e8c96d] transition hover:bg-[#c9a84c]/[0.13]">Open Governance Observatory ↗</Link>
-                  <Link href="/docs" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white">Developer documentation ↗</Link>
+                  <Link href="/api-docs" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white">Developer documentation ↗</Link>
                 </div>
               </div>
               <div className={panel + ' p-5 sm:p-6'}>
