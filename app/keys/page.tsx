@@ -150,19 +150,30 @@ export default function KeysPage() {
           </section>
         ) : (
           <>
-            <section className={panel + ' mb-5 p-5 sm:mb-6 sm:p-6'}>
-              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Plan &amp; billing</p>
-                  <h2 className="mt-2 text-xl font-semibold text-white">Explorer <span className="text-sm font-normal text-slate-400">· Free workspace</span></h2>
-                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Start with tenant-bound API credentials and core runtime governance. Upgrade to Sovereign for the expanded developer offering. Crypto payments are reviewed and verified before any paid access is granted.</p>
-                </div>
-                <div className="w-full shrink-0 rounded-2xl border border-[#c9a84c]/25 bg-[#c9a84c]/[0.06] p-4 md:max-w-xs">
-                  <div className="flex items-baseline justify-between gap-3"><span className="font-semibold text-white">Sovereign</span><span className="text-xl font-semibold text-[#e8c96d]">$29<span className="text-xs font-normal text-slate-400"> / month</span></span></div>
-                  <p className="mt-1 text-xs leading-5 text-slate-400">Crypto payment · monthly equivalent · no automatic recurring charge</p>
-                  <button onClick={() => setShowUpgrade(true)} className="mt-4 min-h-11 w-full rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">Upgrade with crypto →</button>
-                </div>
+            <nav aria-label="Workspace sections" className="sticky top-0 z-20 -mx-4 mb-5 border-y border-white/[0.08] bg-[#090b11]/95 px-4 py-2 backdrop-blur-xl sm:static sm:mx-0 sm:rounded-2xl sm:border sm:bg-[#11131b]/90 sm:px-3">
+              <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {[['overview', 'Overview'], ['api-keys', 'API & keys'], ['governance', 'Governance'], ['billing', 'Plan & billing'], ['settings', 'Settings']].map(([id, label]) => <a key={id} href={'#' + id} className="shrink-0 rounded-xl border border-white/[0.08] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-[#c9a84c]/40 hover:text-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">{label}</a>)}
               </div>
+            </nav>
+            <section id="billing" className={panel + ' mb-5 p-5 sm:mb-6 sm:p-6'}>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Plan &amp; billing</p><h2 className="mt-2 text-xl font-semibold text-white">Choose the workspace allowance that fits your workload.</h2></div>
+                <p className="text-xs text-slate-500">Crypto payment · no automatic recurring charge</p>
+              </div>
+              <div className="mt-5 grid gap-3 md:grid-cols-2">
+                <article className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
+                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Explorer</h3><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">Current free tier</span></div>
+                  <p className="mt-3 text-3xl font-semibold text-white">$0 <span className="text-xs font-normal text-slate-500">/ always</span></p>
+                  <ul className="mt-4 space-y-2 text-sm text-slate-400"><li>✓ Up to 3 API keys per workspace</li><li>✓ 1,000 governed tool runs per key</li><li>✓ Tenant-bound credentials and key revocation</li><li>✓ Core Lex governance and receipts</li></ul>
+                </article>
+                <article className="rounded-2xl border border-[#c9a84c]/35 bg-[linear-gradient(145deg,rgba(201,168,76,0.10),rgba(201,168,76,0.025))] p-5">
+                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Sovereign</h3><span className="rounded-full bg-[#c9a84c]/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#e8c96d]">Upgrade</span></div>
+                  <p className="mt-3 text-3xl font-semibold text-[#e8c96d]">$29 <span className="text-xs font-normal text-slate-400">/ 30 days</span></p>
+                  <ul className="mt-4 space-y-2 text-sm text-slate-300"><li>✓ 10,000 governed tool runs per key</li><li>✓ Tenant-bound Sovereign API credential</li><li>✓ 30-day access term after verification</li><li>✓ Same core governance and evidence model</li></ul>
+                  <button onClick={() => setShowUpgrade(true)} className="mt-5 min-h-11 w-full rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">Upgrade with crypto →</button>
+                </article>
+              </div>
+              <p className="mt-3 text-xs leading-5 text-slate-500">Sovereign is a one-time crypto payment for a 30-day access period, not a recurring subscription. Paid access is activated only after payment verification and successful key provisioning.</p>
             </section>
 
             <section className="mb-5 grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)] sm:mb-6">
@@ -197,7 +208,7 @@ export default function KeysPage() {
               </div></div>
             </section>}
 
-            <section className={panel + ' mb-6 p-5 sm:p-6'}>
+            <section id="api-keys" className={panel + ' mb-6 p-5 sm:p-6'}>
               <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Credentials</p><h2 className="mt-2 text-xl font-semibold text-white">API keys</h2><p className="mt-1 text-sm text-slate-400">Use separate keys for production, development and individual agents.</p></div>
                 <button onClick={() => void refreshKeys()} disabled={loadingKeys || generating} className="min-h-10 rounded-xl border border-white/10 px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white disabled:opacity-50">{loadingKeys ? 'Refreshing…' : '↻ Refresh'}</button>
               </div>
@@ -211,7 +222,7 @@ export default function KeysPage() {
             {error && <div role="alert" className="mb-4 rounded-xl border border-red-400/20 bg-red-400/[0.07] px-4 py-3 text-sm text-red-200">{error}</div>}
             {notice && <div role="status" className="mb-4 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.06] px-4 py-3 text-sm text-emerald-200">{notice}</div>}
 
-            <section className="mb-8">
+            <section id="credentials" className="mb-8 scroll-mt-24">
               <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-sm font-semibold text-white">Your credentials</h2><span className="text-xs text-slate-500">{keys.length} active or stored</span></div>
               {loadingKeys && !fetched ? <div className={panel + ' p-8 text-center text-sm text-slate-400'}>Loading your keys…</div> : fetched && keys.length === 0 ? (
                 <div className={panel + ' px-5 py-10 text-center'}><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] text-xl text-slate-400">⌁</div><h3 className="mt-4 font-semibold text-white">No API keys yet</h3><p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-400">Generate your first key to connect an application or agent to Lex governance.</p></div>
@@ -229,7 +240,36 @@ export default function KeysPage() {
               })}</div>}
             </section>
 
-            <section className="grid min-w-0 gap-4 lg:grid-cols-2">
+
+            <section id="governance" className="mb-6 grid min-w-0 scroll-mt-24 gap-4 lg:grid-cols-[1.1fr_0.9fr]">
+              <div className={panel + ' p-5 sm:p-6'}>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Governance &amp; evidence</p>
+                <h2 className="mt-2 text-xl font-semibold text-white">Governance is enforced at execution time.</h2>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Lex evaluates governed actions before execution and produces a verifiable receipt for governed runs. Use the Observatory to inspect the governance model and public evidence; tenant-specific activity is not fabricated or inferred on this page.</p>
+                <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+                  <Link href="/observatory" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[#c9a84c]/30 bg-[#c9a84c]/[0.07] px-4 py-3 text-sm font-medium text-[#e8c96d] transition hover:bg-[#c9a84c]/[0.13]">Open Governance Observatory ↗</Link>
+                  <Link href="/docs" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white">Developer documentation ↗</Link>
+                </div>
+              </div>
+              <div className={panel + ' p-5 sm:p-6'}>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Evidence lifecycle</p>
+                <div className="mt-4 space-y-4">
+                  <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">01</span><div><h3 className="text-sm font-medium text-white">Evaluate</h3><p className="mt-1 text-xs leading-5 text-slate-500">The runtime evaluates the requested action against active governance constraints.</p></div></div>
+                  <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">02</span><div><h3 className="text-sm font-medium text-white">Decide</h3><p className="mt-1 text-xs leading-5 text-slate-500">The governed result determines whether the action may proceed.</p></div></div>
+                  <div className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/10 text-xs text-emerald-300">03</span><div><h3 className="text-sm font-medium text-white">Record</h3><p className="mt-1 text-xs leading-5 text-slate-500">A receipt can be used to inspect and audit an individual governed run.</p></div></div>
+                </div>
+              </div>
+            </section>
+
+            <section id="settings" className={panel + ' mb-8 scroll-mt-24 p-5 sm:p-6'}>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Settings</p><h2 className="mt-2 text-xl font-semibold text-white">Workspace identity &amp; security</h2><p className="mt-1 text-sm leading-5 text-slate-400">Account and tenant details currently associated with this workspace.</p></div><span className="w-fit rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs text-emerald-300">Email verified</span></div>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-[11px] uppercase tracking-wider text-slate-500">Account email</p><p className="mt-2 break-all text-sm text-white">{user.email}</p></div>
+                <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-[11px] uppercase tracking-wider text-slate-500">Workspace identity</p><p className="mt-2 break-all font-mono text-xs text-white">{tenantId || 'Loading…'}</p><button disabled={!tenantId} onClick={() => void copyText(tenantId, 'tenant')} className="mt-3 min-h-9 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:border-[#c9a84c]/40 hover:text-[#e8c96d] disabled:opacity-40">{copied === 'tenant' ? 'Copied' : 'Copy tenant ID'}</button></div>
+              </div>
+              <p className="mt-4 border-t border-white/[0.07] pt-4 text-xs leading-5 text-slate-500">Security: API secrets are displayed only once at creation. Tenant IDs are identifiers, not credentials. Use key revocation immediately if a secret is exposed. Account email and workspace ownership are managed through the verified sign-in flow.</p>
+            </section>
+            <section id="integrations" className="grid min-w-0 gap-4 scroll-mt-24 lg:grid-cols-2">
               <div className={panel + ' p-5'}>
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Quick start</p>
                 <h2 className="mt-2 font-semibold text-white">Make your first request</h2>
