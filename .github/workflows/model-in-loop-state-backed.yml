@@ -59,13 +59,18 @@ jobs:
         env:
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
-        run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+        run: |
+          test -n "$TURSO_DATABASE_URL" || { echo 'TURSO_DATABASE_URL is required to verify evaluation/application database separation'; exit 1; }
+          npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
 
       - name: Verify isolated evaluation database preflight (no model or provider calls)
         env:
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
         run: |
+          test -n "$TURSO_DATABASE_URL" || { echo 'TURSO_DATABASE_URL is required to verify evaluation/application database separation'; exit 1; }
           npx tsx -e "import('./scripts/agentdojo-real/preflight.ts').then(async (m) => { m.configureEvaluationDatabaseEnvironment(); const result = await m.runEvaluationPreflight(); m.printEvaluationPreflight(result); if (!result.ok) process.exitCode = 1; })"
 
       - name: Run model-in-the-loop evaluation
