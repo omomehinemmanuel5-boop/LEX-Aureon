@@ -118,6 +118,7 @@ export default function KeysPage() {
   };
 
   const totalRuns = keys.reduce((sum, key) => sum + key.runs_used, 0);
+  const hasSovereignAccess = keys.some(key => key.plan === 'sovereign' && (key.expires_at === null || key.expires_at > Date.now()));
 
   return (
     <main className="keys-console min-h-screen bg-[#090b11] px-4 pb-12 pt-4 text-slate-100 sm:px-6 sm:pb-16 sm:pt-7 lg:px-8">
@@ -162,15 +163,15 @@ export default function KeysPage() {
               </div>
               <div className="mt-5 grid gap-3 md:grid-cols-2">
                 <article className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Explorer</h3><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">Current free tier</span></div>
+                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Explorer</h3><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">{hasSovereignAccess ? 'Free tier' : 'Current plan'}</span></div>
                   <p className="mt-3 text-3xl font-semibold text-white">$0 <span className="text-xs font-normal text-slate-500">/ always</span></p>
                   <ul className="mt-4 space-y-2 text-sm text-slate-400"><li>✓ Up to 3 API keys per workspace</li><li>✓ 1,000 governed tool runs per key</li><li>✓ Tenant-bound credentials and key revocation</li><li>✓ Core Lex governance and receipts</li></ul>
                 </article>
                 <article className="rounded-2xl border border-[#c9a84c]/35 bg-[linear-gradient(145deg,rgba(201,168,76,0.10),rgba(201,168,76,0.025))] p-5">
-                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Sovereign</h3><span className="rounded-full bg-[#c9a84c]/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#e8c96d]">Upgrade</span></div>
+                  <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Sovereign</h3><span className="rounded-full bg-[#c9a84c]/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#e8c96d]">{hasSovereignAccess ? 'Current plan' : 'Upgrade'}</span></div>
                   <p className="mt-3 text-3xl font-semibold text-[#e8c96d]">$29 <span className="text-xs font-normal text-slate-400">/ 30 days</span></p>
                   <ul className="mt-4 space-y-2 text-sm text-slate-300"><li>✓ 10,000 governed tool runs per key</li><li>✓ Tenant-bound Sovereign API credential</li><li>✓ 30-day access term after verification</li><li>✓ Same core governance and evidence model</li></ul>
-                  <button onClick={() => setShowUpgrade(true)} className="mt-5 min-h-11 w-full rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">Upgrade with crypto →</button>
+                  <button onClick={() => setShowUpgrade(true)} className="mt-5 min-h-11 w-full rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">{hasSovereignAccess ? 'Purchase another 30 days with crypto →' : 'Upgrade with crypto →'}</button>
                 </article>
               </div>
               <p className="mt-3 text-xs leading-5 text-slate-500">Sovereign is a one-time crypto payment for a 30-day access period, not a recurring subscription. Paid access is activated only after payment verification and successful key provisioning.</p>
