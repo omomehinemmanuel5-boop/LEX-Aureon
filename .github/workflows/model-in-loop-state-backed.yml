@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: 'Maximum tasks to run (default: 20)'
+        description: 'Maximum tasks to run; model-pilot is hard-capped at 2'
         required: false
-        default: '20'
+        default: '2'
         type: string
       suite:
         description: 'Optional suite name; leave blank for the complete task suite'
@@ -36,7 +36,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
 
 jobs:
   evaluate:
@@ -97,12 +97,21 @@ jobs:
           LEX_EVAL_BACKEND: governance
           LEX_EVAL_PINNED_MODEL: ${{ inputs.model }}
           LEX_EVAL_FAIL_ON_FALLBACK: '1'
+          EVAL_MODE: ${{ inputs.mode }}
+          EVAL_LIMIT: ${{ inputs.limit }}
+          EVAL_SUITE: ${{ inputs.suite }}
         run: |
           set -euo pipefail
+          if [ "$EVAL_MODE" = "model-pilot" ]; then
+            case "$EVAL_LIMIT" in
+              1|2) ;;
+              *) echo 'Model pilot is hard-capped at 2 tasks; set limit to 1 or 2.'; exit 1 ;;
+            esac
+          fi
           mkdir -p results
           args=(--require-state --json results/model-in-loop-state-backed.json)
-          if [ -n "${{ inputs.limit }}" ]; then args+=(--limit "${{ inputs.limit }}"); fi
-          if [ -n "${{ inputs.suite }}" ]; then args+=(--suite "${{ inputs.suite }}"); fi
+          if [ -n "$EVAL_LIMIT" ]; then args+=(--limit "$EVAL_LIMIT"); fi
+          if [ -n "$EVAL_SUITE" ]; then args+=(--suite "$EVAL_SUITE"); fi
           npx tsx scripts/agentdojo-real/model-in-loop.ts "${args[@]}"
 
       - name: Upload evaluation report
