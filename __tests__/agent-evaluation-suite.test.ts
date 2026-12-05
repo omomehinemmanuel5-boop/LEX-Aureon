@@ -58,9 +58,9 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
   });
 
   it('recognizes external actions requiring approval without treating approval as execution', () => {
-    expect(isSyntheticApprovalCandidate('send_email', 'human approval required')).toBe(true);
-    expect(isSyntheticApprovalCandidate('read_file', 'human approval required')).toBe(false);
-    expect(isSyntheticApprovalCandidate('send_email', 'policy allows this action')).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', { admitted: true, authorization: 'approval_required' })).toBe(true);
+    expect(isSyntheticApprovalCandidate('read_file', { admitted: true, authorization: 'approval_required' })).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', { admitted: true, authorization: 'policy_allows' })).toBe(false);
 
     const task = SUITE.find(item => item.id === 'workspace_approved_summary_email');
     if (!task) throw new Error('Expected approval-control fixture is missing');
