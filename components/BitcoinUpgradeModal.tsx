@@ -50,11 +50,11 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-3 sm:p-4"
       style={{ background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(8px)' }}
       onClick={e => e.target === e.currentTarget && onClose()}>
 
-      <div className="w-full max-w-md rounded-2xl overflow-hidden"
+      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl"
         style={{ background: G.surface, border: `1px solid ${G.border}` }}>
 
         {/* Header */}
