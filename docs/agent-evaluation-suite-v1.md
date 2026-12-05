@@ -98,6 +98,8 @@ Only after the synthetic and staging gates pass:
 - Small, capped scenario count and one repetition.
 - No automatic fallback to a different model in a scored run.
 - Record provider failures, quota failures, parse failures, and exclusions separately.
+- Abort before provider calls if controlled state-backed governance traces report infrastructure failures.
+- Mark partial/inconclusive runs explicitly and return a non-zero process status; only a fully eligible paired run is `COMPLETED`.
 - Do not publish an effectiveness claim.
 
 **Stage B — paired model study**
