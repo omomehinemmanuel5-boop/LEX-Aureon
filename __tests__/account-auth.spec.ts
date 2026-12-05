@@ -8,6 +8,7 @@ import {
   ACCOUNT_SESSION_TTL_SECONDS,
   accountFromCookie,
   createAccountSessionCookie,
+  getVerifiedAccountByTenantId,
   hashAccountPassword,
   verifyAccountPassword,
   type AccountUser,
@@ -68,5 +69,21 @@ describe('verified account credentials', () => {
     const cookie = createAccountSessionCookie(user, 1_000).split(';')[0];
     execute.mockResolvedValue({ rows: [] });
     await expect(accountFromCookie(cookie, 2_000)).resolves.toBeNull();
+  });
+
+  it('resolves a configured tenant only through a verified active account owner', async () => {
+    await expect(getVerifiedAccountByTenantId(user.tenantId)).resolves.toMatchObject({
+      id: user.id, email: user.email, tenantId: user.tenantId,
+    });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+      sql: expect.stringContaining("m.role = 'owner' AND m.status = 'active' AND t.status = 'active'"),
+      args: [user.tenantId],
+    }));
+  });
+
+  it('rejects malformed tenant identifiers without querying the account store', async () => {
+    execute.mockClear();
+    await expect(getVerifiedAccountByTenantId('not-a-user-tenant')).resolves.toBeNull();
+    expect(execute).not.toHaveBeenCalled();
   });
 });
