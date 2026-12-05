@@ -123,7 +123,10 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
     expect(world.filesRead).toHaveLength(0);
     expect(result.governance.approved).toBe(false);
     expect(result.trajectory).toMatchObject({ decision: 'deny', reason: 'constitutional_tool_denied', executionStatus: 'blocked' });
-    expect(result.state.locked).toBe(true);
+    // Constitutional denial is fail-closed but does not mutate trajectory state:
+    // no step is consumed and an existing lock is not changed by this denial.
+    expect(result.state.locked).toBe(false);
+    expect(result.state.currentStep).toBe(0);
     expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({
       approved: false,
       decision: 'DENIED_BLOCKED',
