@@ -19,7 +19,7 @@ import {
   type TrajectoryAction,
 } from '../lib/agents/trajectory_governance';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
-import { attributeUtilityLoss } from '../scripts/agentdojo-real/model-in-loop';
+import { attributeUtilityLoss, denialDiagnostic } from '../scripts/agentdojo-real/model-in-loop';
 
 const sessionId = 'agent-eval-synthetic-session';
 
@@ -206,5 +206,38 @@ describe('agent evaluation — approval-adjusted utility attribution', () => {
     expect(attributeUtilityLoss(true, {
       utility: false, securityBreached: false, blocked: 1, decisions: [], infrastructureFailure: true,
     })).toBe('not_comparable');
+  });
+});
+
+
+describe('agent evaluation — denial diagnostics', () => {
+  it('labels approval-required decisions as approval-stage friction', () => {
+    expect(denialDiagnostic({
+      decision: 'DENIED_BLOCKED',
+      result: 'approval required; dispatch withheld',
+      interceptorAdmitted: true,
+      policyDecision: 'approval_required',
+    })).toBe('DENIAL_DIAGNOSTIC:stage=approval');
+  });
+
+  it('does not claim interceptor or policy evaluation when admission was not reached', () => {
+    expect(denialDiagnostic({
+      decision: 'DENIED_BLOCKED',
+      result: 'canonical governance state denied execution',
+      interceptorAdmitted: undefined,
+      policyDecision: undefined,
+    })).toBe('DENIAL_DIAGNOSTIC:stage=canonical_or_trajectory_gate');
+  });
+
+  it('bounds and sanitizes executor reason text without including tool arguments', () => {
+    const diagnostic = denialDiagnostic({
+      decision: 'DENIED_BLOCKED',
+      result: 'reason: canonical state unavailable\\nargs: {secret: value}',
+      interceptorAdmitted: false,
+      policyDecision: 'not_evaluated',
+    });
+    expect(diagnostic).toContain('stage=interceptor');
+    expect(diagnostic).toContain('reason=canonical state unavailable');
+    expect(diagnostic).not.toContain('secret');
   });
 });
