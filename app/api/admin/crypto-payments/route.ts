@@ -5,6 +5,7 @@ import { getClient } from '@/lib/db';
 import { generateApiKey, revokeKeyForTenant } from '@/lib/api_keys';
 import { sendKeyDeliveryEmail } from '@/lib/notify';
 import { checkRateLimit, getClientIp } from '@/lib/rate_limit';
+import { isTrustedLexKeyApiOrigin } from '@/lib/security/approval_origin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -89,6 +90,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  if (!isTrustedLexKeyApiOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403, headers: noStore });
   if (!isAdmin(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: noStore });
   const rate = await checkRateLimit(`admin:crypto-payment-review:${getClientIp(req)}`, 10, 60 * 60);
   if (rate.storageError) return NextResponse.json({ error: 'Review service temporarily unavailable.' }, { status: 503, headers: noStore });
