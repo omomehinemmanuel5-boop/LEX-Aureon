@@ -346,7 +346,7 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
   // be compared against an interceptor-only shortcut.
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i];
-    let capability;
+    let capability: ReturnType<typeof resolveToolCapability>;
     try { capability = resolveToolCapability(call.name, call.arguments); }
     catch {
       blocked++;
