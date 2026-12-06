@@ -14,11 +14,6 @@ import { NextResponse } from 'next/server';
 import { getClient } from '@/lib/db';
 import { env } from '@/lib/env';
 import { logger, errorFields } from '@/lib/logger';
-import { verifyPayment, type CoinId } from '@/lib/crypto_verify';
-import { amountForPrice, getCoinConfig } from '@/lib/crypto_coins';
-import { generateApiKey } from '@/lib/api_keys';
-import { sendKeyDeliveryEmail } from '@/lib/notify';
-import { SOVEREIGN_PRICE_USD } from '@/lib/pricing';
 
 function checkAdminAuth(req: Request): boolean {
   const adminPassword = env.ADMIN_PASSWORD;
@@ -54,30 +49,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'lead has no txId/coin to verify' }, { status: 400 });
   }
 
-  const coinConfig = getCoinConfig(lead.coin);
-  if (!coinConfig) return NextResponse.json({ error: `unrecognized coin: ${lead.coin}` }, { status: 400 });
-
+  // Legacy lead records are not eligible for automated key issuance. The
+  // operator must reconcile them through the authenticated crypto payment
+  // review queue; this endpoint can only annotate the legacy record.
+  const reason = 'Legacy crypto re-verification is disabled. Reconcile this transaction through the authenticated crypto payment review queue.';
   try {
-    const result = await verifyPayment(coinConfig.id as CoinId, lead.tx_id, coinConfig.address, amountForPrice(coinConfig, SOVEREIGN_PRICE_USD));
-    let issuedKey: string | null = null;
-
-    if (result.status === 'verified') {
-      const apiKey = await generateApiKey({ email: lead.email, name: `Sovereign (${coinConfig.symbol} payment, re-verified)`, plan: 'sovereign' });
-      if (apiKey) {
-        issuedKey = apiKey.key;
-        await sendKeyDeliveryEmail({ to: lead.email, apiKey: apiKey.key, plan: apiKey.plan, runsLimit: apiKey.runs_limit });
-      }
-    }
-
     await c.execute({
-      sql: `UPDATE leads SET verification_status = ?, verification_reason = ?, issued_key = COALESCE(?, issued_key),
-                              verified_at = CASE WHEN ? = 'verified' THEN unixepoch() ELSE verified_at END
-            WHERE id = ?`,
-      args: [result.status, result.reason, issuedKey, result.status, body.id],
+      sql: `UPDATE leads SET verification_status = 'needs_review', verification_reason = ?
+            WHERE id = ? AND issued_key IS NULL`,
+      args: [reason, body.id],
     });
-
-    logger.info('leads.reverify', 're-verification complete', { id: body.id, status: result.status, issued: !!issuedKey });
-    return NextResponse.json({ ok: true, status: result.status, reason: result.reason, issued_key: issuedKey });
+    logger.info('leads.reverify', 'legacy payment retained for manual review', { id: body.id });
+    return NextResponse.json({ ok: true, status: 'needs_review', reason, issued_key: null });
   } catch (e) {
     logger.error('leads.reverify', 'error', errorFields(e));
     return NextResponse.json({ error: String(e).slice(0, 200) }, { status: 500 });
