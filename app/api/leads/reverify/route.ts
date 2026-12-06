@@ -47,10 +47,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'lead has no txId/coin to verify' }, { status: 400 });
   }
 
-  // Legacy lead records are not eligible for automated key issuance. The
-  // operator must reconcile them through the authenticated crypto payment
-  // review queue; this endpoint can only annotate the legacy record.
-  const reason = 'Legacy crypto re-verification is disabled. Reconcile this transaction through the authenticated crypto payment review queue.';
+  // Legacy lead records are not eligible for automated key issuance. They are
+  // not part of the new crypto payment ledger and require separate operator
+  // reconciliation; this endpoint can only annotate the legacy record.
+  const reason = 'Legacy crypto re-verification is disabled. This record requires separate administrator reconciliation; no key is issued here.';
   try {
     await c.execute({
       sql: `UPDATE leads SET verification_status = 'needs_review', verification_reason = ?
