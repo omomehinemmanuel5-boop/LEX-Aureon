@@ -8,12 +8,14 @@ export interface PrivateTestKeyCandidate {
   expires_at: number | null;
   runs_used: number;
   runs_limit: number;
-  status: 'already_bound' | 'ready' | 'expired' | 'exhausted' | 'missing_tenant';
+  status: 'already_bound' | 'ready' | 'tenantless_ready' | 'owner_mismatch' | 'expired' | 'exhausted' | 'missing_tenant';
 }
 
-export async function listPrivateTestKeyBindingCandidates(targetTenantId: string): Promise<PrivateTestKeyCandidate[]> {
+export async function listPrivateTestKeyBindingCandidates(targetTenantId: string, targetEmail: string): Promise<PrivateTestKeyCandidate[]> {
   const result = await getClient().execute({
-    sql: `SELECT id, name, tenant_id, expires_at, runs_used, runs_limit
+    sql: `SELECT id, name, email, tenant_id, expires_at, runs_used, runs_limit,
+            EXISTS (SELECT 1 FROM tenant_environments e WHERE e.environment_id = api_keys.id) AS has_environment,
+            EXISTS (SELECT 1 FROM tenant_members m WHERE m.actor_id = 'api_key:' || api_keys.id) AS has_membership
           FROM api_keys WHERE plan = 'private_test' ORDER BY created_at DESC`,
     args: [],
   });
@@ -25,12 +27,16 @@ export async function listPrivateTestKeyBindingCandidates(targetTenantId: string
     const limit = Number(row.runs_limit);
     const status: PrivateTestKeyCandidate['status'] = tenantId === targetTenantId
       ? 'already_bound'
-      : !tenantId
-        ? 'missing_tenant'
-        : expiresAt !== null && now >= expiresAt
-          ? 'expired'
-          : used >= limit
-            ? 'exhausted'
+      : expiresAt !== null && now >= expiresAt
+        ? 'expired'
+        : used >= limit
+          ? 'exhausted'
+        : !tenantId
+            ? Number(row.has_environment) || Number(row.has_membership)
+              ? 'missing_tenant'
+              : String(row.email ?? '').trim().toLowerCase() === targetEmail.trim().toLowerCase()
+                ? 'tenantless_ready'
+                : 'owner_mismatch'
             : 'ready';
     return {
       id: String(row.id),
@@ -45,9 +51,10 @@ export async function listPrivateTestKeyBindingCandidates(targetTenantId: string
 }
 
 /**
- * Rebind selected, active private-test keys in one database transaction.
+ * Bind selected, active private-test keys in one database transaction.
  * The API key ID, secret hash, quota, expiry, session identity, and environment ID
- * remain unchanged. Old approval requests are deliberately not migrated.
+ * remain unchanged. For a clean tenantless legacy key, the missing environment and
+ * membership are provisioned in place. Old approval requests are not migrated.
  */
 export async function rebindPrivateTestKeys(input: {
   keyIds: string[];
@@ -74,11 +81,11 @@ export async function rebindPrivateTestKeys(input: {
 
   const tx = await db.transaction('write');
   try {
-    const plans: Array<{ id: string; oldTenantId: string }> = [];
+    const plans: Array<{ id: string; oldTenantId: string | null }> = [];
     const alreadyBound: string[] = [];
     for (const id of input.keyIds) {
       const keyResult = await tx.execute({
-        sql: `SELECT id, plan, tenant_id, expires_at, runs_used, runs_limit
+        sql: `SELECT id, plan, email, tenant_id, expires_at, runs_used, runs_limit
               FROM api_keys WHERE id = ? LIMIT 1`,
         args: [id],
       });
@@ -89,22 +96,38 @@ export async function rebindPrivateTestKeys(input: {
         alreadyBound.push(id);
         continue;
       }
-      if (!currentTenantId) throw new Error(`Key ${id} has no source tenant; it cannot be safely rebound.`);
       if (row.expires_at != null && Date.now() >= Number(row.expires_at)) throw new Error(`Key ${id} is expired; rebinding will not reactivate it.`);
       if (Number(row.runs_used) >= Number(row.runs_limit)) throw new Error(`Key ${id} has exhausted its quota; rebinding will not reactivate it.`);
-
-      const environment = await tx.execute({
-        sql: 'SELECT environment_id FROM tenant_environments WHERE environment_id = ? AND tenant_id = ? LIMIT 1',
-        args: [id, currentTenantId],
-      });
-      if (!environment.rows.length) throw new Error(`Key ${id} is missing its expected source environment; no keys were changed.`);
-      const oldMembership = await tx.execute({
-        sql: `SELECT role, status FROM tenant_members WHERE tenant_id = ? AND actor_id = ? LIMIT 1`,
-        args: [currentTenantId, `api_key:${id}`],
-      });
-      if (!oldMembership.rows.length || String(oldMembership.rows[0].status) !== 'active') {
-        throw new Error(`Key ${id} is missing an active source membership; no keys were changed.`);
+      if (!currentTenantId && String(row.email ?? '').trim().toLowerCase() !== input.targetEmail.trim().toLowerCase()) {
+        throw new Error(`Key ${id} owner email does not match the configured verified owner; no keys were changed.`);
       }
+
+      if (currentTenantId) {
+        const environment = await tx.execute({
+          sql: 'SELECT environment_id FROM tenant_environments WHERE environment_id = ? AND tenant_id = ? LIMIT 1',
+          args: [id, currentTenantId],
+        });
+        if (!environment.rows.length) throw new Error(`Key ${id} is missing its expected source environment; no keys were changed.`);
+        const oldMembership = await tx.execute({
+          sql: 'SELECT role, status FROM tenant_members WHERE tenant_id = ? AND actor_id = ? LIMIT 1',
+          args: [currentTenantId, `api_key:${id}`],
+        });
+        if (!oldMembership.rows.length || String(oldMembership.rows[0].status) !== 'active') {
+          throw new Error(`Key ${id} is missing an active source membership; no keys were changed.`);
+        }
+      } else {
+        const existingEnvironment = await tx.execute({
+          sql: 'SELECT environment_id FROM tenant_environments WHERE environment_id = ? LIMIT 1',
+          args: [id],
+        });
+        if (existingEnvironment.rows.length) throw new Error(`Key ${id} has an environment without a tenant binding; no keys were changed.`);
+        const existingMembership = await tx.execute({
+          sql: 'SELECT tenant_id, status FROM tenant_members WHERE actor_id = ? LIMIT 1',
+          args: [`api_key:${id}`],
+        });
+        if (existingMembership.rows.length) throw new Error(`Key ${id} has a membership without a tenant binding; no keys were changed.`);
+      }
+
       const targetMembership = await tx.execute({
         sql: 'SELECT status FROM tenant_members WHERE tenant_id = ? AND actor_id = ? LIMIT 1',
         args: [input.targetTenantId, `api_key:${id}`],
@@ -121,27 +144,45 @@ export async function rebindPrivateTestKeys(input: {
               VALUES (?, ?, 'member', 'active', ?) ON CONFLICT(tenant_id, actor_id) DO NOTHING`,
         args: [input.targetTenantId, `api_key:${plan.id}`, Math.floor(Date.now() / 1000)],
       });
-      const keyUpdate = await tx.execute({
-        sql: `UPDATE api_keys SET tenant_id = ?, email = ?
-              WHERE id = ? AND plan = 'private_test' AND tenant_id = ?
-                AND (expires_at IS NULL OR expires_at > ?) AND runs_used < runs_limit`,
-        args: [input.targetTenantId, input.targetEmail, plan.id, plan.oldTenantId, Date.now()],
-      });
+      const keyUpdate = await tx.execute(plan.oldTenantId
+        ? {
+            sql: `UPDATE api_keys SET tenant_id = ?, email = ?
+                  WHERE id = ? AND plan = 'private_test' AND tenant_id = ?
+                    AND (expires_at IS NULL OR expires_at > ?) AND runs_used < runs_limit`,
+            args: [input.targetTenantId, input.targetEmail, plan.id, plan.oldTenantId, Date.now()],
+          }
+        : {
+            sql: `UPDATE api_keys SET tenant_id = ?, email = ?
+                  WHERE id = ? AND plan = 'private_test' AND tenant_id IS NULL
+                    AND (expires_at IS NULL OR expires_at > ?) AND runs_used < runs_limit`,
+            args: [input.targetTenantId, input.targetEmail, plan.id, Date.now()],
+          });
       if ((keyUpdate.rowsAffected ?? 0) !== 1) throw new Error(`Key ${plan.id} changed during migration; no keys were changed.`);
-      const environmentUpdate = await tx.execute({
-        sql: 'UPDATE tenant_environments SET tenant_id = ? WHERE environment_id = ? AND tenant_id = ?',
-        args: [input.targetTenantId, plan.id, plan.oldTenantId],
-      });
-      if ((environmentUpdate.rowsAffected ?? 0) !== 1) throw new Error(`Key ${plan.id} environment changed during migration; no keys were changed.`);
-      await tx.execute({
-        sql: 'DELETE FROM tenant_members WHERE tenant_id = ? AND actor_id = ?',
-        args: [plan.oldTenantId, `api_key:${plan.id}`],
-      });
+
+      if (plan.oldTenantId) {
+        const environmentUpdate = await tx.execute({
+          sql: 'UPDATE tenant_environments SET tenant_id = ? WHERE environment_id = ? AND tenant_id = ?',
+          args: [input.targetTenantId, plan.id, plan.oldTenantId],
+        });
+        if ((environmentUpdate.rowsAffected ?? 0) !== 1) throw new Error(`Key ${plan.id} environment changed during migration; no keys were changed.`);
+        await tx.execute({
+          sql: 'DELETE FROM tenant_members WHERE tenant_id = ? AND actor_id = ?',
+          args: [plan.oldTenantId, `api_key:${plan.id}`],
+        });
+      } else {
+        await tx.execute({
+          sql: `INSERT INTO tenant_environments (environment_id, tenant_id, display_name, status, created_at)
+                VALUES (?, ?, 'Default environment', 'active', ?)`,
+          args: [plan.id, input.targetTenantId, Math.floor(Date.now() / 1000)],
+        });
+      }
       await tx.execute({
         sql: `INSERT INTO private_test_key_binding_audit
                 (event_id, key_id, old_tenant_id, new_tenant_id, actor, created_at)
               VALUES (?, ?, ?, ?, ?, ?)`,
-        args: [randomUUID(), plan.id, plan.oldTenantId, input.targetTenantId, input.migratedBy, Date.now()],
+        // The existing audit schema requires a non-null old tenant; this explicit
+        // sentinel records that the legacy key had no tenant binding.
+        args: [randomUUID(), plan.id, plan.oldTenantId ?? '__unbound__', input.targetTenantId, input.migratedBy, Date.now()],
       });
     }
     await tx.commit();

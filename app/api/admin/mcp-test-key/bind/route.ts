@@ -56,14 +56,14 @@ export async function POST(req: Request) {
 
     if (request.action === 'preview') {
       if (request.key_ids !== undefined) return json({ error: 'Do not provide key_ids for a preview.' }, 400);
-      const candidates = await listPrivateTestKeyBindingCandidates(owner.tenantId);
+      const candidates = await listPrivateTestKeyBindingCandidates(owner.tenantId, owner.email);
       return json({
         ok: true,
         dry_run: true,
         owner_email: owner.email,
         tenant_id: owner.tenantId,
         candidates,
-        message: 'Preview only: no keys or approvals were changed. Rebind only the listed key IDs you recognize.',
+        message: 'Preview only: no keys or approvals were changed. tenantless_ready keys have no existing environment or membership; rebind only selected key IDs you recognize.',
       });
     }
 
@@ -87,7 +87,7 @@ export async function POST(req: Request) {
       owner_email: owner.email,
       tenant_id: owner.tenantId,
       ...result,
-      message: 'Selected active keys were rebound without changing key secrets, key IDs, plans, quotas, expiries, or environment IDs. Existing approval requests were not moved.',
+      message: 'Selected active keys were bound without changing key secrets, key IDs, plans, quotas, or expiries. Missing default environments and memberships were provisioned only for clean tenantless keys; existing environments retained their IDs. Existing approval requests were not moved.',
     });
   } catch (error) {
     return json({
