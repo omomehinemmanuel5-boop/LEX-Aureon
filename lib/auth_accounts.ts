@@ -304,3 +304,18 @@ export async function accountFromCookie(cookieHeader: string | null, nowMs = Dat
   });
   return result.rows[0] ? rowToUser(result.rows[0] as Record<string, unknown>) : null;
 }
+
+/** Resolve an active, verified account owner from a configured tenant ID. */
+export async function getVerifiedAccountByTenantId(tenantId: string): Promise<AccountUser | null> {
+  if (!/^tn_user_[A-Za-z0-9_-]{8,80}$/.test(tenantId)) return null;
+  await ensureAccountSchema();
+  const result = await getClient().execute({
+    sql: `SELECT u.id, u.email, u.company_name, u.tenant_id FROM account_users u
+          JOIN tenant_members m ON m.tenant_id = u.tenant_id AND m.actor_id = 'user:' || u.id
+          JOIN tenants t ON t.id = u.tenant_id
+          WHERE u.tenant_id = ? AND u.email_verified = 1
+            AND m.role = 'owner' AND m.status = 'active' AND t.status = 'active' LIMIT 1`,
+    args: [tenantId],
+  });
+  return result.rows[0] ? rowToUser(result.rows[0] as Record<string, unknown>) : null;
+}
