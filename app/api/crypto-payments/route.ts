@@ -36,12 +36,16 @@ async function ensurePaymentSchema() {
 export async function POST(req: Request) {
   if (!isTrustedLexKeyApiOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
   const user = await accountFromCookie(req.headers.get('cookie')).catch(() => null);
-  if (!user) return NextResponse.json({ error: 'Verified account sign-in required. Submit payment proof from your authenticated /keys workspace.' }, { status: 401 });
+  if (!user?.tenantId) return NextResponse.json({ error: 'Verified account and tenant sign-in required. Submit payment proof from your authenticated /keys workspace.' }, { status: 401 });
 
   let body: unknown;
   try { body = await req.json(); } catch { return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 }); }
   const parsed = Schema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid payment proof.' }, { status: 400 });
+  const txId = parsed.data.txId.trim();
+  // Hex transaction hashes are case-insensitive. Canonicalize them before the
+  // unique-ledger lookup so case variants cannot be claimed by another tenant.
+  const canonicalTxId = /^(?:0x)?[a-f0-9]{64}$/i.test(txId) ? txId.toLowerCase() : txId;
   const coin = getCoinConfig(parsed.data.coin);
   if (!coin) return NextResponse.json({ error: 'Unsupported payment coin.' }, { status: 400 });
 
@@ -52,10 +56,10 @@ export async function POST(req: Request) {
     await db.execute({
       sql: `INSERT INTO crypto_payments (id, tx_id, user_id, tenant_id, email, plan, coin, amount, destination_address, quote_status, status)
             VALUES (?, ?, ?, ?, ?, 'sovereign', ?, 'UNQUOTED', ?, 'unquoted', 'pending')`,
-      args: [id, parsed.data.txId, user.id, user.tenantId, user.email, coin.symbol, coin.address],
+      args: [id, canonicalTxId, user.id, user.tenantId, user.email, coin.symbol, coin.address],
     });
   } catch {
-    const existing = await db.execute({ sql: 'SELECT user_id, tenant_id, status, verification_reason, api_key_id FROM crypto_payments WHERE tx_id = ? LIMIT 1', args: [parsed.data.txId] });
+    const existing = await db.execute({ sql: 'SELECT user_id, tenant_id, status, verification_reason, api_key_id FROM crypto_payments WHERE tx_id = ? LIMIT 1', args: [canonicalTxId] });
     const row = existing.rows[0];
     if (!row) return NextResponse.json({ error: 'Payment record could not be created. Please retry.' }, { status: 500 });
     if (String(row.user_id) !== user.id || String(row.tenant_id) !== user.tenantId) {
