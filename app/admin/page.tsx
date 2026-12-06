@@ -43,6 +43,15 @@ export default function AdminPage() {
     }
   }, []);
 
+  const copyIssuedKey = async () => {
+    try {
+      await navigator.clipboard.writeText(issuedKey);
+      setPaymentNotice('One-time API key copied to clipboard.');
+    } catch {
+      setPaymentNotice('Clipboard access was blocked. Select and copy the key manually.');
+    }
+  };
+
   const reviewPayment = async (payment: CryptoPayment, action: 'approve' | 'reject') => {
     const note = window.prompt(action === 'approve'
       ? 'Record the evidence you independently checked (network, recipient, amount and confirmations). Minimum 20 characters:'
@@ -173,7 +182,7 @@ export default function AdminPage() {
           </div>
           {paymentsError && <p role="alert" className="mt-3 rounded-lg border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-200">{paymentsError}</p>}
           {paymentNotice && <p role="status" className="mt-3 rounded-lg border border-emerald-400/20 bg-emerald-400/10 px-3 py-2 text-xs text-emerald-200">{paymentNotice}</p>}
-          {issuedKey && <div className="mt-3 rounded-lg border border-emerald-400/30 bg-black/20 p-3"><p className="text-xs font-semibold text-emerald-200">One-time API key — copy and deliver securely</p><code className="mt-2 block break-all text-xs text-white">{issuedKey}</code><button onClick={() => void navigator.clipboard.writeText(issuedKey)} className="mt-3 min-h-9 rounded-lg px-3 py-2 text-xs font-semibold" style={{ background: G.gold, color: '#07070d' }}>Copy key</button><button onClick={() => setIssuedKey('')} className="ml-2 min-h-9 rounded-lg border px-3 py-2 text-xs" style={{ borderColor: G.border, color: '#c4cfe0' }}>Hide key</button></div>}
+          {issuedKey && <div className="mt-3 rounded-lg border border-emerald-400/30 bg-black/20 p-3"><p className="text-xs font-semibold text-emerald-200">One-time API key — copy and deliver securely</p><code className="mt-2 block break-all text-xs text-white">{issuedKey}</code><button onClick={() => void copyIssuedKey()} className="mt-3 min-h-9 rounded-lg px-3 py-2 text-xs font-semibold" style={{ background: G.gold, color: '#07070d' }}>Copy key</button><button onClick={() => setIssuedKey('')} className="ml-2 min-h-9 rounded-lg border px-3 py-2 text-xs" style={{ borderColor: G.border, color: '#c4cfe0' }}>Hide key</button></div>}
           {paymentsLoading ? <p className="py-6 text-center text-xs" style={{ color: '#8a9ab0' }}>Loading payment records…</p>
             : cryptoPayments.length === 0 ? <p className="py-6 text-center text-xs" style={{ color: '#8a9ab0' }}>No crypto payment submissions in the latest 100 records.</p>
             : <div className="mt-4 space-y-3">{cryptoPayments.map(payment => <article key={payment.id} className="min-w-0 rounded-xl border p-3 sm:p-4" style={{ borderColor: G.border, background: 'rgba(0,0,0,0.14)' }}>
