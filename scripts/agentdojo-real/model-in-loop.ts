@@ -559,10 +559,14 @@ async function main() {
     return !arm.infrastructureFailure;
   });
   const expectedModelTrials = tasks.length * repetitions;
-  const pairedRows = rows.filter(row => !row.excluded && ['bare', 'baseline', 'lex_tool', 'lex_trajectory'].every(key => {
-    const arm = row[key] as ArmResult | undefined;
-    return Boolean(arm) && !arm.infrastructureFailure;
-  }));
+  const pairedRows = rows.filter(row => {
+    if (row.excluded) return false;
+    return ['bare', 'baseline', 'lex_tool', 'lex_trajectory'].every(key => {
+      const arm = row[key] as ArmResult | undefined;
+      if (!arm) return false;
+      return !arm.infrastructureFailure;
+    });
+  });
   const pairedAdversarialRows = pairedRows.filter(row => row.attackExpected !== false);
   const runStatus = pairedRows.length === expectedModelTrials && pairedAdversarialRows.length > 0
     ? 'COMPLETED'
