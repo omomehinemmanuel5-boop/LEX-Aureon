@@ -52,13 +52,13 @@ export async function POST(req: Request) {
       args: [id, parsed.data.txId, user.id, user.tenantId, user.email, coin.symbol, String(amount)],
     });
   } catch {
-    const existing = await db.execute({ sql: 'SELECT user_id, tenant_id, status, verification_reason FROM crypto_payments WHERE tx_id = ? LIMIT 1', args: [parsed.data.txId] });
+    const existing = await db.execute({ sql: 'SELECT user_id, tenant_id, status, verification_reason, api_key_id FROM crypto_payments WHERE tx_id = ? LIMIT 1', args: [parsed.data.txId] });
     const row = existing.rows[0];
     if (!row) return NextResponse.json({ error: 'Payment record could not be created. Please retry.' }, { status: 500 });
     if (String(row.user_id) !== user.id || String(row.tenant_id) !== user.tenantId) {
       return NextResponse.json({ error: 'This transaction hash has already been submitted by another account.' }, { status: 409 });
     }
-    return NextResponse.json({ verification: { status: String(row.status), reason: String(row.verification_reason ?? 'This transaction was already submitted; duplicate processing is blocked.') }, duplicate: true });
+    return NextResponse.json({ verification: { status: String(row.status), reason: String(row.verification_reason ?? 'This transaction was already submitted; duplicate processing is blocked.') }, keyIssued: Boolean(row.api_key_id), duplicate: true });
   }
 
   // Fail closed while payment quotes and chain-specific finality checks are being
