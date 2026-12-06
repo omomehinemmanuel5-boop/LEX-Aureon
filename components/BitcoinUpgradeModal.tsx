@@ -11,7 +11,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
   const [txId, setTxId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [verifyResult, setVerifyResult] = useState<{ status: string; reason: string } | null>(null);
+  const [verifyResult, setVerifyResult] = useState<{ status: string; reason: string; keyIssued?: boolean } | null>(null);
 
   const copy = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -30,11 +30,11 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
           txId: txId.trim(), coin: selected.symbol,
         }),
       });
-      const data = await res.json().catch(() => null) as { verification?: { status: string; reason: string }; error?: string } | null;
+      const data = await res.json().catch(() => null) as { verification?: { status: string; reason: string }; keyIssued?: boolean; error?: string } | null;
       if (!res.ok) {
         setVerifyResult({ status: 'error', reason: data?.error || 'Payment submission failed. Please retry.' });
       } else if (data?.verification) {
-        setVerifyResult(data.verification);
+        setVerifyResult({ ...data.verification, keyIssued: data.keyIssued });
       } else {
         setVerifyResult({ status: 'submitted', reason: 'Submission received, but no verification result was returned. Contact support before assuming paid access is active.' });
       }
@@ -61,7 +61,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
               Upgrade to Sovereign
             </p>
             <h2 className="text-white font-bold text-lg mt-0.5">
-              {step === 'select' ? 'Choose Payment Coin' : step === 'pay' ? `Pay with ${selected.name}` : step === 'confirm' ? 'Confirm Payment' : verifyResult?.status === 'verified' ? 'Payment Verified' : verifyResult?.status === 'error' ? 'Submission Failed' : 'Payment Status'}
+              {step === 'select' ? 'Choose Payment Coin' : step === 'pay' ? `Pay with ${selected.name}` : step === 'confirm' ? 'Confirm Payment' : verifyResult?.status === 'verified' && verifyResult.keyIssued ? 'Payment Verified' : verifyResult?.status === 'error' ? 'Submission Failed' : 'Payment Status'}
             </h2>
           </div>
           <button onClick={onClose} className="text-slate-500 hover:text-white text-xl leading-none">×</button>
@@ -182,12 +182,12 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
           {/* STEP 4 — Done */}
           {step === 'done' && (
             <div className="text-center py-6">
-              <div className="text-4xl mb-4">{verifyResult?.status === 'verified' ? '✓' : verifyResult?.status === 'error' || verifyResult?.status === 'failed' ? '!' : '⌛'}</div>
+              <div className="text-4xl mb-4">{verifyResult?.status === 'verified' && verifyResult.keyIssued ? '✓' : verifyResult?.status === 'error' || verifyResult?.status === 'failed' ? '!' : '⌛'}</div>
               <h3 className="text-white font-bold text-lg mb-2">
-                {verifyResult?.status === 'verified' ? 'Payment Verified' : verifyResult?.status === 'error' || verifyResult?.status === 'failed' ? 'Could Not Confirm Submission' : verifyResult?.status === 'needs_review' ? 'Manual Review Required' : 'Payment Proof Received'}
+                {verifyResult?.status === 'verified' && verifyResult.keyIssued ? 'Payment Verified' : verifyResult?.status === 'error' || verifyResult?.status === 'failed' ? 'Could Not Confirm Submission' : verifyResult?.status === 'needs_review' ? 'Manual Review Required' : 'Payment Proof Received'}
               </h3>
               <p className="text-slate-400 text-sm leading-6 mb-6">
-                {verifyResult?.reason || 'The payment proof has been submitted.'} {verifyResult?.status === 'verified' ? '' : 'No paid access is active until verification succeeds and key provisioning is confirmed.'}
+                {verifyResult?.reason || 'The payment proof has been submitted.'} {verifyResult?.keyIssued ? 'A 30-day Sovereign key is associated with this payment and can be managed from /keys.' : 'No paid access is active until a reviewer confirms the payment and key provisioning is completed.'}
               </p>
               <button onClick={onClose}
                 className="px-6 py-2.5 rounded-xl font-bold text-sm"
