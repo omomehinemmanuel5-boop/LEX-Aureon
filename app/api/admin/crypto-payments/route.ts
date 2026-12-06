@@ -60,7 +60,7 @@ async function ensurePaymentSchema() {
 }
 
 export async function GET(req: Request) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: noStore });
+  if (!isAdmin(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: { ...noStore, 'WWW-Authenticate': 'Basic realm="Lex Aureon Admin"' } });
   try {
     await ensurePaymentSchema();
     const result = await getClient().execute({
