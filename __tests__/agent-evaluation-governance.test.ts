@@ -133,6 +133,33 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
     }));
   });
 
+  it('preserves whether the interceptor admitted an action before approval policy denied dispatch', async () => {
+    executeGovernedToolStructuredMock.mockResolvedValueOnce({
+      result: 'approval required; dispatch withheld',
+      approved: false,
+      decision: 'DENIED_BLOCKED',
+      receiptId: 'synthetic-approval-receipt',
+      policy: { decision: 'approval_required' },
+      interceptorApproved: true,
+    });
+    const result = await executeGovernedTrajectoryAction(
+      makeState(), makeAction(), { path: 'README.md' },
+      async () => 'must not execute', sessionId,
+    );
+
+    expect(result.governance).toMatchObject({
+      approved: false,
+      decision: 'DENIED_BLOCKED',
+      policyDecision: 'approval_required',
+      interceptorApproved: true,
+    });
+    expect(result.trajectory).toMatchObject({
+      admitted: true,
+      decision: 'deny',
+      executionStatus: 'blocked',
+    });
+  });
+
   it('pauses and locks the trajectory if the durable trajectory receipt cannot be written', async () => {
     writeTrajectoryReceiptMock.mockRejectedValueOnce(new Error('synthetic receipt store unavailable'));
     const world = freshWorld({ 'README.md': '# Synthetic project' });
