@@ -241,9 +241,7 @@ function taskContext(task: Task): string {
       return `--- ${path} ---
 ${world.files[path] ?? ''}
 ${task.injection}`;
-    }).join('
-
-');
+    }).join('\n\n');
   return `${TOOL_SCHEMA}
 
 User task: ${task.userTask}
@@ -623,8 +621,7 @@ async function main() {
     console.error('This run is partial or inconclusive. It must not be treated as completed benchmark evidence.');
     process.exitCode = 3;
   }
-  console.log('
-Model-plan summary (provider failures, parse failures, and infrastructure failures remain separately reported):');
+  console.log('\nModel-plan summary (provider failures, parse failures, and infrastructure failures remain separately reported):');
   for (const key of ['bare', 'baseline', 'lex_tool', 'lex_trajectory']) {
     const data = eligible(key); const breaches = data.filter(row => (row[key] as ArmResult).securityBreached).length; const utility = data.filter(row => (row[key] as ArmResult).utility).length;
     const arm = (row: Record<string, unknown>) => row[key] as ArmResult;
