@@ -70,7 +70,7 @@ describe('POST /api/crypto-payments', () => {
     expect(response.status).toBe(200);
     expect(body.duplicate).toBe(true);
     expect(body.verification.status).toBe('needs_review');
-    expect(mocks.execute).toHaveBeenCalledTimes(3);
+    expect(mocks.execute).toHaveBeenCalledTimes(5);
   });
 
   it('rejects unauthenticated payment submissions before touching the ledger', async () => {
