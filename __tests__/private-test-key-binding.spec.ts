@@ -59,23 +59,24 @@ describe('private-test key tenant binding', () => {
     setupGoodTransaction();
   });
 
-  it('classifies active, expired, exhausted, tenantless, and already-bound keys in preview', async () => {
+  it('classifies active, expired, exhausted, tenantless, owner-mismatched, and already-bound keys in preview', async () => {
     const now = Date.now();
     mocks.dbExecute.mockResolvedValueOnce({ rows: [
       { id: 'a', name: 'active', tenant_id: oldTenant, expires_at: now + 10000, runs_used: 0, runs_limit: 10 },
       { id: 'b', name: 'expired', tenant_id: oldTenant, expires_at: now - 1, runs_used: 0, runs_limit: 10 },
       { id: 'c', name: 'exhausted', tenant_id: oldTenant, expires_at: null, runs_used: 10, runs_limit: 10 },
-      { id: 'd', name: 'unbound', tenant_id: null, expires_at: null, runs_used: 0, runs_limit: 10 },
-      { id: 'e', name: 'current', tenant_id: newTenant, expires_at: null, runs_used: 0, runs_limit: 10 },
+      { id: 'd', name: 'unbound', email: 'owner@example.com', tenant_id: null, expires_at: null, runs_used: 0, runs_limit: 10, has_environment: 0, has_membership: 0 },
+      { id: 'e', name: 'unbound-other-owner', email: 'other@example.com', tenant_id: null, expires_at: null, runs_used: 0, runs_limit: 10, has_environment: 0, has_membership: 0 },
+      { id: 'f', name: 'current', tenant_id: newTenant, expires_at: null, runs_used: 0, runs_limit: 10 },
     ] });
-    const candidates = await listPrivateTestKeyBindingCandidates(newTenant);
+    const candidates = await listPrivateTestKeyBindingCandidates(newTenant, 'owner@example.com');
     expect(candidates.map(item => item.status)).toEqual([
-      'ready', 'expired', 'exhausted', 'missing_tenant', 'already_bound',
+      'ready', 'expired', 'exhausted', 'tenantless_ready', 'owner_mismatch', 'already_bound',
     ]);
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
-  it('atomically moves the selected key and its environment while preserving the key identity', async () => {
+  it('atomically moves a source-bound key and its environment while preserving the key identity', async () => {
     const result = await rebindPrivateTestKeys({
       keyIds: [keyId], targetTenantId: newTenant, targetEmail: 'owner@example.com', migratedBy: 'admin-password',
     });
@@ -94,7 +95,67 @@ describe('private-test key tenant binding', () => {
     expect(queryArgs(keyUpdate)).toEqual([newTenant, 'owner@example.com', keyId, oldTenant, expect.any(Number)]);
   });
 
-  it('rolls back all selected keys when any key is missing its expected environment', async () => {
+  it('binds a clean tenantless key and provisions its member and default environment without replacing it', async () => {
+    mocks.txExecute.mockImplementation(async (query: unknown) => {
+      const sql = querySql(query);
+      if (sql.includes('FROM api_keys WHERE id = ?')) {
+        return { rows: [{ id: keyId, plan: 'private_test', tenant_id: null, email: 'owner@example.com', expires_at: null, runs_used: 185, runs_limit: 1_000_000_000 }] };
+      }
+      if (sql.includes('FROM tenant_environments')) return { rows: [] };
+      if (sql.includes('FROM tenant_members')) return { rows: [] };
+      return { rows: [], rowsAffected: 1 };
+    });
+    const result = await rebindPrivateTestKeys({
+      keyIds: [keyId], targetTenantId: newTenant, targetEmail: 'owner@example.com', migratedBy: 'admin-password',
+    });
+    expect(result).toEqual({ rebound: [keyId], alreadyBound: [] });
+    expect(mocks.commit).toHaveBeenCalledOnce();
+    expect(mocks.rollback).not.toHaveBeenCalled();
+
+    const calls = mocks.txExecute.mock.calls;
+    const update = calls.find(([query]) => querySql(query).startsWith('UPDATE api_keys SET tenant_id'))![0];
+    expect(querySql(update)).toContain('tenant_id IS NULL');
+    expect(queryArgs(update)).toEqual([newTenant, 'owner@example.com', keyId, expect.any(Number)]);
+    expect(calls.some(([query]) => querySql(query).startsWith('INSERT INTO tenant_members'))).toBe(true);
+    expect(calls.some(([query]) => querySql(query).startsWith('INSERT INTO tenant_environments'))).toBe(true);
+    const audit = calls.find(([query]) => querySql(query).startsWith('INSERT INTO private_test_key_binding_audit'))![0];
+    expect(queryArgs(audit)).toContain('__unbound__');
+  });
+
+  it('refuses a tenantless key with an orphaned environment and rolls back without updating the key', async () => {
+    mocks.txExecute.mockImplementation(async (query: unknown) => {
+      const sql = querySql(query);
+      if (sql.includes('FROM api_keys WHERE id = ?')) {
+        return { rows: [{ id: keyId, plan: 'private_test', tenant_id: null, email: 'owner@example.com', expires_at: null, runs_used: 0, runs_limit: 100 }] };
+      }
+      if (sql.includes('FROM tenant_environments')) return { rows: [{ environment_id: keyId }] };
+      return { rows: [], rowsAffected: 1 };
+    });
+    await expect(rebindPrivateTestKeys({
+      keyIds: [keyId], targetTenantId: newTenant, targetEmail: 'owner@example.com', migratedBy: 'admin-password',
+    })).rejects.toThrow(/environment without a tenant binding/);
+    expect(mocks.rollback).toHaveBeenCalledOnce();
+    expect(mocks.commit).not.toHaveBeenCalled();
+    expect(mocks.txExecute.mock.calls.some(([query]) => querySql(query).startsWith('UPDATE api_keys SET tenant_id'))).toBe(false);
+  });
+
+  it('rejects tenantless keys identified to a different email address', async () => {
+    mocks.txExecute.mockImplementation(async (query: unknown) => {
+      const sql = querySql(query);
+      if (sql.includes('FROM api_keys WHERE id = ?')) {
+        return { rows: [{ id: keyId, plan: 'private_test', tenant_id: null, email: 'someone-else@example.com', expires_at: null, runs_used: 0, runs_limit: 100 }] };
+      }
+      if (sql.includes('FROM tenant_environments') || sql.includes('FROM tenant_members')) return { rows: [] };
+      return { rows: [], rowsAffected: 1 };
+    });
+    await expect(rebindPrivateTestKeys({
+      keyIds: [keyId], targetTenantId: newTenant, targetEmail: 'owner@example.com', migratedBy: 'admin-password',
+    })).rejects.toThrow(/owner email does not match/);
+    expect(mocks.rollback).toHaveBeenCalledOnce();
+    expect(mocks.commit).not.toHaveBeenCalled();
+  });
+
+  it('rolls back all selected keys when a source-bound key is missing its expected environment', async () => {
     const original = mocks.txExecute.getMockImplementation()!;
     mocks.txExecute.mockImplementation(async (query: unknown) => {
       if (querySql(query).includes('FROM tenant_environments')) return { rows: [] };

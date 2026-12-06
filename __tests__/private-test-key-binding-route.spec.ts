@@ -47,7 +47,7 @@ describe('admin private-test key tenant binding', () => {
     });
     mocks.checkRateLimit.mockResolvedValue({ allowed: true, remaining: 4, retryAfter: 0 });
     mocks.listPrivateTestKeyBindingCandidates.mockResolvedValue([
-      { id: 'key-id-12345678', status: 'ready', tenant_id: 'tn_personal_old', name: 'Current', expires_at: null, runs_used: 3, runs_limit: 100 },
+      { id: 'key-id-12345678', status: 'tenantless_ready', tenant_id: null, name: 'Current', expires_at: null, runs_used: 3, runs_limit: 1_000_000_000 },
     ]);
     mocks.rebindPrivateTestKeys.mockResolvedValue({ rebound: ['key-id-12345678'], alreadyBound: [] });
   });
@@ -94,8 +94,10 @@ describe('admin private-test key tenant binding', () => {
   it('previews candidates without applying a migration', async () => {
     const response = await bindKeys(request('/api/admin/mcp-test-key/bind', { action: 'preview' }));
     expect(response.status).toBe(200);
-    expect((await response.json()).dry_run).toBe(true);
-    expect(mocks.listPrivateTestKeyBindingCandidates).toHaveBeenCalledWith(owner.tenantId);
+    const body = await response.json();
+    expect(body.dry_run).toBe(true);
+    expect(body.candidates[0].status).toBe('tenantless_ready');
+    expect(mocks.listPrivateTestKeyBindingCandidates).toHaveBeenCalledWith(owner.tenantId, owner.email);
     expect(mocks.rebindPrivateTestKeys).not.toHaveBeenCalled();
   });
 

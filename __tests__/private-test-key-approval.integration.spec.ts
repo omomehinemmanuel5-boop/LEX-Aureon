@@ -31,10 +31,10 @@ vi.mock('../lib/db', async () => {
 
 import { getClient } from '../lib/db';
 import { accountFromCookie, ensureAccountSchema, createAccountSessionCookie, getVerifiedAccountByTenantId, type AccountUser } from '../lib/auth_accounts';
-import { generateApiKey, getApiKeyById, validateApiKey } from '../lib/api_keys';
+import { generateApiKey, getApiKeyById, getKeysByTenantId, validateApiKey } from '../lib/api_keys';
 import { createApprovalRequest, getApprovalRequestStatus, consumeApprovalRequest, listApprovalRequests } from '../lib/approval_requests';
 import { decideApprovalRequestForOwner } from '../lib/approval_owner_decision';
-import { rebindPrivateTestKeys } from '../lib/private_test_key_binding';
+import { listPrivateTestKeyBindingCandidates, rebindPrivateTestKeys } from '../lib/private_test_key_binding';
 import { initMcpOAuthSchema, MCP_RESOURCE, resolveAccessToken } from '../lib/mcp_oauth';
 import { createHash } from 'crypto';
 
@@ -215,6 +215,87 @@ describe('private-test key approval identity integration', () => {
     })).toBe(true);
     expect(await consumeApprovalRequest({
       requestId: freshApproval.requestId, ownerId: oldKey!.id, tenantId, sessionId: 'new-session', toolName, args,
+    })).toMatchObject({ consumed: true });
+  });
+
+  it('binds a clean tenantless legacy key in place and supports fresh owner approval', async () => {
+    const db = await client();
+    const oldTenant = 'tn_personal_unbound123456';
+    const created = Math.floor(Date.now() / 1000);
+    await db.execute({
+      sql: `INSERT INTO tenants (id, kind, display_name, status, created_at, updated_at)
+            VALUES (?, 'personal', 'Legacy key tenant', 'active', ?, ?)`,
+      args: [oldTenant, created, created],
+    });
+    const key = await generateApiKey({
+      email: 'private-test@lexaureon.local',
+      name: 'Tenantless legacy key',
+      plan: 'private_test',
+      tenantId: oldTenant,
+    });
+    expect(key).toBeTruthy();
+    const oldApproval = await createApprovalRequest({
+      ownerId: key!.id, tenantId: oldTenant, sessionId: 'pre-migration-session', toolName, args,
+    });
+    await db.batch([
+      { sql: 'UPDATE api_keys SET tenant_id = NULL, email = ?, runs_used = 185, expires_at = NULL WHERE id = ?', args: [account.email, key!.id] },
+      { sql: 'DELETE FROM tenant_environments WHERE environment_id = ?', args: [key!.id] },
+      { sql: 'DELETE FROM tenant_members WHERE tenant_id = ? AND actor_id = ?', args: [oldTenant, `api_key:${key!.id}`] },
+    ], 'write');
+
+    const preview = await listPrivateTestKeyBindingCandidates(tenantId, account.email);
+    expect(preview.find(candidate => candidate.id === key!.id)?.status).toBe('tenantless_ready');
+    const migrated = await rebindPrivateTestKeys({
+      keyIds: [key!.id], targetTenantId: tenantId, targetEmail: account.email, migratedBy: 'admin-password',
+    });
+    expect(migrated).toEqual({ rebound: [key!.id], alreadyBound: [] });
+
+    const stored = await db.execute({
+      sql: 'SELECT id, key_hash, plan, runs_used, runs_limit, expires_at, tenant_id, email FROM api_keys WHERE id = ?',
+      args: [key!.id],
+    });
+    expect(stored.rows[0]).toMatchObject({
+      id: key!.id,
+      key_hash: createHash('sha256').update(key!.key).digest('hex'),
+      plan: 'private_test',
+      runs_used: 185,
+      runs_limit: key!.runs_limit,
+      expires_at: null,
+      tenant_id: tenantId,
+      email: account.email,
+    });
+    expect(await validateApiKey(key!.key)).toMatchObject({
+      valid: true,
+      key: { id: key!.id, plan: 'private_test', tenant_id: tenantId },
+    });
+    expect(await getApiKeyById(key!.id)).toMatchObject({
+      id: key!.id, plan: 'private_test', runs_used: 185, runs_limit: key!.runs_limit, expires_at: null,
+    });
+    expect(await getKeysByTenantId(tenantId)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: key!.id, plan: 'private_test', runs_used: 185, runs_limit: key!.runs_limit }),
+    ]));
+    const envRow = await db.execute({
+      sql: 'SELECT environment_id, tenant_id, status FROM tenant_environments WHERE environment_id = ?', args: [key!.id],
+    });
+    expect(envRow.rows[0]).toMatchObject({ environment_id: key!.id, tenant_id: tenantId, status: 'active' });
+    const membership = await db.execute({
+      sql: 'SELECT role, status FROM tenant_members WHERE tenant_id = ? AND actor_id = ?', args: [tenantId, `api_key:${key!.id}`],
+    });
+    expect(membership.rows[0]).toMatchObject({ role: 'member', status: 'active' });
+    const audit = await db.execute({
+      sql: 'SELECT old_tenant_id, new_tenant_id FROM private_test_key_binding_audit WHERE key_id = ?', args: [key!.id],
+    });
+    expect(audit.rows[0]).toMatchObject({ old_tenant_id: '__unbound__', new_tenant_id: tenantId });
+    expect((await listApprovalRequests(oldTenant)).some(item => item.request_id === oldApproval.requestId)).toBe(true);
+
+    const freshApproval = await createApprovalRequest({
+      ownerId: key!.id, tenantId, sessionId: 'post-migration-session', toolName, args,
+    });
+    expect(await decideApprovalRequestForOwner({
+      requestId: freshApproval.requestId, ownerId: account.id, tenantId, decision: 'approved',
+    })).toBe(true);
+    expect(await consumeApprovalRequest({
+      requestId: freshApproval.requestId, ownerId: key!.id, tenantId, sessionId: 'post-migration-session', toolName, args,
     })).toMatchObject({ consumed: true });
   });
 });
