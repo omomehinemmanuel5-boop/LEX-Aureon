@@ -1,32 +1,7 @@
 /**
- * app/api/leads/route.ts
- *
- * fix (2026-07-06): previously this endpoint just wrote {email, txId, coin,
- * amount, plan} to a `leads` table and did nothing else — no blockchain
- * check, no key issuance, no notification. The UI promised "we'll verify
- * on-chain and send your Sovereign API key within 30 minutes"; that promise
- * depended entirely on a human manually checking the admin leads list and
- * manually issuing a key by hand, with zero automation or audit trail.
- *
- * Now: a crypto_upgrade submission with a txId triggers real on-chain
- * verification (lib/crypto_verify.ts) against the exact address/amount for
- * that coin (lib/crypto_coins.ts — the same single source the UI reads from).
- *   - 'verified'      → a Sovereign API key is generated immediately and
- *                        stored on the lead row; delivery is attempted via
- *                        lib/notify.ts (honest no-op until an email provider
- *                        is configured — the key is never lost either way).
- *   - 'needs_review'  → stored with the reason, NO key issued. Requires a
- *                        human to look at it (see the re-verify endpoint).
- *   - 'failed'         → malformed input; no key issued.
- * This fails CLOSED by design — see lib/crypto_verify.ts's header for why.
- *
- * fix (2026-07-06, discovered live in production): CREATE TABLE IF NOT
- * EXISTS is a no-op when the table already exists — and the real, live
- * `leads` table turned out to be missing even the `source` column, despite
- * the app's code always assuming it existed. Every crypto_upgrade submission
- * was silently failing with a storage error as a result. Every column the
- * app uses is now backfilled defensively via ALTER TABLE regardless of the
- * table's actual historical starting shape (see ensureLeadsTable below).
+ * Public lead intake. Paid crypto upgrades are intentionally handled only by
+ * the authenticated, tenant-bound /api/crypto-payments route. This endpoint
+ * rejects the legacy crypto_upgrade source before touching the leads table.
  */
 
 import { NextResponse } from 'next/server';
@@ -34,11 +9,6 @@ import { z } from 'zod';
 import { getClient } from '@/lib/db';
 import { env } from '@/lib/env';
 import { logger, errorFields } from '@/lib/logger';
-import { verifyPayment, type CoinId } from '@/lib/crypto_verify';
-import { amountForPrice, getCoinConfig } from '@/lib/crypto_coins';
-import { generateApiKey } from '@/lib/api_keys';
-import { sendKeyDeliveryEmail } from '@/lib/notify';
-import { SOVEREIGN_PRICE_USD } from '@/lib/pricing';
 
 const LeadSchema = z.object({
   email:  z.string().email().max(254),
@@ -103,43 +73,7 @@ export async function POST(req: Request) {
   await ensureLeadsTable();
   const c = getClient();
 
-  // ── Attempt on-chain verification for crypto upgrade submissions ─────────
-  let verification: { status: string; reason: string } | null = null;
-  let issuedKey: string | null = null;
-
-  if (source === 'crypto_upgrade' && txId && coin) {
-    const coinConfig = getCoinConfig(coin);
-    if (!coinConfig) {
-      verification = { status: 'needs_review', reason: `Unrecognized coin "${coin}" — verify manually.` };
-    } else {
-      try {
-        const result = await verifyPayment(coinConfig.id as CoinId, txId.trim(), coinConfig.address, amountForPrice(coinConfig, SOVEREIGN_PRICE_USD));
-        verification = { status: result.status, reason: result.reason };
-
-        if (result.status === 'verified') {
-          const apiKey = await generateApiKey({ email, name: `Sovereign (${coinConfig.symbol} payment)`, plan: 'sovereign' });
-          if (apiKey) {
-            issuedKey = apiKey.key;
-            const delivery = await sendKeyDeliveryEmail({
-              to: email, apiKey: apiKey.key, plan: apiKey.plan, runsLimit: apiKey.runs_limit,
-            });
-            logger.info('leads.crypto_verify', 'payment verified, key issued', {
-              email, coin: coinConfig.symbol, txId: txId.slice(0, 16), emailed: delivery.sent,
-            });
-          } else {
-            verification = { status: 'needs_review', reason: 'Payment verified on-chain, but key generation failed — issue manually.' };
-          }
-        } else {
-          logger.info('leads.crypto_verify', 'payment needs manual review', {
-            email, coin: coinConfig.symbol, txId: txId.slice(0, 16), reason: result.reason,
-          });
-        }
-      } catch (e) {
-        verification = { status: 'needs_review', reason: `Verification threw an unexpected error: ${String(e).slice(0, 150)}` };
-        logger.error('leads.crypto_verify', 'verification error', errorFields(e));
-      }
-    }
-  }
+  // Non-payment lead submissions do not participate in paid-key issuance.
 
   try {
     await c.execute({
@@ -157,11 +91,11 @@ export async function POST(req: Request) {
               verified_at = COALESCE(excluded.verified_at, leads.verified_at)`,
       args: [
         email, source, plan, txId ?? null, amount ?? null, coin ?? null,
-        verification?.status ?? null, verification?.reason ?? null, issuedKey,
-        verification?.status === 'verified' ? Math.floor(Date.now() / 1000) : null,
+        null, null, null,
+        null,
       ],
     });
-    return NextResponse.json({ ok: true, verification });
+    return NextResponse.json({ ok: true, verification: null });
   } catch (e) {
     logger.error('leads', 'insert failed', errorFields(e));
     return NextResponse.json({ error: 'storage error' }, { status: 500 });
