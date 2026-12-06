@@ -15,7 +15,6 @@ type Receipt = {
   m_score: number;
   risk_level: string;
   sigma_viol: number;
-  reason: string;
   policy_version: string;
   created_at: number;
 };
@@ -81,7 +80,6 @@ export default function WorkspaceReceiptPage() {
                 <div className="rounded-xl border border-white/[0.08] p-4 sm:col-span-2"><p className="text-[10px] uppercase tracking-wider text-slate-500">Timestamp</p><p className="mt-2 text-sm text-slate-200">{new Date(receipt.created_at).toLocaleString()}</p></div>
                 <div className="rounded-xl border border-white/[0.08] p-4 sm:col-span-2"><p className="text-[10px] uppercase tracking-wider text-slate-500">Session reference</p><p className="mt-2 break-all font-mono text-xs text-slate-300">{receipt.session_id || 'Not recorded'}</p></div>
               </div>
-              <div className="mt-4 rounded-xl border border-white/[0.08] bg-black/20 p-4"><p className="text-[10px] uppercase tracking-wider text-slate-500">Governance rationale</p><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-300">{receipt.reason || 'No rationale recorded.'}</p></div>
               <p className="mt-4 text-[11px] leading-5 text-slate-500">This view is tenant-scoped through the API key that produced the receipt. It excludes raw action arguments, credentials, and secret material.</p>
             </> : null}
         </div>
