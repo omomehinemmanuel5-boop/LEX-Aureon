@@ -60,6 +60,10 @@ export default function KeysPage() {
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityError, setActivityError] = useState('');
   const [approvalFilter, setApprovalFilter] = useState<'all' | WorkspaceApproval['status']>('all');
+  const [activityQuery, setActivityQuery] = useState('');
+  const [activityWindow, setActivityWindow] = useState<'all' | '7d' | '30d'>('all');
+  const [approvalPage, setApprovalPage] = useState(0);
+  const [receiptPage, setReceiptPage] = useState(0);
 
   const refreshKeys = useCallback(async () => {
     setLoadingKeys(true);
@@ -91,7 +95,7 @@ export default function KeysPage() {
     setActivityLoading(true);
     setActivityError('');
     try {
-      const response = await fetch('/api/workspace/activity?limit=12', {
+      const response = await fetch('/api/workspace/activity?limit=50', {
         credentials: 'same-origin',
         cache: 'no-store',
       });
@@ -171,9 +175,22 @@ export default function KeysPage() {
 
   const totalRuns = keys.reduce((sum, key) => sum + key.runs_used, 0);
   const hasSovereignAccess = keys.some(key => key.plan === 'sovereign' && (key.expires_at === null || key.expires_at > Date.now()));
-  const filteredApprovals = (activity?.approvals ?? []).filter(item => approvalFilter === 'all' || item.status === approvalFilter);
-  const recentApprovals = filteredApprovals.slice(0, 6);
-  const recentReceipts = (activity?.receipts ?? []).slice(0, 6);
+  const activityCutoff = activityWindow === 'all' ? 0 : Date.now() - (activityWindow === '7d' ? 7 : 30) * 24 * 60 * 60 * 1000;
+  const query = activityQuery.trim().toLowerCase();
+  const filteredApprovals = (activity?.approvals ?? []).filter(item =>
+    (approvalFilter === 'all' || item.status === approvalFilter) &&
+    (!activityCutoff || item.created_at >= activityCutoff) &&
+    (!query || item.tool_name.toLowerCase().includes(query) || item.request_id.toLowerCase().includes(query) || item.status.includes(query))
+  );
+  const filteredReceipts = (activity?.receipts ?? []).filter(item =>
+    (!activityCutoff || item.created_at >= activityCutoff) &&
+    (!query || item.tool_name.toLowerCase().includes(query) || item.receipt_id.toLowerCase().includes(query) || item.decision.toLowerCase().includes(query) || item.policy_version.toLowerCase().includes(query))
+  );
+  const pageSize = 6;
+  const recentApprovals = filteredApprovals.slice(approvalPage * pageSize, (approvalPage + 1) * pageSize);
+  const recentReceipts = filteredReceipts.slice(receiptPage * pageSize, (receiptPage + 1) * pageSize);
+  const approvalPages = Math.max(1, Math.ceil(filteredApprovals.length / pageSize));
+  const receiptPages = Math.max(1, Math.ceil(filteredReceipts.length / pageSize));
   const pendingApprovals = (activity?.approvals ?? []).filter(item => item.status === 'pending').length;
 
   return (
@@ -264,9 +281,10 @@ export default function KeysPage() {
                 <div className={panel + ' px-5 py-10 text-center'}><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] text-xl text-slate-400">⌁</div><h3 className="mt-4 font-semibold text-white">No API keys yet</h3><p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-400">Generate your first key to connect an application or agent to Lex governance.</p></div>
               ) : <div className="space-y-3">{keys.map(key => {
                 const usage = key.runs_limit > 0 ? Math.min(100, (key.runs_used / key.runs_limit) * 100) : 0;
+                const expired = key.expires_at !== null && key.expires_at <= Date.now();
                 const exhausted = key.runs_used >= key.runs_limit;
                 return <article key={key.id} className={panel + ' p-4 sm:p-5'}>
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-white">{key.name}</h3><span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ' + (exhausted ? 'bg-amber-400/10 text-amber-300' : 'bg-emerald-400/10 text-emerald-300')}>{exhausted ? 'Quota reached' : 'Stored'}</span><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">{key.plan}</span></div><code className="mt-2 block break-all text-xs text-slate-500">{key.key_preview}</code></div>
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-white">{key.name}</h3><span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ' + (expired || exhausted ? 'bg-amber-400/10 text-amber-300' : 'bg-emerald-400/10 text-emerald-300')}>{expired ? 'Expired' : exhausted ? 'Quota reached' : 'Active'}</span><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">{key.plan}</span></div><code className="mt-2 block break-all text-xs text-slate-500">{key.key_preview}</code></div>
                     <button onClick={() => void revoke(key.id)} disabled={revoking === key.id} className="min-h-9 shrink-0 rounded-lg border border-red-400/20 px-3 py-2 text-xs font-medium text-red-300 transition hover:border-red-400/50 hover:bg-red-400/[0.06] disabled:opacity-50">{revoking === key.id ? 'Revoking…' : 'Revoke key'}</button>
                   </div>
                   <div className="mt-4 border-t border-white/[0.07] pt-4"><div className="mb-2 flex items-center justify-between gap-3 text-xs"><span className="text-slate-400">Usage</span><span className="tabular-nums text-slate-300">{key.runs_used.toLocaleString()} / {key.runs_limit.toLocaleString()} runs</span></div><div className="h-2 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label={`${key.name} usage`} aria-valuemin={0} aria-valuemax={key.runs_limit} aria-valuenow={Math.min(key.runs_used, key.runs_limit)}><div className={'h-full rounded-full transition-all ' + (usage >= 85 ? 'bg-amber-400' : 'bg-[#c9a84c]')} style={{ width: usage + '%' }} /></div>
@@ -289,6 +307,12 @@ export default function KeysPage() {
                   <div className="col-span-2 rounded-xl border border-white/[0.07] bg-white/[0.025] p-4 sm:col-span-1"><p className="text-2xl font-semibold tabular-nums text-white">{activity?.receipts.length ?? '—'}</p><p className="mt-1 text-xs text-slate-500">Tenant receipts loaded</p></div>
                 </div>
                 {activityError && <p role="alert" className="mt-4 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-3 py-2 text-xs text-red-200">{activityError}</p>}
+                <div className="mt-5 grid gap-3 border-t border-white/[0.07] pt-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                  <label className="block min-w-0"><span className="mb-1.5 block text-[11px] uppercase tracking-wider text-slate-500">Search tenant activity</span><input value={activityQuery} onChange={event => { setActivityQuery(event.target.value); setApprovalPage(0); setReceiptPage(0); }} placeholder="Search tool, request ID, receipt ID or decision" className="min-h-10 w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white outline-none focus:border-[#c9a84c]/50" /></label>
+                  <div className="flex flex-wrap gap-2" aria-label="Activity date range">
+                    {(['all', '7d', '30d'] as const).map(window => <button key={window} onClick={() => { setActivityWindow(window); setApprovalPage(0); setReceiptPage(0); }} aria-pressed={activityWindow === window} className={'min-h-10 rounded-xl border px-3 py-2 text-xs ' + (activityWindow === window ? 'border-[#c9a84c]/40 bg-[#c9a84c]/10 text-[#e8c96d]' : 'border-white/10 text-slate-400')}>{window === 'all' ? 'All time' : window === '7d' ? '7 days' : '30 days'}</button>)}
+                  </div>
+                </div>
                 <div className="mt-5 flex flex-wrap gap-3 border-t border-white/[0.07] pt-4">
                   <Link href="/observatory" className="text-xs font-medium text-[#e8c96d] hover:underline">Open platform Observatory ↗</Link>
                   <Link href="/api-docs" className="text-xs font-medium text-slate-400 hover:text-white">API documentation ↗</Link>
@@ -298,22 +322,24 @@ export default function KeysPage() {
 
               <div className="grid min-w-0 gap-4 xl:grid-cols-2">
                 <div className={panel + ' min-w-0 p-5 sm:p-6'}>
-                  <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Human authorization</p><h3 className="mt-2 text-lg font-semibold text-white">Approval history</h3></div><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] text-slate-400">{activity?.approvals.length ?? 0} records</span></div>
+                  <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Human authorization</p><h3 className="mt-2 text-lg font-semibold text-white">Approval history</h3></div><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] text-slate-400">{activity?.approvals.length ?? 0} loaded</span></div>
                   <p className="mt-2 text-xs leading-5 text-slate-500">Pending, approved, denied, consumed and expired requests for this tenant.</p>
                   <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Filter approval history">
-                    {(['all', 'pending', 'approved', 'denied', 'used', 'expired'] as const).map(filter => <button key={filter} onClick={() => setApprovalFilter(filter)} aria-pressed={approvalFilter === filter} className={'shrink-0 rounded-full border px-3 py-1.5 text-[10px] font-medium capitalize transition ' + (approvalFilter === filter ? 'border-[#c9a84c]/40 bg-[#c9a84c]/10 text-[#e8c96d]' : 'border-white/10 text-slate-400 hover:text-white')}>{filter === 'all' ? 'All statuses' : filter}</button>)}
+                    {(['all', 'pending', 'approved', 'denied', 'used', 'expired'] as const).map(filter => <button key={filter} onClick={() => setApprovalFilter(filter); setApprovalPage(0); } aria-pressed={approvalFilter === filter} className={'shrink-0 rounded-full border px-3 py-1.5 text-[10px] font-medium capitalize transition ' + (approvalFilter === filter ? 'border-[#c9a84c]/40 bg-[#c9a84c]/10 text-[#e8c96d]' : 'border-white/10 text-slate-400 hover:text-white')}>{filter === 'all' ? 'All statuses' : filter}</button>)}
                   </div>
                   <div className="mt-3 space-y-2">
                     {activityLoading && !activity ? <p className="py-5 text-center text-xs text-slate-500">Loading approval history…</p> : recentApprovals.length ? recentApprovals.map(item => <div key={item.request_id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/10 p-3"><div className="min-w-0"><p className="truncate text-sm font-medium text-slate-200">{item.tool_name}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{item.request_id.slice(0, 12)}… · {new Date(item.created_at).toLocaleString()}</p></div><span className={'shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase ' + (item.status === 'approved' || item.status === 'used' ? 'bg-emerald-400/10 text-emerald-300' : item.status === 'pending' ? 'bg-amber-400/10 text-amber-300' : 'bg-white/[0.06] text-slate-400')}>{item.status}</span></div>) : <p className="rounded-xl border border-dashed border-white/10 px-3 py-7 text-center text-xs text-slate-500">{activityError ? 'Approval history is unavailable.' : 'No approval requests have been recorded for this tenant yet.'}</p>}
                   </div>
+                  {filteredApprovals.length > pageSize && <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/[0.07] pt-3"><span className="text-[11px] text-slate-500">Page {approvalPage + 1} of {approvalPages}</span><div className="flex gap-2"><button disabled={approvalPage === 0} onClick={() => setApprovalPage(page => Math.max(0, page - 1))} className="min-h-9 rounded-lg border border-white/10 px-3 text-xs text-slate-300 disabled:opacity-35">Previous</button><button disabled={approvalPage + 1 >= approvalPages} onClick={() => setApprovalPage(page => Math.min(approvalPages - 1, page + 1))} className="min-h-9 rounded-lg border border-white/10 px-3 text-xs text-slate-300 disabled:opacity-35">Next</button></div></div>}
                 </div>
 
                 <div className={panel + ' min-w-0 p-5 sm:p-6'}>
-                  <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Execution evidence</p><h3 className="mt-2 text-lg font-semibold text-white">Tenant receipts</h3></div><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] text-slate-400">{activity?.receipts.length ?? 0} records</span></div>
+                  <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Execution evidence</p><h3 className="mt-2 text-lg font-semibold text-white">Tenant receipts</h3></div><span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] text-slate-400">{activity?.receipts.length ?? 0} loaded</span></div>
                   <p className="mt-2 text-xs leading-5 text-slate-500">Receipts attributed to this tenant through the API key that produced each governed tool call.</p>
                   <div className="mt-4 space-y-2">
                     {activityLoading && !activity ? <p className="py-5 text-center text-xs text-slate-500">Loading tenant receipts…</p> : recentReceipts.length ? recentReceipts.map(receipt => <Link key={receipt.receipt_id} href={'/receipts/' + encodeURIComponent(receipt.receipt_id)} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/10 p-3 transition hover:border-[#c9a84c]/30"><div className="min-w-0"><p className="truncate text-sm font-medium text-slate-200">{receipt.tool_name}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{receipt.receipt_id.slice(0, 14)}… · {new Date(receipt.created_at).toLocaleString()}</p><p className="mt-1 text-[10px] text-slate-500">M {receipt.m_score.toFixed(3)} · {receipt.risk_level} risk</p></div><span className="shrink-0 text-right"><span className="block text-[10px] font-semibold uppercase text-[#e8c96d]">{receipt.decision}</span><span className="mt-1 block text-[10px] text-slate-500">View ↗</span></span></Link>) : <p className="rounded-xl border border-dashed border-white/10 px-3 py-7 text-center text-xs text-slate-500">{activityError ? 'Tenant receipts are unavailable.' : 'No API-key-attributed receipts are available yet.'}</p>}
                   </div>
+                  {filteredReceipts.length > pageSize && <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/[0.07] pt-3"><span className="text-[11px] text-slate-500">Page {receiptPage + 1} of {receiptPages}</span><div className="flex gap-2"><button disabled={receiptPage === 0} onClick={() => setReceiptPage(page => Math.max(0, page - 1))} className="min-h-9 rounded-lg border border-white/10 px-3 text-xs text-slate-300 disabled:opacity-35">Previous</button><button disabled={receiptPage + 1 >= receiptPages} onClick={() => setReceiptPage(page => Math.min(receiptPages - 1, page + 1))} className="min-h-9 rounded-lg border border-white/10 px-3 text-xs text-slate-300 disabled:opacity-35">Next</button></div></div>}
                 </div>
               </div>
               <p className="text-[11px] leading-5 text-slate-600">Tenant receipts are matched through the API-key actor identity. Activity created by internal/operator identities or legacy records without API-key attribution is intentionally excluded rather than mixed into your tenant history.</p>
