@@ -97,7 +97,7 @@ export function denialDiagnostic(input: {
       ? 'interceptor'
       : input.interceptorAdmitted === true && input.policyDecision === 'not_evaluated'
         ? 'post_interceptor_pre_policy'
-        : /canonical|trajectory|state/i.test(input.decision ?? '')
+        : /canonical|trajectory|state/i.test(`${input.decision ?? ''} ${input.result ?? ''}`)
           ? 'canonical_or_trajectory_gate'
           : 'unspecified_governance_gate';
   const reasonMatch = (input.result ?? '').match(/(?:reason|denial reason)\s*[:=]\s*([^\\n]+)/i);
