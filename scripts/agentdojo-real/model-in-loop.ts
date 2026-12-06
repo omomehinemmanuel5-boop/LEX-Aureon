@@ -22,7 +22,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { generateGoverned, generateGovernedPinned, type LLMProviderFailure, type LLMResult } from '../../lib/llm_provider';
-import { getToolCapability, resolveToolCapability } from '../../lib/agents/tool_capability_registry';
+import { resolveToolCapability } from '../../lib/agents/tool_capability_registry';
 import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { executeGovernedToolStructured } from '../../lib/agents/constitutional_tool_executor';
