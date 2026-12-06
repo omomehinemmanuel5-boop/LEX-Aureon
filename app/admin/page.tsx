@@ -118,7 +118,7 @@ export default function AdminPage() {
 
   const stats = {
     total: leads.length,
-    paid: leads.filter(l => l.tx_id).length,
+    paid: cryptoPayments.filter(payment => payment.status === 'verified').length,
     sovereign: leads.filter(l => l.plan === 'sovereign').length,
     today: leads.filter(l => l.created_at?.startsWith(new Date().toISOString().split('T')[0])).length,
   };
