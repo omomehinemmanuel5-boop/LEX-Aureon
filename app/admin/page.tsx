@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 
 const G = { gold: '#c9a84c', goldL: '#e8c96d', navy: 'var(--bg-primary)', surface: 'var(--bg-hover)', border: 'var(--border)' };
 
@@ -27,7 +27,7 @@ export default function AdminPage() {
   const [paymentNotice, setPaymentNotice] = useState('');
   const [issuedKey, setIssuedKey] = useState('');
 
-  const refreshPayments = async () => {
+  const refreshPayments = useCallback(async () => {
     setPaymentsLoading(true);
     setPaymentsError('');
     try {
@@ -41,7 +41,7 @@ export default function AdminPage() {
     } finally {
       setPaymentsLoading(false);
     }
-  };
+  }, []);
 
   const reviewPayment = async (payment: CryptoPayment, action: 'approve' | 'reject') => {
     const note = window.prompt(action === 'approve'
@@ -84,7 +84,7 @@ export default function AdminPage() {
       .then(d => { setLeads(d.leads || []); setLoading(false); })
       .catch(() => { setError('Failed to load leads'); setLoading(false); });
     void refreshPayments();
-  }, []);
+  }, [refreshPayments]);
 
   const refresh = () => {
     setLoading(true);
@@ -184,7 +184,7 @@ export default function AdminPage() {
               </div>
               <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[10px]" style={{ color: '#8a9ab0' }}><span>Amount: {payment.amount}</span><span>Quote: {payment.quote_status}</span><span>Tenant: {payment.tenant_id}</span><span>Key issued: {payment.key_issued ? 'Yes' : 'No'}</span></div>
               {payment.verification_reason && <p className="mt-2 break-words text-xs leading-5" style={{ color: '#8a9ab0' }}>{payment.verification_reason}</p>}
-              {payment.status === 'needs_review' && !payment.key_issued && <div className="mt-3 flex flex-wrap gap-2 border-t pt-3" style={{ borderColor: G.border }}>
+              {(payment.status === 'needs_review' || payment.status === 'pending') && !payment.key_issued && <div className="mt-3 flex flex-wrap gap-2 border-t pt-3" style={{ borderColor: G.border }}>
                 <button onClick={() => void reviewPayment(payment, 'approve')} disabled={paymentAction === payment.id} className="min-h-10 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50" style={{ background: G.gold, color: '#07070d' }}>{paymentAction === payment.id ? 'Processing…' : 'Verify manually & issue key'}</button>
                 <button onClick={() => void reviewPayment(payment, 'reject')} disabled={paymentAction === payment.id} className="min-h-10 rounded-lg border px-3 py-2 text-xs disabled:opacity-50" style={{ borderColor: 'rgba(255,75,110,0.35)', color: '#ff8297' }}>Reject payment</button>
               </div>}
