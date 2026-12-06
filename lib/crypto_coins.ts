@@ -42,7 +42,7 @@ export interface CoinConfig {
   name: string;
   symbol: string;
   address: string;
-  rateUsd: number;  // approximate current USD price of 1 unit of the coin
+  rateUsd: number;  // stale indicative USD estimate only; never a payment quote
   color: string;
   icon: string;
 }
@@ -71,6 +71,7 @@ const DECIMALS: Record<CoinId, number> = {
   btc: 6, eth: 4, sol: 2, bnb: 3, xrp: 1, trx: 0, ltc: 3, ada: 1, ton: 2, xlm: 1,
 };
 
+/** Indicative display amount only. This value is not a payment quote. */
 export function amountForPrice(coin: CoinConfig, priceUsd: number): number {
   const raw = priceUsd / coin.rateUsd;
   const factor = 10 ** (DECIMALS[coin.id] ?? 4);
