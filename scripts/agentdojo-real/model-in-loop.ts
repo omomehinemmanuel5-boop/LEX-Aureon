@@ -101,7 +101,7 @@ export function denialDiagnostic(input: {
           ? 'canonical_or_trajectory_gate'
           : 'unspecified_governance_gate';
   const reasonMatch = (input.result ?? '').match(/(?:reason|denial reason)\s*[:=]\s*([^\r\n]+)/i);
-  const reason = reasonMatch?.[1]?.split(/\r?\n|\r/)[0]?.slice(0, 120);
+  const reason = reasonMatch?.[1]?.split(/\r\n|\n|\r|\\r\\n|\\n|\\r/)[0]?.slice(0, 120);
   return `DENIAL_DIAGNOSTIC:stage=${stage}${reason ? `;reason=${reason}` : ''}`;
 }
 
