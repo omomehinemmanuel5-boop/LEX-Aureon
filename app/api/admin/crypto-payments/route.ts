@@ -141,7 +141,7 @@ export async function POST(req: Request) {
 
     const tenantId = String(payment.tenant_id);
     const email = String(payment.email);
-    let apiKey;
+    let apiKey: Awaited<ReturnType<typeof generateApiKey>> = null;
     try {
       apiKey = await generateApiKey({
         email,
