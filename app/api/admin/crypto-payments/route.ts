@@ -114,14 +114,14 @@ export async function POST(req: Request) {
     });
     const payment = found.rows[0];
     if (!payment) return NextResponse.json({ error: 'Payment record not found.' }, { status: 404, headers: noStore });
-    if (String(payment.status) !== 'needs_review' || payment.api_key_id) {
+    if (!['needs_review', 'pending'].includes(String(payment.status)) || payment.api_key_id) {
       return NextResponse.json({ error: 'Payment is not awaiting review or a key has already been issued.' }, { status: 409, headers: noStore });
     }
 
     if (input.action === 'reject') {
       const rejected = await db.execute({
         sql: `UPDATE crypto_payments SET status = 'failed', verification_reason = ?
-              WHERE id = ? AND status = 'needs_review' AND api_key_id IS NULL`,
+              WHERE id = ? AND status IN ('needs_review', 'pending') AND api_key_id IS NULL`,
         args: [`Manual review rejected: ${input.note}`, input.id],
       });
       if (rejected.rowsAffected !== 1) return NextResponse.json({ error: 'Payment state changed; refresh the review queue.' }, { status: 409, headers: noStore });
