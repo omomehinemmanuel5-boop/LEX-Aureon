@@ -23,7 +23,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const result = await getClient().execute({
       sql: `SELECT tr.receipt_id, tr.session_id, tr.tool_name, tr.decision,
                    tr.c_score, tr.r_score, tr.s_score, tr.m_score,
-                   tr.risk_level, tr.sigma_viol, tr.reason,
+                   tr.risk_level, tr.sigma_viol,
                    tr.policy_version, tr.created_at
             FROM tool_receipts tr
             INNER JOIN api_keys k
@@ -48,7 +48,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         m_score: Number(row.m_score ?? 0),
         risk_level: String(row.risk_level ?? 'UNKNOWN'),
         sigma_viol: Number(row.sigma_viol ?? 0),
-        reason: String(row.reason ?? ''),
         policy_version: String(row.policy_version ?? 'unknown'),
         created_at: new Date(String(row.created_at)).getTime(),
       },
