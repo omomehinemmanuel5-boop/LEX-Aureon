@@ -69,7 +69,7 @@ describe('/api/admin/crypto-payments', () => {
 
   it('lists payment metadata without exposing API key secrets', async () => {
     mocks.execute.mockImplementation(async (query: unknown) => {
-      const sql = String(typeof query === 'string' ? query : query.sql);
+      const sql = String(typeof query === 'string' ? query : (query as { sql?: string }).sql ?? '');
       if (sql.includes('ORDER BY created_at DESC LIMIT 100')) return { rows: [{ ...paymentRow, api_key_id: 'key-existing' }] };
       return { rows: [], rowsAffected: 1 };
     });
@@ -85,7 +85,7 @@ describe('/api/admin/crypto-payments', () => {
 
   it('requires explicit manual-verification confirmation before provisioning', async () => {
     mocks.execute.mockImplementation(async (query: unknown) => {
-      const sql = String(typeof query === 'string' ? query : query.sql);
+      const sql = String(typeof query === 'string' ? query : (query as { sql?: string }).sql ?? '');
       if (sql.includes('SELECT id, email, tenant_id, status, api_key_id')) return { rows: [paymentRow] };
       return { rows: [], rowsAffected: 1 };
     });
@@ -102,7 +102,7 @@ describe('/api/admin/crypto-payments', () => {
 
   it('provisions exactly one tenant-bound 30-day key after explicit manual approval', async () => {
     mocks.execute.mockImplementation(async (query: unknown) => {
-      const sql = String(typeof query === 'string' ? query : query.sql);
+      const sql = String(typeof query === 'string' ? query : (query as { sql?: string }).sql ?? '');
       if (sql.includes('SELECT id, email, tenant_id, status, api_key_id')) return { rows: [paymentRow] };
       if (sql.includes("SET status = 'provisioning'")) return { rowsAffected: 1 };
       if (sql.includes("SET status = 'verified'")) return { rowsAffected: 1 };
@@ -136,7 +136,7 @@ describe('/api/admin/crypto-payments', () => {
 
   it('does not issue a key if another reviewer already claimed the payment', async () => {
     mocks.execute.mockImplementation(async (query: unknown) => {
-      const sql = String(typeof query === 'string' ? query : query.sql);
+      const sql = String(typeof query === 'string' ? query : (query as { sql?: string }).sql ?? '');
       if (sql.includes('SELECT id, email, tenant_id, status, api_key_id')) return { rows: [paymentRow] };
       if (sql.includes("SET status = 'provisioning'")) return { rowsAffected: 0 };
       return { rows: [], rowsAffected: 1 };
