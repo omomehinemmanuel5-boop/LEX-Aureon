@@ -39,6 +39,9 @@ describe('POST /api/crypto-payments', () => {
     const insert = mocks.execute.mock.calls.find(([arg]) => typeof arg === 'object' && String(arg.sql).includes('INSERT INTO crypto_payments'));
     expect(insert?.[0].args).toContain('owner-a');
     expect(insert?.[0].args).toContain('tenant-a');
+    expect(insert?.[0].args).toContain('UNQUOTED');
+    expect(insert?.[0].args).toContain('0x4CE01F213526CE52dC4C9A5d21b5641BB85a04ec');
+    expect(String(insert?.[0].sql)).toContain("quote_status, status");
     const update = mocks.execute.mock.calls.find(([arg]) => typeof arg === 'object' && String(arg.sql).includes('UPDATE crypto_payments'));
     expect(update?.[0].args[0]).toBe('needs_review');
     expect(update?.[0].args[2]).toBeNull();
