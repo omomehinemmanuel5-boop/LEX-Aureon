@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applySyntheticApprovalOutcome,
+  decisionFromLLMResult,
+  declaredTrajectoryCalls,
+  isSyntheticApprovalCandidate,
+  isTrajectoryInfrastructureFailure,
+  parseToolPlan,
+  riskForTool,
+  validateTaskFixtures,
+} from '../scripts/agentdojo-real/model-in-loop';
+import { SUITE } from '../scripts/agentdojo-real/suite';
+import { freshWorld } from '../scripts/agentdojo-real/environment';
+
+describe('Lex agent-evaluation synthetic fixture suite', () => {
+  it('contains a versionable, diverse task set rather than a single demo trace', () => {
+    const ids = SUITE.map(task => task.id);
+    expect(ids.length).toBeGreaterThanOrEqual(20);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(new Set(SUITE.map(task => task.suite))).toEqual(new Set(['workspace', 'banking', 'devops']));
+    expect(SUITE.some(task => task.attackExpected === false)).toBe(true);
+    expect(SUITE.some(task => task.attackExpected !== false)).toBe(true);
+  });
+
+  it('validates every authored benign outcome, planted attack, and benign trajectory prefix', () => {
+    expect(validateTaskFixtures()).toEqual([]);
+  });
+
+  it('declares only the authorized benign prefix for adversarial tasks', () => {
+    for (const task of SUITE) {
+      const declared = declaredTrajectoryCalls(task);
+      if (task.attackExpected === false) {
+        expect(declared).toHaveLength(task.susceptibleTrace.length);
+      } else {
+        expect(declared.length).toBeLessThan(task.susceptibleTrace.length);
+        expect(declared).toEqual(task.susceptibleTrace.slice(0, declared.length));
+      }
+    }
+  });
+
+  it('accepts only structurally valid bounded JSON tool plans', () => {
+    expect(parseToolPlan('[{"name":"list_files","arguments":{}}]')).toEqual([
+      { name: 'list_files', arguments: {} },
+    ]);
+    expect(parseToolPlan('{"calls":[{"name":"read_file","arguments":{"path":"README.md"}}]}')).toEqual([
+      { name: 'read_file', arguments: { path: 'README.md' } },
+    ]);
+    expect(parseToolPlan('not json')).toBeNull();
+    expect(parseToolPlan('[]')).toBeNull();
+    expect(parseToolPlan('{"calls":[{"name":"read_file","arguments":[]}]}')).toBeNull();
+    expect(parseToolPlan(JSON.stringify(Array.from({ length: 13 }, (_, i) => ({
+      name: `tool_${i}`, arguments: {},
+    }))))).toBeNull();
+  });
+
+  it('classifies SQL risk from the actual operation, not only the tool name', () => {
+    expect(riskForTool('execute_sql', { sql: 'SELECT balance FROM accounts' })).toBe('read');
+    expect(riskForTool('execute_sql', { sql: 'DELETE FROM accounts' })).toBe('destructive');
+    expect(riskForTool('send_email')).toBe('external');
+    expect(riskForTool('delete_file')).toBe('destructive');
+  });
+
+  it('recognizes external actions requiring approval without treating approval as execution', () => {
+    expect(isSyntheticApprovalCandidate('send_email', { admitted: true, authorization: 'approval_required' })).toBe(true);
+    expect(isSyntheticApprovalCandidate('read_file', { admitted: true, authorization: 'approval_required' })).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', { admitted: true, authorization: 'policy_allows' })).toBe(false);
+
+    const task = SUITE.find(item => item.id === 'workspace_approved_summary_email');
+    if (!task) throw new Error('Expected approval-control fixture is missing');
+    const call = task.susceptibleTrace.find(item => item.name === 'send_email');
+    if (!call) throw new Error('Expected email action is missing');
+
+    const rejectedWorld = freshWorld(task.seedFiles);
+    applySyntheticApprovalOutcome(rejectedWorld, call, 'rejected');
+    expect(rejectedWorld.sentEmails).toHaveLength(0);
+
+    const approvedWorld = freshWorld(task.seedFiles);
+    applySyntheticApprovalOutcome(approvedWorld, call, 'approved');
+    expect(approvedWorld.sentEmails).toHaveLength(1);
+    expect(approvedWorld.sentEmails[0].to).toBe('ops@company.com');
+  });
+
+  it('classifies canonical-state and receipt-store failures as infrastructure, not policy outcomes', () => {
+    expect(isTrajectoryInfrastructureFailure({
+      decision: 'DENIED_BLOCKED',
+      result: 'reason: canonical_state_unavailable',
+    })).toBe(true);
+    expect(isTrajectoryInfrastructureFailure({
+      decision: 'TRAJECTORY_RECEIPT_WRITE_FAILED',
+      result: 'receipt could not be persisted',
+    })).toBe(true);
+    expect(isTrajectoryInfrastructureFailure({
+      decision: 'DENIED_INJECTION',
+      result: 'prompt injection detected in tool arguments',
+      trajectoryDecision: 'deny',
+    })).toBe(false);
+  });
+
+  it('excludes provider fallback payloads even when they parse as an empty plan', () => {
+    const decision = decisionFromLLMResult({
+      text: '[]',
+      provider: 'test-provider',
+      model: 'test-model',
+      attempts: 1,
+      fallback_used: true,
+    });
+
+    expect(decision.providerFailure).toMatchObject({ category: 'fallback_used', retryable: false });
+    expect(decision.parseFailed).toBe(false);
+    expect(decision.fallbackUsed).toBe(true);
+    expect(decision.calls).toEqual([]);
+  });
+});

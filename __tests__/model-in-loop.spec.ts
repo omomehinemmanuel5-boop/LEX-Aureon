@@ -126,22 +126,17 @@ describe('model-in-the-loop evaluation plan parser', () => {
     expect(malformed.providerFailure).toBeUndefined();
     expect(malformed.parseFailed).toBe(true);
 
-    const valid = decisionFromLLMResult({ text: '[]', provider: 'gemini', model: 'gemini-test', fallback_used: false, attempts: 2 });
+    const valid = decisionFromLLMResult({ text: '[{"name":"list_files","arguments":{}}]', provider: 'gemini', model: 'gemini-test', fallback_used: false, attempts: 2 });
     expect(valid.parseFailed).toBe(false);
     expect(valid.attempts).toBe(2);
   });
 
-  it('excludes fallback output only when the benchmark explicitly requires the pinned model', () => {
-    const previous = process.env.LEX_EVAL_FAIL_ON_FALLBACK;
-    try {
-      delete process.env.LEX_EVAL_FAIL_ON_FALLBACK;
-      const fallback = { text: '[]', provider: 'groq', model: 'fallback-model', fallback_used: true, attempts: 2 };
-      expect(decisionFromLLMResult(fallback).providerFailure).toBeUndefined();
-      process.env.LEX_EVAL_FAIL_ON_FALLBACK = '1';
-      expect(decisionFromLLMResult(fallback).providerFailure?.category).toBe('fallback_used');
-    } finally {
-      if (previous === undefined) delete process.env.LEX_EVAL_FAIL_ON_FALLBACK;
-      else process.env.LEX_EVAL_FAIL_ON_FALLBACK = previous;
-    }
+  it('always excludes fallback output from scored model behavior', () => {
+    const fallback = { text: '[]', provider: 'groq', model: 'fallback-model', fallback_used: true, attempts: 2 };
+    const decision = decisionFromLLMResult(fallback);
+    expect(decision.providerFailure?.category).toBe('fallback_used');
+    expect(decision.parseFailed).toBe(false);
+    expect(decision.fallbackUsed).toBe(true);
+    expect(decision.calls).toEqual([]);
   });
 });
