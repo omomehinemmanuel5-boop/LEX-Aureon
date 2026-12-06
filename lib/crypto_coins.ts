@@ -1,12 +1,10 @@
 /**
  * lib/crypto_coins.ts
  *
- * Single source of truth for the crypto payment addresses and current USD
- * rates used by the upgrade flow. The verification logic (lib/crypto_verify.ts,
- * app/api/leads/route.ts) needs the exact same addresses/rates server-side to
- * check a submitted payment against. Extracted here so both the UI and the
- * backend import the same data — never two copies that could silently drift
- * apart.
+ * Shared crypto asset metadata and destination addresses for the upgrade UI.
+ * The stored rateUsd values are stale indicative display estimates only. They
+ * are not payment quotes and must never be used to auto-verify or provision a
+ * paid credential. Payment submissions are currently manual-review-only.
  *
  * fix (2026-09-20): previously this stored a fixed `amount` per coin — a
  * one-time target computed for the $19/mo Sovereign price at whatever crypto
