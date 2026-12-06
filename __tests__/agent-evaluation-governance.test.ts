@@ -109,8 +109,7 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
 
   it('does not dispatch the handler when per-tool constitutional governance denies', async () => {
     executeGovernedToolStructuredMock.mockResolvedValueOnce({
-      result: 'approved: false
-reason: canonical_state_unavailable',
+      result: 'approved: false\nreason: canonical_state_unavailable',
       approved: false,
       decision: 'DENIED_BLOCKED',
       receiptId: 'synthetic-denial-receipt',
