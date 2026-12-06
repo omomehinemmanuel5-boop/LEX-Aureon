@@ -15,6 +15,7 @@ vi.mock('@/lib/api_keys', () => ({
   revokeKeyForTenant: mocks.revokeKeyForTenant,
 }));
 vi.mock('@/lib/notify', () => ({ sendKeyDeliveryEmail: mocks.sendKeyDeliveryEmail }));
+vi.mock('@/lib/security/approval_origin', () => ({ isTrustedLexKeyApiOrigin: vi.fn(() => true) }));
 vi.mock('@/lib/rate_limit', () => ({
   checkRateLimit: mocks.checkRateLimit,
   getClientIp: () => '127.0.0.1',
