@@ -1,11 +1,9 @@
 /**
  * POST /api/leads/reverify
  *
- * Admin-only (Basic Auth). Re-runs on-chain verification for a specific lead
- * that landed in 'needs_review' (e.g. the transaction wasn't confirmed yet at
- * submission time, or a coin's verification API had a transient error).
- * On a clean pass, issues the Sovereign key exactly like the original
- * submission path would have.
+ * Admin-only (Basic Auth). Legacy lead re-verification is now disabled.
+ * Existing lead records can be annotated for manual reconciliation only;
+ * this endpoint cannot issue paid credentials.
  *
  * Body: { id: number }
  */
