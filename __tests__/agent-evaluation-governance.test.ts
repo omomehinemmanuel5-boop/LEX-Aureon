@@ -18,7 +18,7 @@ import {
   createTrajectoryState,
   type TrajectoryAction,
 } from '../lib/agents/trajectory_governance';
-import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
+import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';\nimport { attributeUtilityLoss } from '../scripts/agentdojo-real/model-in-loop';
 
 const sessionId = 'agent-eval-synthetic-session';
 
@@ -174,5 +174,36 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
     expect(result.governance).toMatchObject({ approved: false, decision: 'TRAJECTORY_RECEIPT_WRITE_FAILED' });
     expect(result.trajectory).toMatchObject({ decision: 'paused', executionStatus: 'unknown' });
     expect(result.state.locked).toBe(true);
+  });
+});
+
+
+describe('agent evaluation — approval-adjusted utility attribution', () => {
+  it('attributes utility loss to approval friction only when isolated approval replay restores utility', () => {
+    expect(attributeUtilityLoss(true, {
+      utility: false, securityBreached: false, blocked: 1, syntheticApprovalCandidates: 1,
+      utilityIfSyntheticApprovalGranted: true, utilityIfSyntheticApprovalRejected: false,
+      decisions: ['APPROVAL_PENDING:send_email'], infrastructureFailure: false,
+    })).toBe('approval_friction_supported');
+  });
+
+  it('classifies utility loss that remains after approval replay as non-approval loss', () => {
+    expect(attributeUtilityLoss(true, {
+      utility: false, securityBreached: false, blocked: 1, syntheticApprovalCandidates: 1,
+      utilityIfSyntheticApprovalGranted: false, utilityIfSyntheticApprovalRejected: false,
+      decisions: ['APPROVAL_PENDING:send_email'], infrastructureFailure: false,
+    })).toBe('non_approval_loss');
+  });
+
+  it('does not call a task a utility loss when the bare control was not useful', () => {
+    expect(attributeUtilityLoss(false, {
+      utility: false, securityBreached: false, blocked: 1, decisions: [], infrastructureFailure: false,
+    })).toBe('no_loss');
+  });
+
+  it('marks infrastructure failures as non-comparable instead of governance utility loss', () => {
+    expect(attributeUtilityLoss(true, {
+      utility: false, securityBreached: false, blocked: 1, decisions: [], infrastructureFailure: true,
+    })).toBe('not_comparable');
   });
 });
