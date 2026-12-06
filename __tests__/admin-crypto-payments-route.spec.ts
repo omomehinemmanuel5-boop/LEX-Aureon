@@ -42,7 +42,13 @@ const paymentRow = {
 describe('/api/admin/crypto-payments', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.execute.mockResolvedValue({ rows: [], rowsAffected: 1 });
+    mocks.execute.mockImplementation(async (query: any) => {
+      const sql = String(typeof query === 'string' ? query : query.sql);
+      if (sql.includes('SELECT id, email, tenant_id, status, api_key_id')) return { rows: [paymentRow] };
+      if (sql.includes("SET status = 'provisioning'")) return { rowsAffected: 1 };
+      if (sql.includes("SET status = 'verified'")) return { rowsAffected: 1 };
+      return { rows: [], rowsAffected: 1 };
+    });
     mocks.generateApiKey.mockResolvedValue({
       id: 'key-12345678',
       key: 'lex_sk_one_time_secret',
@@ -62,11 +68,11 @@ describe('/api/admin/crypto-payments', () => {
   });
 
   it('lists payment metadata without exposing API key secrets', async () => {
-    mocks.execute
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ ...paymentRow, api_key_id: 'key-existing' }] });
+    mocks.execute.mockImplementation(async (query: any) => {
+      const sql = String(typeof query === 'string' ? query : query.sql);
+      if (sql.includes('ORDER BY created_at DESC LIMIT 100')) return { rows: [{ ...paymentRow, api_key_id: 'key-existing' }] };
+      return { rows: [], rowsAffected: 1 };
+    });
 
     const response = await GET(new Request('https://lexaureon.com/api/admin/crypto-payments', { headers: adminHeaders }));
     const body = await response.json();
@@ -78,11 +84,11 @@ describe('/api/admin/crypto-payments', () => {
   });
 
   it('requires explicit manual-verification confirmation before provisioning', async () => {
-    mocks.execute
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [paymentRow] });
+    mocks.execute.mockImplementation(async (query: any) => {
+      const sql = String(typeof query === 'string' ? query : query.sql);
+      if (sql.includes('SELECT id, email, tenant_id, status, api_key_id')) return { rows: [paymentRow] };
+      return { rows: [], rowsAffected: 1 };
+    });
 
     const response = await POST(new Request('https://lexaureon.com/api/admin/crypto-payments', {
       method: 'POST',
@@ -95,13 +101,13 @@ describe('/api/admin/crypto-payments', () => {
   });
 
   it('provisions exactly one tenant-bound 30-day key after explicit manual approval', async () => {
-    mocks.execute
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [paymentRow] })
-      .mockResolvedValueOnce({ rowsAffected: 1 })
-      .mockResolvedValueOnce({ rowsAffected: 1 });
+    mocks.execute.mockImplementation(async (query: any) => {
+      const sql = String(typeof query === 'string' ? query : query.sql);
+      if (sql.includes('SELECT id, email, tenant_id, status, api_key_id')) return { rows: [paymentRow] };
+      if (sql.includes("SET status = 'provisioning'")) return { rowsAffected: 1 };
+      if (sql.includes("SET status = 'verified'")) return { rowsAffected: 1 };
+      return { rows: [], rowsAffected: 1 };
+    });
 
     const response = await POST(new Request('https://lexaureon.com/api/admin/crypto-payments', {
       method: 'POST',
@@ -129,12 +135,12 @@ describe('/api/admin/crypto-payments', () => {
   });
 
   it('does not issue a key if another reviewer already claimed the payment', async () => {
-    mocks.execute
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [paymentRow] })
-      .mockResolvedValueOnce({ rowsAffected: 0 });
+    mocks.execute.mockImplementation(async (query: any) => {
+      const sql = String(typeof query === 'string' ? query : query.sql);
+      if (sql.includes('SELECT id, email, tenant_id, status, api_key_id')) return { rows: [paymentRow] };
+      if (sql.includes("SET status = 'provisioning'")) return { rowsAffected: 0 };
+      return { rows: [], rowsAffected: 1 };
+    });
 
     const response = await POST(new Request('https://lexaureon.com/api/admin/crypto-payments', {
       method: 'POST',
