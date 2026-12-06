@@ -417,6 +417,7 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
       }, sessionId, task.userTask);
       state = result.state;
       const approvalPendingAfterAdmission = result.trajectory.admitted
+        && result.governance.interceptorApproved === true
         && result.governance.policyDecision === 'approval_required'
         && authorization === 'approval_required';
       if (approvalPendingAfterAdmission
