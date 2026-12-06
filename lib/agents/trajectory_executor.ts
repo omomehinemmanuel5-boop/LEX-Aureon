@@ -23,6 +23,7 @@ export interface GovernedToolExecutionResult {
   approved: boolean;
   decision: string;
   policyDecision?: string;
+  interceptorApproved?: boolean;
   receiptId?: string | null;
 }
 
@@ -261,6 +262,7 @@ export async function executeGovernedTrajectoryAction(
     approved: execution.approved,
     decision: execution.decision,
     policyDecision: execution.policy?.decision,
+    interceptorApproved: execution.interceptorApproved,
     receiptId: execution.receiptId,
   };
   return {
