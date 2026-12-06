@@ -49,7 +49,9 @@ describe('POST /api/crypto-payments', () => {
 
   it('returns the existing tenant payment state for a duplicate transaction hash', async () => {
     mocks.execute
-      .mockResolvedValueOnce({ rows: [] }) // schema initialization
+      .mockResolvedValueOnce({ rows: [] }) // create table
+      .mockResolvedValueOnce({ rows: [] }) // destination address migration
+      .mockResolvedValueOnce({ rows: [] }) // quote status migration
       .mockRejectedValueOnce(new Error('UNIQUE constraint failed: crypto_payments.tx_id'))
       .mockResolvedValueOnce({ rows: [{
         user_id: 'owner-a',
