@@ -3,9 +3,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { accountFromCookie } from '@/lib/auth_accounts';
 import { getClient } from '@/lib/db';
-import { verifyPayment, type CoinId } from '@/lib/crypto_verify';
 import { amountForPrice, getCoinConfig } from '@/lib/crypto_coins';
-import { generateApiKey } from '@/lib/api_keys';
 import { SOVEREIGN_PRICE_USD } from '@/lib/pricing';
 import { isTrustedLexKeyApiOrigin } from '@/lib/security/approval_origin';
 
@@ -63,30 +61,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ verification: { status: String(row.status), reason: String(row.verification_reason ?? 'This transaction was already submitted; duplicate processing is blocked.') }, duplicate: true });
   }
 
-  let verification: { status: string; reason: string };
-  let apiKeyId: string | null = null;
-  try {
-    const result = await verifyPayment(coin.id as CoinId, parsed.data.txId, coin.address, amount);
-    verification = { status: result.status, reason: result.reason };
-    if (result.status === 'verified') {
-      const apiKey = await generateApiKey({
-        email: user.email,
-        name: `Sovereign (${coin.symbol} payment)`,
-        plan: 'sovereign',
-        tenantId: user.tenantId,
-        expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
-      });
-      if (apiKey) apiKeyId = apiKey.id;
-      else verification = { status: 'needs_review', reason: 'Payment verified on-chain, but tenant-bound API key provisioning failed. Support review is required.' };
-    }
-  } catch {
-    verification = { status: 'needs_review', reason: 'On-chain verification is temporarily unavailable. The payment proof is recorded for review; no paid key was issued.' };
-  }
+  // Fail closed while payment quotes and chain-specific finality checks are being
+  // upgraded. The ledger records the tenant-bound proof for an operator; no
+  // chain response can automatically issue a paid credential in this state.
+  const verification = {
+    status: 'needs_review',
+    reason: 'Payment proof recorded for manual review. Automatic key issuance is paused until a fresh payment quote and chain-specific confirmation checks are available.',
+  };
+  const apiKeyId: string | null = null;
 
   await db.execute({
     sql: `UPDATE crypto_payments SET status = ?, verification_reason = ?, api_key_id = ?,
             verified_at = CASE WHEN ? = 'verified' THEN unixepoch() ELSE verified_at END WHERE id = ?`,
     args: [verification.status, verification.reason, apiKeyId, verification.status, id],
   });
-  return NextResponse.json({ ok: true, verification, keyIssued: Boolean(apiKeyId) });
+  return NextResponse.json({ ok: true, verification, keyIssued: false });
 }
