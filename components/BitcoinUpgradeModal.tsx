@@ -72,7 +72,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
           {/* STEP 1 — Select coin */}
           {step === 'select' && (
             <>
-              <p className="text-slate-400 text-sm mb-4">Select your preferred cryptocurrency. All send to Emmanuel King&apos;s verified wallet.</p>
+              <p className="text-slate-400 text-sm mb-4">Select a payment asset. Confirm the current amount and network with Lex support before sending; displayed amounts are indicative estimates.</p>
               <div className="grid grid-cols-2 gap-2 mb-5">
                 {COINS.map(coin => (
                   <button key={coin.id}
@@ -94,7 +94,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
               {/* Amount preview */}
               <div className="rounded-xl p-3 mb-5 flex justify-between items-center"
                 style={{ background: `${selected.color}10`, border: `1px solid ${selected.color}30` }}>
-                <span className="text-slate-400 text-sm">${SOVEREIGN_PRICE_USD}/month equivalent</span>
+                <span className="text-slate-400 text-sm">Indicative estimate for ${SOVEREIGN_PRICE_USD}</span>
                 <span style={{ color: selected.color, fontFamily: 'monospace', fontWeight: 700 }}>
                   ≈ {amountForPrice(selected, SOVEREIGN_PRICE_USD)} {selected.symbol}
                 </span>
@@ -136,7 +136,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
 
               <div className="rounded-xl p-3 mb-4 flex justify-between items-center"
                 style={{ background: `${selected.color}10`, border: `1px solid ${selected.color}30` }}>
-                <span className="text-slate-400 text-sm">Send exactly</span>
+                <span className="text-slate-400 text-sm">Indicative amount only</span>
                 <span style={{ color: selected.color, fontFamily: 'monospace', fontWeight: 700 }}>
                   {amountForPrice(selected, SOVEREIGN_PRICE_USD)} {selected.symbol}
                 </span>
@@ -157,7 +157,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
           {step === 'confirm' && (
             <>
               <p className="text-slate-300 text-sm mb-4">
-                Submit your transaction hash from your signed-in account. The proof is tied to your verified Lex tenant; on-chain confirmation can provision a Sovereign API key into your existing workspace.
+                Submit your transaction hash from your signed-in account. The proof is tied to your Lex tenant and recorded for manual review. Automatic verification and key issuance are currently paused; do not send funds until support confirms the current amount.
               </p>
               <div className="mb-3">
                 <label className="text-xs text-slate-500 mb-1.5 block" style={{ fontFamily: 'monospace', letterSpacing: '0.1em' }}>
@@ -187,7 +187,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
                 {verifyResult?.status === 'verified' ? 'Payment Verified' : verifyResult?.status === 'error' || verifyResult?.status === 'failed' ? 'Could Not Confirm Submission' : verifyResult?.status === 'needs_review' ? 'Manual Review Required' : 'Payment Proof Received'}
               </h3>
               <p className="text-slate-400 text-sm leading-6 mb-6">
-                {verifyResult?.reason || 'The payment proof has been submitted.'} {verifyResult?.status === 'verified' ? 'On-chain verification succeeded and a 30-day Sovereign key was provisioned into your tenant. View and manage it on the /keys page.' : 'No paid access is active until verification succeeds and key provisioning is confirmed.'}
+                {verifyResult?.reason || 'The payment proof has been submitted.'} {verifyResult?.status === 'verified' ? '' : 'No paid access is active until verification succeeds and key provisioning is confirmed.'}
               </p>
               <button onClick={onClose}
                 className="px-6 py-2.5 rounded-xl font-bold text-sm"
@@ -203,7 +203,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
         {step !== 'done' && (
           <div style={{ borderTop: `1px solid ${G.border}`, padding: '10px 20px' }}>
             <p style={{ fontFamily: 'monospace', fontSize: 9, color: '#4a5870', textAlign: 'center', letterSpacing: '0.1em' }}>
-              10 COINS ACCEPTED · VERIFIED WALLET · BLOCKCHAIN CONFIRMED
+              10 ASSETS LISTED · MANUAL REVIEW REQUIRED · NO AUTOMATIC KEY ISSUANCE
             </p>
           </div>
         )}
