@@ -1,23 +1,15 @@
 'use client';
 import React, { useState } from 'react';
-import { amountForPrice, COINS } from '@/lib/crypto_coins';
-import { SOVEREIGN_PRICE_USD } from '@/lib/pricing';
+import { COINS } from '@/lib/crypto_coins';
 
 const G = { gold: '#c9a84c', goldL: '#e8c96d', navy: '#07070d', surface: '#0f1017', border: '#1a2030' };
 
 export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }) {
-  const [step, setStep] = useState<'select' | 'pay' | 'confirm' | 'done'>('select');
+  const [step, setStep] = useState<'select' | 'confirm' | 'done'>('select');
   const [selected, setSelected] = useState(COINS[0]);
   const [txId, setTxId] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [verifyResult, setVerifyResult] = useState<{ status: string; reason: string; keyIssued?: boolean } | null>(null);
-
-  const copy = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
 
   const submit = async () => {
     if (!txId.trim()) return;
@@ -61,7 +53,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
               Upgrade to Sovereign
             </p>
             <h2 className="text-white font-bold text-lg mt-0.5">
-              {step === 'select' ? 'Choose Payment Coin' : step === 'pay' ? `Pay with ${selected.name}` : step === 'confirm' ? 'Confirm Payment' : verifyResult?.status === 'verified' && verifyResult.keyIssued ? 'Payment Verified' : verifyResult?.status === 'error' ? 'Submission Failed' : 'Payment Status'}
+              {step === 'select' ? 'Choose Asset' : step === 'confirm' ? 'Submit Existing Payment Proof' : verifyResult?.status === 'verified' && verifyResult.keyIssued ? 'Payment Verified' : verifyResult?.status === 'error' ? 'Submission Failed' : 'Payment Status'}
             </h2>
           </div>
           <button onClick={onClose} className="text-slate-500 hover:text-white text-xl leading-none">×</button>
@@ -91,64 +83,15 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
                 ))}
               </div>
 
-              {/* Amount preview */}
-              <div className="rounded-xl p-3 mb-5 flex justify-between items-center"
-                style={{ background: `${selected.color}10`, border: `1px solid ${selected.color}30` }}>
-                <span className="text-slate-400 text-sm">Indicative estimate for ${SOVEREIGN_PRICE_USD}</span>
-                <span style={{ color: selected.color, fontFamily: 'monospace', fontWeight: 700 }}>
-                  ≈ {amountForPrice(selected, SOVEREIGN_PRICE_USD)} {selected.symbol}
-                </span>
-              </div>
-
-              <button onClick={() => setStep('pay')}
-                className="w-full py-3 rounded-xl font-bold text-sm transition-all"
-                style={{ background: `linear-gradient(135deg, ${G.gold}, ${G.goldL})`, color: '#07070d' }}>
-                Continue with {selected.symbol} →
-              </button>
-            </>
-          )}
-
-          {/* STEP 2 — Show address & QR */}
-          {step === 'pay' && (
-            <>
-              <div className="flex justify-center mb-4">
-                <div className="rounded-xl p-3 bg-white">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${selected.address}`}
-                    alt={`${selected.symbol} QR`}
-                    width={150} height={150}
-                    className="rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-xl p-3 mb-3 flex items-center gap-3" style={{ background: '#060810', border: `1px solid ${G.border}` }}>
-                <span style={{ fontFamily: 'monospace', fontSize: 10, color: '#8a9ab0', wordBreak: 'break-all', flex: 1 }}>
-                  {selected.address}
-                </span>
-                <button onClick={() => copy(selected.address)}
-                  className="shrink-0 text-xs px-3 py-1.5 rounded-lg font-bold transition-all"
-                  style={{ background: copied ? 'rgba(0,229,160,0.15)' : `${selected.color}20`, color: copied ? '#00e5a0' : selected.color }}>
-                  {copied ? '✓' : 'Copy'}
-                </button>
-              </div>
-
-              <div className="rounded-xl p-3 mb-4 flex justify-between items-center"
-                style={{ background: `${selected.color}10`, border: `1px solid ${selected.color}30` }}>
-                <span className="text-slate-400 text-sm">Indicative amount only</span>
-                <span style={{ color: selected.color, fontFamily: 'monospace', fontWeight: 700 }}>
-                  {amountForPrice(selected, SOVEREIGN_PRICE_USD)} {selected.symbol}
-                </span>
+              <div className="rounded-xl border border-amber-400/25 bg-amber-400/[0.07] p-4 mb-5">
+                <p className="text-sm font-semibold text-amber-200">New crypto checkout is temporarily paused.</p>
+                <p className="mt-2 text-xs leading-5 text-slate-300">The stored exchange rates are not live quotes. Do not send funds using an amount or address from an earlier checkout screen. If you have already paid, select the asset above and submit the transaction hash for manual review.</p>
               </div>
 
               <button onClick={() => setStep('confirm')}
-                className="w-full py-3 rounded-xl font-bold text-sm transition-all mb-3"
+                className="w-full py-3 rounded-xl font-bold text-sm transition-all"
                 style={{ background: `linear-gradient(135deg, ${G.gold}, ${G.goldL})`, color: '#07070d' }}>
-                I&apos;ve Sent the Payment →
-              </button>
-              <button onClick={() => setStep('select')} className="w-full text-slate-500 text-sm hover:text-slate-300 transition-colors">
-                ← Change coin
+                Already paid? Submit transaction proof →
               </button>
             </>
           )}
@@ -173,8 +116,8 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
                 style={{ background: `linear-gradient(135deg, ${G.gold}, ${G.goldL})`, color: '#07070d' }}>
                 {submitting ? 'Verifying on-chain...' : 'Submit Payment Proof →'}
               </button>
-              <button onClick={() => setStep('pay')} className="w-full text-slate-500 text-sm hover:text-slate-300 transition-colors">
-                ← Back
+              <button onClick={() => setStep('select')} className="w-full text-slate-500 text-sm hover:text-slate-300 transition-colors">
+                ← Back to asset selection
               </button>
             </>
           )}
@@ -203,7 +146,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
         {step !== 'done' && (
           <div style={{ borderTop: `1px solid ${G.border}`, padding: '10px 20px' }}>
             <p style={{ fontFamily: 'monospace', fontSize: 9, color: '#4a5870', textAlign: 'center', letterSpacing: '0.1em' }}>
-              10 ASSETS LISTED · MANUAL REVIEW REQUIRED · NO AUTOMATIC KEY ISSUANCE
+              NEW CHECKOUT PAUSED · EXISTING PAYMENT PROOFS MANUAL REVIEW ONLY
             </p>
           </div>
         )}
