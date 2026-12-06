@@ -240,4 +240,15 @@ describe('agent evaluation — denial diagnostics', () => {
     expect(diagnostic).toContain('reason=canonical state unavailable');
     expect(diagnostic).not.toContain('secret');
   });
+
+  it('also excludes arguments after an actual newline in executor reason text', () => {
+    const diagnostic = denialDiagnostic({
+      decision: 'DENIED_BLOCKED',
+      result: 'reason: canonical state unavailable\nargs: {secret: value}',
+      interceptorAdmitted: false,
+      policyDecision: 'not_evaluated',
+    });
+    expect(diagnostic).toContain('reason=canonical state unavailable');
+    expect(diagnostic).not.toContain('secret');
+  });
 });
