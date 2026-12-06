@@ -64,7 +64,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
           {/* STEP 1 — Select coin */}
           {step === 'select' && (
             <>
-              <p className="text-slate-400 text-sm mb-4">Select a payment asset. Confirm the current amount and network with Lex support before sending; displayed amounts are indicative estimates.</p>
+              <p className="text-slate-400 text-sm mb-4">Select the asset for a payment you have already made. New checkout is paused; do not send funds based on old estimates.</p>
               <div className="grid grid-cols-2 gap-2 mb-5">
                 {COINS.map(coin => (
                   <button key={coin.id}
@@ -114,7 +114,7 @@ export default function BitcoinUpgradeModal({ onClose }: { onClose: () => void }
               <button onClick={submit} disabled={!txId.trim() || submitting}
                 className="w-full py-3 rounded-xl font-bold text-sm transition-all mb-3 disabled:opacity-50"
                 style={{ background: `linear-gradient(135deg, ${G.gold}, ${G.goldL})`, color: '#07070d' }}>
-                {submitting ? 'Verifying on-chain...' : 'Submit Payment Proof →'}
+                {submitting ? 'Submitting proof...' : 'Submit Payment Proof →'}
               </button>
               <button onClick={() => setStep('select')} className="w-full text-slate-500 text-sm hover:text-slate-300 transition-colors">
                 ← Back to asset selection
