@@ -236,9 +236,9 @@ describe('agent evaluation — denial diagnostics', () => {
       interceptorAdmitted: false,
       policyDecision: 'not_evaluated',
     });
-    expect(diagnostic).toContain('stage=interceptor');
-    expect(diagnostic).toContain('reason=canonical state unavailable');
+    expect(diagnostic).toBe('DENIAL_DIAGNOSTIC:stage=interceptor;reason=canonical state unavailable');
     expect(diagnostic).not.toContain('secret');
+    expect(diagnostic).not.toContain('args');
   });
 
   it('also excludes arguments after an actual newline in executor reason text', () => {
