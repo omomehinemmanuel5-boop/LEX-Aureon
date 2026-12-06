@@ -370,7 +370,7 @@ export default function KeysPage() {
                         <section id="billing" className={panel + ' mb-5 p-5 sm:mb-6 sm:p-6'}>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
                 <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#e8c96d]">Plan &amp; billing</p><h2 className="mt-2 text-xl font-semibold text-white">Choose the workspace allowance that fits your workload.</h2></div>
-                <p className="text-xs text-slate-500">Crypto payment · no automatic recurring charge</p>
+                <p className="text-xs text-slate-500">New crypto checkout paused · existing proofs reviewed manually</p>
               </div>
               <div className="mt-5 grid gap-3 md:grid-cols-2">
                 <article className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
@@ -382,10 +382,10 @@ export default function KeysPage() {
                   <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">Sovereign</h3><span className="rounded-full bg-[#c9a84c]/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#e8c96d]">{hasSovereignAccess ? 'Current plan' : 'Upgrade'}</span></div>
                   <p className="mt-3 text-3xl font-semibold text-[#e8c96d]">$29 <span className="text-xs font-normal text-slate-400">/ 30 days</span></p>
                   <ul className="mt-4 space-y-2 text-sm text-slate-300"><li>✓ 10,000 governed tool runs per key</li><li>✓ Tenant-bound Sovereign API credential</li><li>✓ 30-day access term after verification</li><li>✓ Same core governance and evidence model</li></ul>
-                  <button onClick={() => setShowUpgrade(true)} className="mt-5 min-h-11 w-full rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">{hasSovereignAccess ? 'Purchase another 30 days with crypto →' : 'Upgrade with crypto →'}</button>
+                  <button onClick={() => setShowUpgrade(true)} className="mt-5 min-h-11 w-full rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d]">Submit existing payment proof →</button>
                 </article>
               </div>
-              <p className="mt-3 text-xs leading-5 text-slate-500">Sovereign is a one-time crypto payment for a 30-day access period, not a recurring subscription. Paid access is activated only after payment verification and successful key provisioning.</p>
+              <p className="mt-3 text-xs leading-5 text-slate-500">New crypto payments are paused while live, expiring quotes and chain-finality verification are implemented. Existing payment proofs may be submitted for manual review; paid access is issued only after an operator independently verifies the transaction and provisions the tenant-bound key.</p>
             </section>
           </>
         )}
