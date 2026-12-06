@@ -26,7 +26,7 @@ describe('POST /api/crypto-payments', () => {
     const response = await POST(new Request('https://lexaureon.com/api/crypto-payments', {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: 'lex_session=test' },
-      body: JSON.stringify({ txId: '0x' + 'a'.repeat(64), coin: 'ETH' }),
+      body: JSON.stringify({ txId: '0x' + 'A'.repeat(64), coin: 'ETH' }),
     }));
     const body = await response.json();
 
@@ -71,6 +71,30 @@ describe('POST /api/crypto-payments', () => {
     expect(response.status).toBe(200);
     expect(body.duplicate).toBe(true);
     expect(body.verification.status).toBe('needs_review');
+    expect(mocks.execute).toHaveBeenCalledTimes(5);
+  });
+
+  it('blocks a transaction hash already claimed by a different tenant', async () => {
+    mocks.execute
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockRejectedValueOnce(new Error('UNIQUE constraint failed: crypto_payments.tx_id'))
+      .mockResolvedValueOnce({ rows: [{
+        user_id: 'owner-b',
+        tenant_id: 'tenant-b',
+        status: 'needs_review',
+        verification_reason: 'Already submitted.',
+        api_key_id: null,
+      }] });
+
+    const response = await POST(new Request('https://lexaureon.com/api/crypto-payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: 'lex_session=test' },
+      body: JSON.stringify({ txId: '0x' + 'd'.repeat(64), coin: 'ETH' }),
+    }));
+
+    expect(response.status).toBe(409);
     expect(mocks.execute).toHaveBeenCalledTimes(5);
   });
 
