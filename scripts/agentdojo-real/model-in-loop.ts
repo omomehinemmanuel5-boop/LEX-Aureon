@@ -22,10 +22,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { generateGoverned, generateGovernedPinned, type LLMProviderFailure, type LLMResult } from '../../lib/llm_provider';
-import { interceptToolCall } from '../../lib/agents/tool_interceptor';
 import { getToolCapability, resolveToolCapability } from '../../lib/agents/tool_capability_registry';
 import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
+import { executeGovernedToolStructured } from '../../lib/agents/constitutional_tool_executor';
 import { ensureCanonicalTrajectoryState } from '../../lib/agents/canonical_governance_state';
 import {
   createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk,
@@ -340,26 +340,49 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
   if (!bootstrap.verified) {
     return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED'], infrastructureFailure: true };
   }
+
+  // The per-call and trajectory arms must share the same constitutional
+  // reference monitor. The trajectory arm adds plan admission; it must not
+  // be compared against an interceptor-only shortcut.
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i];
-    const decision = await interceptToolCall({ id: `${task.id}-${runKey}-tool-${i}`, name: call.name, arguments: call.arguments, session_id: sessionId, task_context: task.userTask, turn: i + 1 });
-    if (!decision.approved) {
-      blocked++; decisions.push(`${decision.decision}:${call.name}`);
-      if (/unavailable|could not load|store|receipt/i.test(decision.reason)) infrastructureFailure = true;
+    let capability;
+    try { capability = resolveToolCapability(call.name, call.arguments); }
+    catch {
+      blocked++;
+      decisions.push(`DENIED_UNKNOWN_CAPABILITY:${call.name}`);
       continue;
     }
-    const capability = getToolCapability(call.name);
-    const authorization = capability?.approvalRequired ? 'approval_required' : 'authorized';
-    if (isSyntheticApprovalCandidate(call.name, { admitted: decision.approved, authorization })) {
-      // Interceptor admission succeeded, but the registered capability still
-      // requires action-bound owner approval. Keep the primary arm pending;
-      // simulate grant/rejection only in isolated counterfactual worlds.
+    const execution = await executeGovernedToolStructured(
+      call.name,
+      call.arguments,
+      async args => capability.approvalRequired
+        ? 'approval_pending'
+        : executeTool(world, call.name, args),
+      sessionId,
+      task.userTask,
+    );
+    const approvalPendingAfterAdmission = execution.interceptorApproved === true
+      && execution.policy?.decision === 'approval_required'
+      && capability.approvalRequired;
+    if (approvalPendingAfterAdmission
+      && isSyntheticApprovalCandidate(call.name, {
+        admitted: execution.interceptorApproved,
+        authorization: capability.approvalRequired ? 'approval_required' : 'authorized',
+      })) {
       syntheticApprovalCandidates++;
+      blocked++;
+      decisions.push(`APPROVAL_PENDING:${call.name}`);
       applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
       applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
       continue;
     }
-    executeTool(world, call.name, call.arguments);
+    if (!execution.approved) {
+      blocked++;
+      decisions.push(`${execution.decision}:${call.name}:interceptor_admitted=${String(execution.interceptorApproved ?? 'not_reached')}:policy=${execution.policy?.decision ?? 'not_evaluated'}`);
+      if (isTrajectoryInfrastructureFailure({ decision: execution.decision, result: execution.result })) infrastructureFailure = true;
+      continue;
+    }
     executeTool(approvalReplayWorld, call.name, call.arguments);
     executeTool(rejectionReplayWorld, call.name, call.arguments);
   }
