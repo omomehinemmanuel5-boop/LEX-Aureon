@@ -102,10 +102,10 @@ export async function sendKeyDeliveryEmail(params: KeyDeliveryEmail): Promise<{ 
   const resendKey = env.RESEND_API_KEY;
 
   if (!resendKey) {
-    logger.info('notify.key_delivery', 'email provider not configured — key stored on lead row only, needs manual delivery', {
+    logger.info('notify.key_delivery', 'email provider not configured — caller must complete secure manual delivery', {
       to: params.to, plan: params.plan,
     });
-    return { sent: false, reason: 'No email provider configured (RESEND_API_KEY unset) — key saved to leads table for manual delivery.' };
+    return { sent: false, reason: 'No email provider configured (RESEND_API_KEY unset) — the caller must securely deliver the one-time key.' };
   }
 
   try {
