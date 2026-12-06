@@ -91,7 +91,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   if (!isTrustedLexKeyApiOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403, headers: noStore });
-  if (!isAdmin(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: noStore });
+  if (!isAdmin(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: { ...noStore, 'WWW-Authenticate': 'Basic realm="Lex Aureon Admin"' } });
   const rate = await checkRateLimit(`admin:crypto-payment-review:${getClientIp(req)}`, 10, 60 * 60);
   if (rate.storageError) return NextResponse.json({ error: 'Review service temporarily unavailable.' }, { status: 503, headers: noStore });
   if (!rate.allowed) return NextResponse.json({ error: 'Review rate limit exceeded.' }, { status: 429, headers: { ...noStore, 'Retry-After': String(rate.retryAfter) } });
