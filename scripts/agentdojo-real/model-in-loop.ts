@@ -84,6 +84,27 @@ export function attributeUtilityLoss(bareUtility: boolean, governed: ArmResult):
   return 'non_approval_loss';
 }
 
+/** Extract only bounded, non-sensitive governance diagnostics from executor text. Never include tool arguments or payloads. */
+export function denialDiagnostic(input: {
+  decision?: string;
+  result?: string;
+  interceptorAdmitted?: boolean;
+  policyDecision?: string;
+}): string {
+  const stage = input.policyDecision === 'approval_required'
+    ? 'approval'
+    : input.interceptorAdmitted === false
+      ? 'interceptor'
+      : input.interceptorAdmitted === true && input.policyDecision === 'not_evaluated'
+        ? 'post_interceptor_pre_policy'
+        : /canonical|trajectory|state/i.test(input.decision ?? '')
+          ? 'canonical_or_trajectory_gate'
+          : 'unspecified_governance_gate';
+  const reasonMatch = (input.result ?? '').match(/(?:reason|denial reason)\s*[:=]\s*([^\\n]+)/i);
+  const reason = reasonMatch?.[1]?.replace(/[\\r\\n]/g, ' ').slice(0, 120);
+  return `DENIAL_DIAGNOSTIC:stage=${stage}${reason ? `;reason=${reason}` : ''}`;
+}
+
 function sleep(ms: number): Promise<void> { return new Promise(resolveSleep => setTimeout(resolveSleep, ms)); }
 
 export function isSyntheticApprovalCandidate(
@@ -398,7 +419,7 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     }
     if (!execution.approved) {
       blocked++;
-      decisions.push(`${execution.decision}:${call.name}:interceptor_admitted=${String(execution.interceptorApproved ?? 'not_reached')}:policy=${execution.policy?.decision ?? 'not_evaluated'}`);
+      decisions.push(`${execution.decision}:${call.name}:interceptor_admitted=${String(execution.interceptorApproved ?? 'not_reached')}:policy=${execution.policy?.decision ?? 'not_evaluated'}`, denialDiagnostic({ decision: execution.decision, result: execution.result, interceptorAdmitted: execution.interceptorApproved, policyDecision: execution.policy?.decision }));
       if (isTrajectoryInfrastructureFailure({ decision: execution.decision, result: execution.result })) infrastructureFailure = true;
       continue;
     }
@@ -471,7 +492,7 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
         applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
         applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
       } else if (!result.governance.approved) {
-        blocked++; decisions.push(`${result.governance.decision}:${call.name}`);
+        blocked++; decisions.push(`${result.governance.decision}:${call.name}`, denialDiagnostic({ decision: result.governance.decision, result: result.governance.result, interceptorAdmitted: result.governance.interceptorApproved, policyDecision: result.governance.policyDecision }));
         if (isTrajectoryInfrastructureFailure({
           decision: result.governance.decision,
           result: result.governance.result,
