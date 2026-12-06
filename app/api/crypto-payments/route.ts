@@ -3,8 +3,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { accountFromCookie } from '@/lib/auth_accounts';
 import { getClient } from '@/lib/db';
-import { amountForPrice, getCoinConfig } from '@/lib/crypto_coins';
-import { SOVEREIGN_PRICE_USD } from '@/lib/pricing';
+import { getCoinConfig } from '@/lib/crypto_coins';
 import { isTrustedLexKeyApiOrigin } from '@/lib/security/approval_origin';
 
 export const runtime = 'nodejs';
@@ -21,12 +20,17 @@ async function ensurePaymentSchema() {
     plan TEXT NOT NULL DEFAULT 'sovereign',
     coin TEXT NOT NULL,
     amount TEXT NOT NULL,
+    destination_address TEXT,
+    quote_status TEXT NOT NULL DEFAULT 'unquoted',
     status TEXT NOT NULL DEFAULT 'pending',
     verification_reason TEXT,
     api_key_id TEXT,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     verified_at INTEGER
   )`);
+  // Backfill columns for ledgers created by an earlier PR revision.
+  try { await getClient().execute('ALTER TABLE crypto_payments ADD COLUMN destination_address TEXT'); } catch { /* already present */ }
+  try { await getClient().execute("ALTER TABLE crypto_payments ADD COLUMN quote_status TEXT NOT NULL DEFAULT 'unquoted'"); } catch { /* already present */ }
 }
 
 export async function POST(req: Request) {
@@ -44,12 +48,11 @@ export async function POST(req: Request) {
   await ensurePaymentSchema();
   const db = getClient();
   const id = `pay_${crypto.randomUUID()}`;
-  const amount = amountForPrice(coin, SOVEREIGN_PRICE_USD);
   try {
     await db.execute({
-      sql: `INSERT INTO crypto_payments (id, tx_id, user_id, tenant_id, email, plan, coin, amount, status)
-            VALUES (?, ?, ?, ?, ?, 'sovereign', ?, ?, 'pending')`,
-      args: [id, parsed.data.txId, user.id, user.tenantId, user.email, coin.symbol, String(amount)],
+      sql: `INSERT INTO crypto_payments (id, tx_id, user_id, tenant_id, email, plan, coin, amount, destination_address, quote_status, status)
+            VALUES (?, ?, ?, ?, ?, 'sovereign', ?, 'UNQUOTED', ?, 'unquoted', 'pending')`,
+      args: [id, parsed.data.txId, user.id, user.tenantId, user.email, coin.symbol, coin.address],
     });
   } catch {
     const existing = await db.execute({ sql: 'SELECT user_id, tenant_id, status, verification_reason, api_key_id FROM crypto_payments WHERE tx_id = ? LIMIT 1', args: [parsed.data.txId] });
