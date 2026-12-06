@@ -132,7 +132,7 @@ export async function POST(req: Request) {
     // prevents concurrent admin requests from issuing multiple keys.
     const claim = await db.execute({
       sql: `UPDATE crypto_payments SET status = 'provisioning', verification_reason = ?
-            WHERE id = ? AND status = 'needs_review' AND api_key_id IS NULL`,
+            WHERE id = ? AND status IN ('needs_review', 'pending') AND api_key_id IS NULL`,
       args: [`Manual verification confirmed by operator: ${input.note}`, input.id],
     });
     if (claim.rowsAffected !== 1) return NextResponse.json({ error: 'Payment state changed; refresh the review queue.' }, { status: 409, headers: noStore });
