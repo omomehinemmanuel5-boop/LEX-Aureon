@@ -35,7 +35,7 @@ describe('POST /api/crypto-payments', () => {
     expect(body.verification.status).toBe('needs_review');
     expect(body.verification.reason).toContain('manual review');
     expect(body.keyIssued).toBe(false);
-    expect(mocks.execute).toHaveBeenCalledTimes(3);
+    expect(mocks.execute).toHaveBeenCalledTimes(5);
     const insert = mocks.execute.mock.calls.find(([arg]) => typeof arg === 'object' && String(arg.sql).includes('INSERT INTO crypto_payments'));
     expect(insert?.[0].args).toContain('owner-a');
     expect(insert?.[0].args).toContain('tenant-a');
