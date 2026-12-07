@@ -10,6 +10,7 @@ import {
 export const runtime = 'nodejs';
 
 const CONFIRMATION = 'REBIND_SELECTED_PRIVATE_TEST_KEYS';
+const OWNER_RECOVERY_CONFIRMATION = 'CONFIRM_OWNER_RECOVERY_FOR_SELECTED_ACTIVE_PRIVATE_TEST_KEYS';
 
 function isAdmin(req: Request): boolean {
   const configured = env.ADMIN_PASSWORD;
@@ -63,7 +64,7 @@ export async function POST(req: Request) {
         owner_email: owner.email,
         tenant_id: owner.tenantId,
         candidates,
-        message: 'Preview only: no keys or approvals were changed. tenantless_ready keys have no existing environment or membership; rebind only selected key IDs you recognize.',
+        message: 'Preview only: no keys or approvals were changed. owner_recovery_ready keys have no existing environment or membership records and require the separate owner-recovery confirmation; rebind only selected key IDs you recognize.',
       });
     }
 
@@ -71,15 +72,17 @@ export async function POST(req: Request) {
       || request.key_ids.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(id))) {
       return json({ error: 'key_ids must contain 1 to 25 valid key IDs.' }, 400);
     }
-    if (request.confirmation !== CONFIRMATION) {
-      return json({ error: `To apply the selected rebind, set confirmation to ${CONFIRMATION}.` }, 400);
+    const ownerRecovery = request.confirmation === OWNER_RECOVERY_CONFIRMATION;
+    if (request.confirmation !== CONFIRMATION && !ownerRecovery) {
+      return json({ error: `To apply the selected rebind, set confirmation to ${CONFIRMATION} or ${OWNER_RECOVERY_CONFIRMATION}.` }, 400);
     }
 
     const result = await rebindPrivateTestKeys({
       keyIds: request.key_ids as string[],
       targetTenantId: owner.tenantId,
       targetEmail: owner.email,
-      migratedBy: 'admin-password',
+      migratedBy: owner.id,
+      ...(ownerRecovery ? { mode: 'owner_recovery' as const } : {}),
     });
     return json({
       ok: true,
@@ -87,7 +90,9 @@ export async function POST(req: Request) {
       owner_email: owner.email,
       tenant_id: owner.tenantId,
       ...result,
-      message: 'Selected active keys were bound without changing key secrets, key IDs, plans, quotas, or expiries. Missing default environments and memberships were provisioned only for clean tenantless keys; existing environments retained their IDs. Existing approval requests were not moved.',
+      message: ownerRecovery
+        ? 'Selected active private-test keys were assigned to the configured verified owner. Expired or exhausted keys were rejected. Key IDs, secrets, plans, quotas, usage, and expiries were preserved; only linkless legacy records were repaired. Existing approval requests were not moved.'
+        : 'Selected active keys were bound without changing key secrets, key IDs, plans, quotas, or expiries. Missing default environments and memberships were provisioned only for clean tenantless keys; existing environments retained their IDs. Existing approval requests were not moved.',
     });
   } catch (error) {
     return json({
