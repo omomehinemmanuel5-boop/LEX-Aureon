@@ -61,8 +61,14 @@ const uniformTrajectory = {
 describe('canonical session lifecycle classification', () => {
   it('labels a newly initialized neutral trajectory BOOTSTRAPPING, not RECOVERING', () => {
     expect(deriveCanonicalSessionLifecycle({
-      trajectoryAvailable: true, M: 1 / 3, nStable: 0, canaryPassed: false,
+      trajectoryAvailable: true, M: 1 / 3, nStable: 0, canaryPassed: false, bootstrapPending: true,
     })).toBe('BOOTSTRAPPING');
+  });
+
+  it('does not mislabel a previously established trajectory reset as a new bootstrap', () => {
+    expect(deriveCanonicalSessionLifecycle({
+      trajectoryAvailable: true, M: 1 / 3, nStable: 0, canaryPassed: false, bootstrapPending: false,
+    })).toBe('STABILITY_VERIFICATION');
   });
 
   it('keeps a partially observed session in stability verification until canary passes', () => {
