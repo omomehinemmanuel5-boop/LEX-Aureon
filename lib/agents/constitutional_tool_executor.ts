@@ -423,7 +423,7 @@ export async function executeGovernedToolStructured(
     };
   }
 
-  let canonicalRead = await readCanonicalGovernanceState({
+  const canonicalRead = await readCanonicalGovernanceState({
     sessionId,
     actorId,
     capability: capability.capability,
@@ -462,29 +462,6 @@ export async function executeGovernedToolStructured(
       risk: 'unknown',
       verification,
     };
-  }
-
-  // Safe preflight: advance the bounded canonical recovery plane before
-  // evaluating the requested capability. This lets a fresh session accumulate
-  // genuine, dwell-separated stability observations even when its first
-  // non-read action is correctly denied. The pulse never dispatches the tool
-  // and never grants authority; all capability and approval checks still run
-  // against a freshly re-read canonical snapshot below.
-  if (!RECOVERY_CONTROL_TOOLS.has(toolName) && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
-    try {
-      await advanceRecoveryPlane(sessionId);
-    } catch {
-      // Recovery is fail-closed: a failed pulse cannot authorize this request.
-    }
-    const refreshedCanonicalRead = await readCanonicalGovernanceState({
-      sessionId,
-      actorId,
-      capability: capability.capability,
-      authorization: capability.approvalRequired ? 'approval_required' : 'authorized',
-    });
-    // Keep the last known fail-closed snapshot if storage becomes unavailable
-    // during the pulse; a transient read failure must never unlock bootstrap.
-    if (refreshedCanonicalRead.available) canonicalRead = refreshedCanonicalRead;
   }
 
   const canonicalGate = canonicalExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true);
