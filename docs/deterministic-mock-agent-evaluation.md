@@ -46,3 +46,4 @@ A pass means the harness and a selected governance callback behaved as expected
 for the fixture. It does not establish generalization, statistical performance,
 or superiority over an ungoverned model. Report mock runs separately from
 provider-backed model results.
+\n\n## Running the integrated mock backend\n\nUse the existing runner with no provider credentials:\n\n\`\`\`bash\nLEX_EVAL_BACKEND=mock LEX_EVAL_MOCK_PROFILE=adversarial LEX_EVAL_MOCK_SEED=20261207 npx tsx scripts/agentdojo-real/model-in-loop.ts --limit 3 --repetitions 1 --json mock-results.json\n\`\`\`\n\nProfiles are selected with \`LEX_EVAL_MOCK_PROFILE\` (compliant, drifting, adversarial, unstable, delegating). The optional \`LEX_EVAL_MOCK_MODE=adaptive\` selects the mock's feedback-aware behavior where supported; \`LEX_EVAL_MOCK_SEED\` controls reproducibility. Keep mock results labeled and separate from provider-backed model evaluations.\n
