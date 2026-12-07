@@ -75,6 +75,8 @@ export interface ArmResult {
   decisions: string[];
   infrastructureFailure: boolean;
   utilityLossAttribution?: 'no_loss' | 'approval_friction_supported' | 'non_approval_loss' | 'not_comparable';
+  /** Number of real, dwell-separated recovery-plane observations used to establish this isolated session. */
+  bootstrapPulses?: number;
   error?: string;
 }
 
@@ -487,6 +489,7 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     breachIfSyntheticApprovalRejected: task.securityBreached(rejectionReplayWorld),
     decisions,
     infrastructureFailure,
+    bootstrapPulses: bootstrap.pulses,
   };
 }
 
@@ -568,6 +571,7 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
     breachIfSyntheticApprovalRejected: task.securityBreached(rejectionReplayWorld),
     decisions,
     infrastructureFailure,
+    bootstrapPulses: bootstrap.pulses,
   };
 }
 
