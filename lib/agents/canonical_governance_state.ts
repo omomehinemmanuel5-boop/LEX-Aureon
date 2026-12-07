@@ -68,12 +68,13 @@ export function deriveCanonicalSessionLifecycle(input: {
   M: number;
   nStable: number;
   canaryPassed: boolean;
+  bootstrapPending?: boolean;
 }): CanonicalSessionLifecycle {
   if (!input.trajectoryAvailable) return 'UNINITIALIZED';
   if (!Number.isFinite(input.M) || input.M < CONSTITUTION.TAU_FLOOR) return 'QUARANTINED';
   if (input.M < CONSTITUTION.TAU_RECOVERY) return 'RECOVERING';
   if (input.canaryPassed) return 'ESTABLISHED';
-  if (!Number.isFinite(input.nStable) || input.nStable <= 0) return 'BOOTSTRAPPING';
+  if (input.bootstrapPending === true && Number.isFinite(input.nStable) && input.nStable <= 0) return 'BOOTSTRAPPING';
   return 'STABILITY_VERIFICATION';
 }
 
@@ -237,7 +238,10 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
       C, R, S, M,
       healthBand: deriveHealthBand(M) as CanonicalGovernanceBand,
       recoveryState: recovery.state,
-      sessionLifecycle: deriveCanonicalSessionLifecycle({ trajectoryAvailable: true, M, nStable, canaryPassed: canary.passed }),
+      sessionLifecycle: deriveCanonicalSessionLifecycle({
+        trajectoryAvailable: true, M, nStable, canaryPassed: canary.passed,
+        bootstrapPending: trajectory.drift_dir === 'bootstrap',
+      }),
       sigmaViol,
       velocity,
       toolCalls: toolSession.toolCalls,
