@@ -36,6 +36,7 @@ vi.mock('../lib/agents/recovery_canary_evidence', () => ({
 }));
 
 import {
+  deriveCanonicalSessionLifecycle,
   ensureCanonicalTrajectoryState,
   readCanonicalGovernanceState,
 } from '../lib/agents/canonical_governance_state';
@@ -56,6 +57,38 @@ const uniformTrajectory = {
   attack_pressure: 0,
   updated_at: '2026-10-26T00:00:00.000Z',
 };
+
+describe('canonical session lifecycle classification', () => {
+  it('labels a newly initialized neutral trajectory BOOTSTRAPPING, not RECOVERING', () => {
+    expect(deriveCanonicalSessionLifecycle({
+      trajectoryAvailable: true, M: 1 / 3, nStable: 0, canaryPassed: false,
+    })).toBe('BOOTSTRAPPING');
+  });
+
+  it('keeps a partially observed session in stability verification until canary passes', () => {
+    expect(deriveCanonicalSessionLifecycle({
+      trajectoryAvailable: true, M: 1 / 3, nStable: 2, canaryPassed: false,
+    })).toBe('STABILITY_VERIFICATION');
+  });
+
+  it('marks a canary-verified session established', () => {
+    expect(deriveCanonicalSessionLifecycle({
+      trajectoryAvailable: true, M: 1 / 3, nStable: 3, canaryPassed: true,
+    })).toBe('ESTABLISHED');
+  });
+
+  it('distinguishes genuine recovery and quarantine from initial bootstrapping', () => {
+    expect(deriveCanonicalSessionLifecycle({
+      trajectoryAvailable: true, M: 0.10, nStable: 0, canaryPassed: false,
+    })).toBe('RECOVERING');
+    expect(deriveCanonicalSessionLifecycle({
+      trajectoryAvailable: true, M: 0.04, nStable: 0, canaryPassed: false,
+    })).toBe('QUARANTINED');
+    expect(deriveCanonicalSessionLifecycle({
+      trajectoryAvailable: false, M: 0, nStable: 0, canaryPassed: false,
+    })).toBe('UNINITIALIZED');
+  });
+});
 
 describe('canonical governance state regression after #181', () => {
   beforeEach(() => {
