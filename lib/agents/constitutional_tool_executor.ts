@@ -476,12 +476,15 @@ export async function executeGovernedToolStructured(
     } catch {
       // Recovery is fail-closed: a failed pulse cannot authorize this request.
     }
-    canonicalRead = await readCanonicalGovernanceState({
+    const refreshedCanonicalRead = await readCanonicalGovernanceState({
       sessionId,
       actorId,
       capability: capability.capability,
       authorization: capability.approvalRequired ? 'approval_required' : 'authorized',
     });
+    // Keep the last known fail-closed snapshot if storage becomes unavailable
+    // during the pulse; a transient read failure must never unlock bootstrap.
+    if (refreshedCanonicalRead.available) canonicalRead = refreshedCanonicalRead;
   }
 
   const canonicalGate = canonicalExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true);
