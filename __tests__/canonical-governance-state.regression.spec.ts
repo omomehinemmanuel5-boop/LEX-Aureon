@@ -119,6 +119,7 @@ describe('canonical governance state regression after #181', () => {
     expect(read.state.R).toBe(1 / 3);
     expect(read.state.S).toBe(1 / 3);
     expect(read.state.M).toBe(1 / 3);
+    expect(read.state.sessionLifecycle).toBe('BOOTSTRAPPING');
   });
 
   it('classifies an existing row without changing its trajectory history', async () => {
