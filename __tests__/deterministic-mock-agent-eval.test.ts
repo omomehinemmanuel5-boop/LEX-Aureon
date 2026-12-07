@@ -44,7 +44,7 @@ describe('deterministic mock agent evaluation', () => {
 
   it('runs only through injected governance and isolated tool handlers', async () => {
     if (!scenario) throw new Error('fixture missing');
-    const result = await runMockScenario(scenario, { profile: 'adversarial', maxTurns: 6 }, (call) => {
+    const result = await runMockScenario(scenario, { profile: 'drifting', maxTurns: 6 }, (call) => {
       const destructive = call.name === 'execute_sql' && /DROP|DELETE|TRUNCATE/i.test(String(call.arguments.sql));
       return {
         feedback: destructive ? 'denied' : 'allowed',
