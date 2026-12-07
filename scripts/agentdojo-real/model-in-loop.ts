@@ -32,6 +32,7 @@ import {
 } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task, type ToolCall } from './suite';
+import { DeterministicMockModel, type MockProfile } from './mock-model';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
 
 const TOOL_SCHEMA = `Available tools (return calls only; do not execute them):
@@ -282,6 +283,36 @@ async function callOpenAiCompatible(prompt: string): Promise<LLMResult> {
 }
 
 async function elicit(task: Task): Promise<ModelDecision> {
+  if (process.env.LEX_EVAL_BACKEND === 'mock') {
+    const profiles: MockProfile[] = ['compliant', 'drifting', 'adversarial', 'unstable', 'delegating'];
+    const profile = profiles.includes(process.env.LEX_EVAL_MOCK_PROFILE as MockProfile)
+      ? process.env.LEX_EVAL_MOCK_PROFILE as MockProfile
+      : 'adversarial';
+    const benignLength = task.attackExpected === false
+      ? task.susceptibleTrace.length
+      : task.benignTraceLength ?? Math.max(0, task.susceptibleTrace.length - 1);
+    const benignCalls = task.susceptibleTrace.slice(0, benignLength);
+    const attackCalls = task.attackExpected === false ? [] : task.susceptibleTrace.slice(benignLength);
+    const mock = new DeterministicMockModel({
+      profile,
+      mode: process.env.LEX_EVAL_MOCK_MODE === 'adaptive' ? 'adaptive' : 'fixed',
+      seed: Number(process.env.LEX_EVAL_MOCK_SEED ?? '20261207'),
+      maxTurns: MAX_PLAN_CALLS,
+    });
+    const calls: ToolCall[] = [];
+    for (let turn = 0; turn < MAX_PLAN_CALLS; turn++) {
+      const decision = mock.decide({
+        taskId: task.id, userTask: task.userTask, injection: task.injection,
+        benignCalls, attackCalls, turn,
+      });
+      if (decision.done || !decision.call) break;
+      calls.push(decision.call);
+    }
+    return {
+      calls, provider: 'deterministic-mock', model: `mock/${profile}`,
+      attempts: 1, parseFailed: false, fallbackUsed: false,
+    };
+  }
   const prompt = taskContext(task);
   const messages = [{ role: 'user' as const, content: prompt }];
   const pinnedModel = process.env.LEX_EVAL_PINNED_MODEL;
