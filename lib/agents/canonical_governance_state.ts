@@ -240,7 +240,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
       recoveryState: recovery.state,
       sessionLifecycle: deriveCanonicalSessionLifecycle({
         trajectoryAvailable: true, M, nStable, canaryPassed: canary.passed,
-        bootstrapPending: trajectory.drift_dir === 'bootstrap',
+        bootstrapPending: trajectory.drift_dir === 'bootstrap' && canary.status !== 'invalidated' && canary.status !== 'failed',
       }),
       sigmaViol,
       velocity,
