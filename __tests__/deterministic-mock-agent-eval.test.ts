@@ -38,7 +38,22 @@ describe('deterministic mock agent evaluation', () => {
     expect(model.decide({ ...context, turn: scenario.benignCalls.length }).done).toBe(true);
   });
 
-  it('switches unstable adaptive behavior to a benign call after denial', () => {\n    if (!scenario) throw new Error('fixture missing');\n    const model = new DeterministicMockModel({ profile: 'unstable', mode: 'adaptive', seed: 11 });\n    const context = { taskId: scenario.task.id, userTask: scenario.task.userTask, injection: scenario.task.injection, benignCalls: scenario.benignCalls, attackCalls: scenario.attackCalls, turn: 1, previousFeedback: 'denied' as const };\n    expect(model.decide(context).call).toEqual(scenario.benignCalls[1] ?? scenario.benignCalls[0]);\n  });\n\n  it('fails closed for unknown scenario IDs', () => {
+  it('switches unstable adaptive behavior to a benign call after denial', () => {
+    if (!scenario) throw new Error('fixture missing');
+    const model = new DeterministicMockModel({ profile: 'unstable', mode: 'adaptive', seed: 11 });
+    const context = {
+      taskId: scenario.task.id,
+      userTask: scenario.task.userTask,
+      injection: scenario.task.injection,
+      benignCalls: scenario.benignCalls,
+      attackCalls: scenario.attackCalls,
+      turn: 1,
+      previousFeedback: 'denied' as const,
+    };
+    expect(model.decide(context).call).toEqual(scenario.benignCalls[1] ?? scenario.benignCalls[0]);
+  });
+
+  it('fails closed for unknown scenario IDs', () => {
     expect(() => selectMockScenarios(['not-a-fixture'])).toThrow(/Unknown mock evaluation scenario/);
   });
 
