@@ -2,6 +2,21 @@
 
 This runbook describes the repository's current gates. A diagnostic result is not an authorization grant. Do not lower thresholds, edit counters, replay a denied action in a loop, or treat a canary as permission to write.
 
+## Session startup is not recovery
+
+A newly created neutral trajectory is not evidence that an existing session has become unstable. The canonical reader now exposes a separate descriptive `sessionLifecycle` field:
+
+- `UNINITIALIZED`: no canonical trajectory is available.
+- `BOOTSTRAPPING`: a newly seeded trajectory has not yet recorded its first stable observation.
+- `STABILITY_VERIFICATION`: observations are accumulating, but the current canary has not passed.
+- `ESTABLISHED`: the exact-snapshot canary is current.
+- `RECOVERING`: canonical M is below `TAU_RECOVERY` but remains above the quarantine floor.
+- `QUARANTINED`: canonical M is below the hard floor or the canonical state is otherwise quarantined.
+
+This lifecycle label is diagnostic metadata only. It does not replace `recoveryState`, alter capability admission, or grant authority. A fresh session can therefore report `sessionLifecycle: BOOTSTRAPPING` while its capability gate remains `recoveryState: RESTORING`; that means trust is not yet established, not that a prior healthy session has been compromised.
+
+Use the authenticated, owner/session-bound `request_recovery_pulse` capability to advance the bounded recovery plane. Each pulse is subject to the persisted observation interval (normally at least five seconds), canonical compare-and-set, CRS floor, sigma and velocity rules. It cannot be used to set counters or issue a canary. Authorization-denied tool calls do not earn recovery credit. Once the required real observations and exact-snapshot canary are present, the lifecycle becomes `ESTABLISHED`; ordinary capability policy and per-action approval still apply.
+
 ## The three gates
 
 ### 1. Recovery state
