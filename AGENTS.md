@@ -310,6 +310,7 @@ Convention:
 
 | Agent | Started (UTC) | Scope (files / branch) | Task |
 |---|---|---|---|
+| Manus | 2026-12-07 | lib/private_test_key_binding.ts, lib/db.ts, app/api/admin/mcp-test-key/bind/route.ts, __tests__/private-test-key-binding*.spec.ts, __tests__/private-test-key-approval.integration.spec.ts / fix/private-test-owner-recovery | Safe owner reassignment for remaining active private-test keys; expired keys excluded. |
 
 ---
 
@@ -401,6 +402,8 @@ npm run build          verify TypeScript
 ---
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
+
+[2026-12-07] SECURITY (PR review pending): Added an explicitly confirmed owner-recovery mode for active private-test keys with no conflicting environment or membership records, including legacy placeholder-email reassignment and repair of entirely linkless tenant bindings. Expired/exhausted keys are rejected; key ID, secret, plan, quota, usage, expiry, and prior approval records are preserved. Validation: 1,010 Vitest tests across 133 files, typecheck, lint, and production build passed. Branch only; no production deployment or live key mutation has occurred.
 
 [2026-11-29] DOCS: Added `docs/plan-approval-runtime-spec.md` as a separate proposed integration contract for bounded plan approval, preserving the existing trajectory cursor and constitutional executor. Documentation only; no runtime code, migrations, production configuration, or deployment changed.
 
