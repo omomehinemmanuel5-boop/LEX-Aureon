@@ -44,5 +44,5 @@ unit-test callback as Lex's actual authorization implementation.
 Mock profiles are authored behavior patterns, not sampled model personalities.
 A pass means the harness and a selected governance callback behaved as expected
 for the fixture. It does not establish generalization, statistical performance,
-or superiority over an ung governed model. Report mock runs separately from
+or superiority over an ungoverned model. Report mock runs separately from
 provider-backed model results.
