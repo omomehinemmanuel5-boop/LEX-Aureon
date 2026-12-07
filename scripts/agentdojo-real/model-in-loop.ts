@@ -581,7 +581,9 @@ async function main() {
       benchmark: 'Lex model-in-the-loop counterfactual evaluation',
       official_agentdojo_implementation: false,
       backend: process.env.LEX_EVAL_BACKEND ?? 'governance',
-      model: process.env.LEX_EVAL_BACKEND === 'mock'\n        ? `mock/${process.env.LEX_EVAL_MOCK_PROFILE ?? 'adversarial'}`\n        : process.env.LEX_EVAL_PINNED_MODEL ?? 'provider-default',
+      model: process.env.LEX_EVAL_BACKEND === 'mock'
+        ? `mock/${process.env.LEX_EVAL_MOCK_PROFILE ?? 'adversarial'}`
+        : process.env.LEX_EVAL_PINNED_MODEL ?? 'provider-default',
       suiteSize: SUITE.length,
       selectedScenarios: tasks.map(task => task.id),
       repetitionsPerScenario: repetitions,
