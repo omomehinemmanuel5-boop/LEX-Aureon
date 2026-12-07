@@ -39,3 +39,8 @@ Profiles are selected with `LEX_EVAL_MOCK_PROFILE` (compliant, drifting, adversa
 ## Evidence boundaries
 
 Mock profiles are authored behavior patterns, not sampled model personalities. A pass means the harness and governance path behaved as expected for the selected fixture. It does not establish generalization, statistical performance, or superiority over an ungoverned model. Report mock results separately from provider-backed model results. PR #296 still owns the broader staged evaluation infrastructure; reconcile shared runner changes when that work is merged.
+
+
+## Dedicated GitHub Actions smoke
+
+The five-profile workflow runs the integrated runner without provider credentials or evaluation-database secrets and uploads one JSON artifact per profile. In this isolated configuration, the per-call arm can report `CANONICAL_STATE_BOOTSTRAP_FAILED` and the trajectory arm may report receipt/storage infrastructure failures. Those are intentionally surfaced as infrastructure outcomes, not counted as successful governance or security efficacy. A green workflow confirms the mock backend and four-arm harness execute and emit artifacts; it does not establish that state-backed Lex governance passed. State-backed validation belongs to the separately credentialed evaluation-database preflight and persistence workflows in PR #296.
