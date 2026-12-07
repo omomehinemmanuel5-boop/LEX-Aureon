@@ -114,7 +114,7 @@ describe('operator recovery canary probe', () => {
     const result = JSON.parse(await get_constitutional_state({ session_id: sessionId }));
 
     expect(result.next_step).toContain('Canonical velocity must be finite');
-    expect(result.next_step).toContain('continue safe governed observations');
+    expect(result.next_step).toContain('use request_recovery_pulse at its required interval');
   });
 
   it('blocks canary preflight for any positive canonical sigma residual', async () => {

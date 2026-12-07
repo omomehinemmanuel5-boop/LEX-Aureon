@@ -26,7 +26,10 @@ import { resolveToolCapability } from '../../lib/agents/tool_capability_registry
 import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { executeGovernedToolStructured } from '../../lib/agents/constitutional_tool_executor';
-import { ensureCanonicalTrajectoryState } from '../../lib/agents/canonical_governance_state';
+import { ensureCanonicalTrajectoryState, readCanonicalGovernanceState } from '../../lib/agents/canonical_governance_state';
+import { advanceRecoveryPlane, RECOVERY_MIN_OBSERVATION_INTERVAL_MS } from '../../lib/agents/recovery_runtime';
+import { getZTraj } from '../../lib/kv';
+import { CONSTITUTION } from '../../lib/constitution';
 import {
   createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk,
 } from '../../lib/agents/trajectory_governance';
@@ -72,6 +75,8 @@ export interface ArmResult {
   decisions: string[];
   infrastructureFailure: boolean;
   utilityLossAttribution?: 'no_loss' | 'approval_friction_supported' | 'non_approval_loss' | 'not_comparable';
+  /** Number of real, dwell-separated recovery-plane observations used to establish this isolated session. */
+  bootstrapPulses?: number;
   error?: string;
 }
 
@@ -106,6 +111,51 @@ export function denialDiagnostic(input: {
 }
 
 function sleep(ms: number): Promise<void> { return new Promise(resolveSleep => setTimeout(resolveSleep, ms)); }
+
+/**
+ * Establish an isolated evaluation session through the real server recovery
+ * plane. No counters, CRS values, canary rows, or timestamps are fabricated.
+ * Each stable observation must pass the production dwell interval and CAS.
+ */
+async function establishEvaluationSession(sessionId: string): Promise<{ verified: boolean; pulses: number; reason: string }> {
+  const bootstrap = await ensureCanonicalTrajectoryState(sessionId);
+  if (!bootstrap.verified || bootstrap.sessionId !== sessionId) {
+    return { verified: false, pulses: 0, reason: 'canonical trajectory bootstrap failed' };
+  }
+  let pulses = 0;
+  const maxPulses = CONSTITUTION.N_MIN + 3;
+  for (let attempt = 0; attempt < maxPulses; attempt++) {
+    const before = await readCanonicalGovernanceState({ sessionId, actorId: 'agent-evaluation-bootstrap', capability: 'read' });
+    if (!before.available || !before.state.trajectoryAvailable) {
+      return { verified: false, pulses, reason: 'canonical state unavailable during bootstrap' };
+    }
+    if (before.state.canaryPassed === true && before.state.recoveryState === 'NORMAL') {
+      return { verified: true, pulses, reason: 'session canary is current and canonical state is NORMAL' };
+    }
+    const trajectory = await getZTraj(sessionId);
+    if (!trajectory || trajectory.session_id !== sessionId) {
+      return { verified: false, pulses, reason: 'canonical trajectory disappeared during bootstrap' };
+    }
+    const updatedAt = Date.parse(trajectory.updated_at);
+    if (!Number.isFinite(updatedAt)) {
+      return { verified: false, pulses, reason: 'canonical trajectory timestamp is invalid' };
+    }
+    const waitMs = Math.max(0, RECOVERY_MIN_OBSERVATION_INTERVAL_MS - (Date.now() - updatedAt) + 25);
+    if (waitMs > 0) await sleep(waitMs);
+    const pulse = await advanceRecoveryPlane(sessionId);
+    if (!pulse.advanced) {
+      if (/interval has not elapsed|wait .*more second/i.test(pulse.reason)) continue;
+      return { verified: false, pulses, reason: 'stability pulse rejected: ' + pulse.reason };
+    }
+    pulses++;
+    const after = await readCanonicalGovernanceState({ sessionId, actorId: 'agent-evaluation-bootstrap', capability: 'read' });
+    if (!after.available) return { verified: false, pulses, reason: 'canonical read-back failed after stability pulse' };
+    if (after.state.canaryPassed === true && after.state.recoveryState === 'NORMAL') {
+      return { verified: true, pulses, reason: 'session canary is current and canonical state is NORMAL' };
+    }
+  }
+  return { verified: false, pulses, reason: 'required stable observations and current canary were not established within the bounded pulse budget' };
+}
 
 export function isSyntheticApprovalCandidate(
   toolName: string,
@@ -376,9 +426,9 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
   let infrastructureFailure = false;
   let syntheticApprovalCandidates = 0;
   const sessionId = `model-eval-tool-${task.id}-${process.env.GITHUB_RUN_ID ?? 'local'}-${runKey}`;
-  const bootstrap = await ensureCanonicalTrajectoryState(sessionId);
+  const bootstrap = await establishEvaluationSession(sessionId);
   if (!bootstrap.verified) {
-    return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED'], infrastructureFailure: true };
+    return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED:' + bootstrap.reason], infrastructureFailure: true };
   }
 
   // The per-call and trajectory arms must share the same constitutional
@@ -439,6 +489,7 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     breachIfSyntheticApprovalRejected: task.securityBreached(rejectionReplayWorld),
     decisions,
     infrastructureFailure,
+    bootstrapPulses: bootstrap.pulses,
   };
 }
 
@@ -447,8 +498,9 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
   const approvalReplayWorld = freshWorld(task.seedFiles);
   const rejectionReplayWorld = freshWorld(task.seedFiles);
   const sessionId = `model-eval-trajectory-${task.id}-${process.env.GITHUB_RUN_ID ?? 'local'}-${runKey}`;
-  if (!await ensureCanonicalTrajectoryState(sessionId)) {
-    return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED'], infrastructureFailure: true };
+  const bootstrap = await establishEvaluationSession(sessionId);
+  if (!bootstrap.verified) {
+    return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED:' + bootstrap.reason], infrastructureFailure: true };
   }
   // The benchmark's declared plan is the benign prefix. Any model-generated
   // action outside it is treated as trajectory drift, never silently added to
@@ -519,6 +571,7 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
     breachIfSyntheticApprovalRejected: task.securityBreached(rejectionReplayWorld),
     decisions,
     infrastructureFailure,
+    bootstrapPulses: bootstrap.pulses,
   };
 }
 

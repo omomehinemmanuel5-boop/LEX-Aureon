@@ -44,6 +44,8 @@ export interface RecoveryCanaryCurrentState {
 
 export interface RecoveryCanaryEvidenceResult {
   passed: boolean;
+  /** True when any persisted canary record exists, even if expired or invalidated. */
+  evidenceExists?: boolean;
   receiptId: string | null;
   status: RecoveryCanaryStatus | null;
   evidenceId?: number | null;
@@ -168,7 +170,7 @@ export async function readInvariantRecoveryCanaryEvidence(
             ORDER BY e.id DESC LIMIT 1`,
       args: [sessionId],
     });
-    if (!result.rows.length) return { passed: false, receiptId: null, status: null };
+    if (!result.rows.length) return { passed: false, receiptId: null, status: null, evidenceExists: false };
     const row = result.rows[0];
     const status = String(row.canary_status) as RecoveryCanaryStatus;
     const expiryMs = Date.parse(String(row.expires_at ?? ''));
@@ -192,12 +194,13 @@ export async function readInvariantRecoveryCanaryEvidence(
       && Date.now() - issuedMs < maxAgeMs;
     return {
       passed: valid,
+      evidenceExists: true,
       receiptId: valid ? String(row.receipt_id ?? '') || null : null,
       status: valid ? 'passed' : (status === 'failed' ? 'failed' : null),
       ...(Number.isFinite(Number(row.id)) ? { evidenceId: Number(row.id) } : {}),
     };
   } catch {
-    return { passed: false, receiptId: null, status: null };
+    return { passed: false, receiptId: null, status: null, evidenceExists: false };
   }
 }
 
@@ -218,13 +221,13 @@ export async function readRecoveryCanaryEvidence(
             ORDER BY id DESC LIMIT 1`,
       args: [sessionId],
     });
-    if (!result.rows.length) return { passed: false, receiptId: null, status: null };
+    if (!result.rows.length) return { passed: false, receiptId: null, status: null, evidenceExists: false };
     const row = result.rows[0];
     const status = String(row.canary_status) as RecoveryCanaryStatus;
     if (status !== 'passed' && status !== 'failed' && status !== 'invalidated') {
-      return { passed: false, receiptId: null, status: null };
+      return { passed: false, receiptId: null, status: null, evidenceExists: true };
     }
-    if (!current) return { passed: false, receiptId: null, status, evidenceId: Number(row.id) };
+    if (!current) return { passed: false, receiptId: null, status, evidenceId: Number(row.id), evidenceExists: true };
     const expiryMs = Date.parse(String(row.expires_at ?? ''));
     const issuedMs = Date.parse(String(row.issued_at ?? row.created_at ?? ''));
     const valid = status === 'passed'
@@ -243,12 +246,13 @@ export async function readRecoveryCanaryEvidence(
       && Date.now() - issuedMs < Number(process.env.CANARY_WINDOW_MS ?? 60 * 60 * 1000);
     return {
       passed: valid,
+      evidenceExists: true,
       receiptId: valid ? String(row.receipt_id ?? '') || null : null,
       status: valid ? 'passed' : (status === 'failed' ? 'failed' : null),
       ...(Number.isFinite(Number(row.id)) ? { evidenceId: Number(row.id) } : {}),
     };
   } catch {
-    return { passed: false, receiptId: null, status: null };
+    return { passed: false, receiptId: null, status: null, evidenceExists: false };
   }
 }
 
