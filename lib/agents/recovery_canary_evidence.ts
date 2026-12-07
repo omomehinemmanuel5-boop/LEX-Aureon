@@ -225,7 +225,7 @@ export async function readRecoveryCanaryEvidence(
     const row = result.rows[0];
     const status = String(row.canary_status) as RecoveryCanaryStatus;
     if (status !== 'passed' && status !== 'failed' && status !== 'invalidated') {
-      return { passed: false, receiptId: null, status: null };
+      return { passed: false, receiptId: null, status: null, evidenceExists: true };
     }
     if (!current) return { passed: false, receiptId: null, status, evidenceId: Number(row.id), evidenceExists: true };
     const expiryMs = Date.parse(String(row.expires_at ?? ''));
