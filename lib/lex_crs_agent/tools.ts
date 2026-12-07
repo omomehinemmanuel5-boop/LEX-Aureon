@@ -632,13 +632,13 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
         : state.M < CONSTITUTION.TAU_FLOOR
           ? 'Quarantined below the hard floor; only operator recovery diagnostics are actionable.'
           : state.M < CONSTITUTION.TAU_RECOVERY
-            ? 'Continue bounded recovery-plane observations until M reaches the recovery threshold.'
+            ? 'Use the authenticated request_recovery_pulse operation at its required interval until M reaches the recovery threshold.'
             : !sigmaWithinBound(state.sigmaViol)
               ? 'Canonical sigma_viol must equal exactly 0 before canary verification; continue healthy observations until the residual reaches exact zero.'
               : !Number.isFinite(state.velocity) || (state.velocity as number) >= RECOVERY_STABILITY_THRESHOLD
-                ? `Canonical velocity must be finite and < ${RECOVERY_STABILITY_THRESHOLD}; continue safe governed observations until stable.`
+                ? `Canonical velocity must be finite and < ${RECOVERY_STABILITY_THRESHOLD}; use request_recovery_pulse at its required interval until the controller records a stable baseline.`
                 : state.nStable < CONSTITUTION.N_MIN
-                  ? `Continue safe governed observations (${state.nStable}/${CONSTITUTION.N_MIN}) before canary verification.`
+                  ? `Use request_recovery_pulse at its required interval (${state.nStable}/${CONSTITUTION.N_MIN}) before canary verification.`
                 : state.canaryPassed
                   ? 'Exact-snapshot canary is current; each consequential action still requires its ordinary authorization.'
                   : 'The server evaluates and persists canary evidence automatically from canonical storage once every predicate passes. If this session has existing operator-issued canary evidence, use run_recovery_canary for an explicit operator audit or re-evaluation; no canary authorizes a write.';
@@ -651,6 +651,7 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
         M: state.M,
         health_band: state.healthBand,
         recovery_state: state.recoveryState,
+        session_lifecycle: state.sessionLifecycle ?? 'UNINITIALIZED',
         n_stable: state.nStable,
         n_stable_required: CONSTITUTION.N_MIN,
         velocity: state.velocity,
@@ -664,6 +665,7 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
           C: state.C, R: state.R, S: state.S, M: state.M,
           health_band: state.healthBand,
           recovery_state: state.recoveryState,
+          session_lifecycle: state.sessionLifecycle ?? 'UNINITIALIZED',
           state_version: state.version,
           authorization: state.authorization,
           policy_risk: state.policyRisk,

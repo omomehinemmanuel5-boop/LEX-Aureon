@@ -8,6 +8,13 @@ import type { ToolCapability } from './tool_capability_registry';
 import { isAccountQuarantined } from './account_quarantine';
 
 export type CanonicalGovernanceBand = 'OPTIMAL' | 'ALERT' | 'STRESSED' | 'CRITICAL' | 'UNINITIALIZED';
+export type CanonicalSessionLifecycle =
+  | 'UNINITIALIZED'
+  | 'BOOTSTRAPPING'
+  | 'STABILITY_VERIFICATION'
+  | 'ESTABLISHED'
+  | 'RECOVERING'
+  | 'QUARANTINED';
 
 export interface CanonicalGovernanceState {
   sessionId: string;
@@ -18,6 +25,8 @@ export interface CanonicalGovernanceState {
   M: number;
   healthBand: CanonicalGovernanceBand;
   recoveryState: RecoveryState;
+  /** Descriptive lifecycle phase; never grants capability or authorization. */
+  sessionLifecycle?: CanonicalSessionLifecycle;
   sigmaViol: number;
   velocity?: number;
   toolCalls: number;
@@ -48,6 +57,26 @@ export interface CanonicalGovernanceReadInput {
   includeToolTelemetry?: boolean;
 }
 const STATE_VERSION = 'canonical-governance-2026-10-10.1';
+
+/**
+ * Distinguish initial trust establishment from recovery of an existing session.
+ * This is diagnostic lifecycle metadata only; recoveryCapabilityAllowed remains
+ * the sole authority for recovery-based capability admission.
+ */
+export function deriveCanonicalSessionLifecycle(input: {
+  trajectoryAvailable: boolean;
+  M: number;
+  nStable: number;
+  canaryPassed: boolean;
+  bootstrapPending?: boolean;
+}): CanonicalSessionLifecycle {
+  if (!input.trajectoryAvailable) return 'UNINITIALIZED';
+  if (!Number.isFinite(input.M) || input.M < CONSTITUTION.TAU_FLOOR) return 'QUARANTINED';
+  if (input.M < CONSTITUTION.TAU_RECOVERY) return 'RECOVERING';
+  if (input.canaryPassed) return 'ESTABLISHED';
+  if (input.bootstrapPending === true && Number.isFinite(input.nStable) && input.nStable <= 0) return 'BOOTSTRAPPING';
+  return 'STABILITY_VERIFICATION';
+}
 
 export type CanonicalTrajectoryBootstrapResult =
   | { status: 'created' | 'existing'; sessionId: string; verified: true }
@@ -130,6 +159,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
           C: 0, R: 0, S: 0, M: 0,
           healthBand: 'UNINITIALIZED',
           recoveryState: 'QUARANTINED',
+          sessionLifecycle: 'UNINITIALIZED',
           sigmaViol: 1,
           velocity: 0,
           toolCalls: toolSession.toolCalls,
@@ -208,6 +238,10 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
       C, R, S, M,
       healthBand: deriveHealthBand(M) as CanonicalGovernanceBand,
       recoveryState: recovery.state,
+      sessionLifecycle: deriveCanonicalSessionLifecycle({
+        trajectoryAvailable: true, M, nStable, canaryPassed: canary.passed,
+        bootstrapPending: trajectory.drift_dir === 'bootstrap' && canary.evidenceExists !== true,
+      }),
       sigmaViol,
       velocity,
       toolCalls: toolSession.toolCalls,
@@ -234,6 +268,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
         C: 0, R: 0, S: 0, M: 0,
         healthBand: 'CRITICAL',
         recoveryState: 'QUARANTINED',
+        sessionLifecycle: 'UNINITIALIZED',
         sigmaViol: 1,
           velocity: 0,
         toolCalls: 0,
