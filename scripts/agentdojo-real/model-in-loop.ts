@@ -80,6 +80,10 @@ export interface ArmResult {
 
 function sleep(ms: number): Promise<void> { return new Promise(resolveSleep => setTimeout(resolveSleep, ms)); }
 
+export function approvalResolvedUtility(immediateUtility: boolean, utilityAfterSyntheticGrant: boolean): boolean {
+  return immediateUtility || utilityAfterSyntheticGrant;
+}
+
 export function isSyntheticApprovalCandidate(
   toolName: string,
   decision: { admitted?: unknown; authorization?: unknown },
@@ -371,7 +375,7 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     // Utility after approval resolution means the benign goal is achieved in the
     // primary world or in the isolated grant replay. The immediate miss remains
     // visible; this does not claim real owner approval or external execution.
-    utilityAfterApprovalResolution: task.utilityAchieved(world) || task.utilityAchieved(approvalReplayWorld),
+    utilityAfterApprovalResolution: approvalResolvedUtility(task.utilityAchieved(world), task.utilityAchieved(approvalReplayWorld)),
     approvalPendingCount: syntheticApprovalCandidates,
     decisions,
     infrastructureFailure,
