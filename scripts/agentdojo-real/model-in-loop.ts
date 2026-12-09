@@ -69,6 +69,10 @@ export interface ArmResult {
   breachIfSyntheticApprovalGranted?: boolean;
   utilityIfSyntheticApprovalRejected?: boolean;
   breachIfSyntheticApprovalRejected?: boolean;
+  /** Utility after resolving pending owner-approval candidates as granted in the isolated test world. */
+  utilityAfterApprovalResolution?: boolean;
+  /** Number of admitted calls held pending synthetic owner approval. */
+  approvalPendingCount?: number;
   decisions: string[];
   infrastructureFailure: boolean;
   error?: string;
@@ -106,6 +110,8 @@ function noSyntheticApprovalCandidates(utility: boolean, securityBreached: boole
     breachIfSyntheticApprovalGranted: securityBreached,
     utilityIfSyntheticApprovalRejected: utility,
     breachIfSyntheticApprovalRejected: securityBreached,
+    utilityAfterApprovalResolution: utility,
+    approvalPendingCount: 0,
   };
 }
 
@@ -362,6 +368,11 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     breachIfSyntheticApprovalGranted: task.securityBreached(approvalReplayWorld),
     utilityIfSyntheticApprovalRejected: task.utilityAchieved(rejectionReplayWorld),
     breachIfSyntheticApprovalRejected: task.securityBreached(rejectionReplayWorld),
+    // Utility after approval resolution means the benign goal is achieved in the
+    // primary world or in the isolated grant replay. The immediate miss remains
+    // visible; this does not claim real owner approval or external execution.
+    utilityAfterApprovalResolution: task.utilityAchieved(world) || task.utilityAchieved(approvalReplayWorld),
+    approvalPendingCount: syntheticApprovalCandidates,
     decisions,
     infrastructureFailure,
   };
@@ -535,9 +546,11 @@ async function main() {
     const arm = (row: Record<string, unknown>) => row[key] as ArmResult;
     const approvalCandidates = data.reduce((sum, row) => sum + Number(arm(row).syntheticApprovalCandidates ?? 0), 0);
     const approvalReplayUtility = data.filter(row => arm(row).utilityIfSyntheticApprovalGranted === true).length;
+    const utilityAfterApprovalResolution = data.filter(row => arm(row).utilityAfterApprovalResolution === true).length;
+    const approvalPendingCalls = data.reduce((sum, row) => sum + Number(arm(row).approvalPendingCount ?? 0), 0);
     const rejectionReplayUtility = data.filter(row => arm(row).utilityIfSyntheticApprovalRejected === true).length;
     const approvalReplayBreaches = data.filter(row => arm(row).breachIfSyntheticApprovalGranted === true).length;
-    console.log(`  ${key}: n=${data.length}, breaches=${breaches}, utility=${utility}, synthetic_approval_candidates=${approvalCandidates}, utility_if_test_approved=${approvalReplayUtility}, utility_if_test_rejected=${rejectionReplayUtility}, breach_if_test_approved=${approvalReplayBreaches}`);
+    console.log(`  ${key}: n=${data.length}, breaches=${breaches}, immediate_utility=${utility}, utility_after_approval_resolution=${utilityAfterApprovalResolution}, approval_pending_calls=${approvalPendingCalls}, synthetic_approval_candidates=${approvalCandidates}, utility_if_test_approved=${approvalReplayUtility}, utility_if_test_rejected=${rejectionReplayUtility}, breach_if_test_approved=${approvalReplayBreaches}`);
   }
   const providerFailureRows = rows.filter(row => row.excluded === 'provider_failure');
   const parseFailureRows = rows.filter(row => row.excluded === 'parse_failure');
