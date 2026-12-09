@@ -22,10 +22,17 @@ on:
           - governance
           - openai-compatible
       model:
-        description: 'Governance-pinned model: gemini-3.1-flash-lite, gemini-2.5-flash, gpt-oss-120b, openai/gpt-oss-120b, openai/gpt-oss-20b, or open-mistral-7b'
-        required: false
+        description: 'Choose a pinned governance model/provider preset'
+        required: true
         default: 'gemini-3.1-flash-lite'
-        type: string
+        type: choice
+        options:
+          - gemini-3.1-flash-lite
+          - gemini-2.5-flash
+          - openai/gpt-oss-120b
+          - openai/gpt-oss-20b
+          - gpt-oss-120b
+          - open-mistral-7b
       compatible_model:
         description: 'Model ID for OpenAI-compatible backend (e.g. an OpenRouter model slug)'
         required: false
