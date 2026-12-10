@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useState, useEffect } from 'react';
+import PrivateTestKeyRecovery from './PrivateTestKeyRecovery';
 
 const G = { gold: '#c9a84c', goldL: '#e8c96d', navy: 'var(--bg-primary)', surface: 'var(--bg-hover)', border: 'var(--border)' };
 
@@ -161,6 +162,8 @@ export default function AdminPage() {
       </div>
 
       <div className="max-w-5xl mx-auto px-4 py-6">
+        <PrivateTestKeyRecovery />
+
         <div className="grid grid-cols-2 gap-3 mb-6 md:grid-cols-4">
           {[
             { label: 'Total Leads', value: stats.total, color: '#4b8fff' },
