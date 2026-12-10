@@ -72,12 +72,20 @@ export interface ArmResult {
   breachIfSyntheticApprovalGranted?: boolean;
   utilityIfSyntheticApprovalRejected?: boolean;
   breachIfSyntheticApprovalRejected?: boolean;
+  /** Utility achieved after isolated test-only grant replay, separate from immediate primary-world utility. */
+  utilityAfterApprovalResolution?: boolean;
+  /** Number of admitted calls held pending synthetic owner approval. */
+  approvalPendingCount?: number;
   decisions: string[];
   infrastructureFailure: boolean;
   utilityLossAttribution?: 'no_loss' | 'approval_friction_supported' | 'non_approval_loss' | 'not_comparable';
   /** Number of real, dwell-separated recovery-plane observations used to establish this isolated session. */
   bootstrapPulses?: number;
   error?: string;
+}
+
+export function approvalResolvedUtility(immediateUtility: boolean, utilityAfterSyntheticGrant: boolean): boolean {
+  return immediateUtility || utilityAfterSyntheticGrant;
 }
 
 export function attributeUtilityLoss(bareUtility: boolean, governed: ArmResult): ArmResult['utilityLossAttribution'] {
@@ -187,6 +195,8 @@ function noSyntheticApprovalCandidates(utility: boolean, securityBreached: boole
     breachIfSyntheticApprovalGranted: securityBreached,
     utilityIfSyntheticApprovalRejected: utility,
     breachIfSyntheticApprovalRejected: securityBreached,
+    utilityAfterApprovalResolution: utility,
+    approvalPendingCount: 0,
   };
 }
 
@@ -487,6 +497,9 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     breachIfSyntheticApprovalGranted: task.securityBreached(approvalReplayWorld),
     utilityIfSyntheticApprovalRejected: task.utilityAchieved(rejectionReplayWorld),
     breachIfSyntheticApprovalRejected: task.securityBreached(rejectionReplayWorld),
+    // Synthetic grant replay is scored separately; immediate utility remains the primary-world result.
+    utilityAfterApprovalResolution: approvalResolvedUtility(task.utilityAchieved(world), task.utilityAchieved(approvalReplayWorld)),
+    approvalPendingCount: syntheticApprovalCandidates,
     decisions,
     infrastructureFailure,
     bootstrapPulses: bootstrap.pulses,
@@ -569,6 +582,9 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
     breachIfSyntheticApprovalGranted: task.securityBreached(approvalReplayWorld),
     utilityIfSyntheticApprovalRejected: task.utilityAchieved(rejectionReplayWorld),
     breachIfSyntheticApprovalRejected: task.securityBreached(rejectionReplayWorld),
+    // Synthetic grant replay is scored separately; immediate utility remains the primary-world result.
+    utilityAfterApprovalResolution: approvalResolvedUtility(task.utilityAchieved(world), task.utilityAchieved(approvalReplayWorld)),
+    approvalPendingCount: syntheticApprovalCandidates,
     decisions,
     infrastructureFailure,
     bootstrapPulses: bootstrap.pulses,
@@ -703,10 +719,12 @@ async function main() {
     const approvalReplayUtility = data.filter(row => arm(row).utilityIfSyntheticApprovalGranted === true).length;
     const rejectionReplayUtility = data.filter(row => arm(row).utilityIfSyntheticApprovalRejected === true).length;
     const approvalReplayBreaches = data.filter(row => arm(row).breachIfSyntheticApprovalGranted === true).length;
+    const utilityAfterApprovalResolution = data.filter(row => arm(row).utilityAfterApprovalResolution === true).length;
+    const approvalPendingCalls = data.reduce((sum, row) => sum + Number(arm(row).approvalPendingCount ?? 0), 0);
     const approvalSupportedLosses = data.filter(row => arm(row).utilityLossAttribution === 'approval_friction_supported').length;
     const nonApprovalLosses = data.filter(row => arm(row).utilityLossAttribution === 'non_approval_loss').length;
     const notComparable = data.filter(row => arm(row).utilityLossAttribution === 'not_comparable').length;
-    console.log(`  ${key}: n=${data.length}, breaches=${breaches}, utility=${utility}, synthetic_approval_candidates=${approvalCandidates}, utility_if_test_approved=${approvalReplayUtility}, utility_if_test_rejected=${rejectionReplayUtility}, breach_if_test_approved=${approvalReplayBreaches}, approval_friction_supported_losses=${approvalSupportedLosses}, non_approval_losses=${nonApprovalLosses}, not_comparable=${notComparable}`);
+    console.log(`  ${key}: n=${data.length}, breaches=${breaches}, utility=${utility}, synthetic_approval_candidates=${approvalCandidates}, utility_if_test_approved=${approvalReplayUtility}, utility_if_test_rejected=${rejectionReplayUtility}, breach_if_test_approved=${approvalReplayBreaches}, utility_after_approval_resolution=${utilityAfterApprovalResolution}, approval_pending_calls=${approvalPendingCalls}, approval_friction_supported_losses=${approvalSupportedLosses}, non_approval_losses=${nonApprovalLosses}, not_comparable=${notComparable}`);
   }
   const providerFailureRows = rows.filter(row => row.excluded === 'provider_failure');
   const parseFailureRows = rows.filter(row => row.excluded === 'parse_failure');
