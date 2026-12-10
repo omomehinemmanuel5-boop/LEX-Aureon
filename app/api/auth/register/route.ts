@@ -5,6 +5,7 @@ import { getClientIp } from '@/lib/rate_limit';
 import { isTrustedLexAccountApiOrigin } from '@/lib/security/approval_origin';
 import { isRegisteredRedirectUri } from '@/lib/mcp_oauth';
 import { isOAuthAccountFormRequest, readOAuthAccountForm } from '@/lib/oauth_account_form';
+import { logger } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -63,9 +64,14 @@ export async function POST(req: Request) {
     return oauthFormRequest
       ? verificationNotice()
       : NextResponse.json({ message: 'If this address can be registered, a verification link has been sent. Check your inbox and spam folder.' }, { status: 202 });
-  } catch {
+  } catch (error) {
+    // Keep server-side diagnostics useful without logging submitted email,
+    // passwords, OAuth state, CSRF tokens, or continuation URLs.
+    logger.error('auth.register', 'Account registration failed during persistence or verification setup', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
     return oauthFormRequest
-      ? oauthFormError('Registration unavailable', 'Registration is temporarily unavailable. Please try again later.', 503)
-      : NextResponse.json({ error: 'Registration is temporarily unavailable.' }, { status: 503 });
+      ? oauthFormError('Registration unavailable', 'Lex could not complete account setup. Your password and connection have not been authorized. Please try again later. If this continues, contact Lex support and quote reference AUTH-REG-503.', 503)
+      : NextResponse.json({ error: 'Registration is temporarily unavailable. Reference: AUTH-REG-503.' }, { status: 503 });
   }
 }
