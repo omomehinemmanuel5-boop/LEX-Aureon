@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import { getClient } from './db';
-import { validateApiKey, getApiKeyById, getKeysByTenantId, generateApiKey } from './api_keys';
+import { validateApiKey, getApiKeyById, getKeysByTenantId, generateApiKey, revokeKeyForTenant } from './api_keys';
 import { accountFromCookie } from './auth_accounts';
+import { FREE_KEY_LIMIT, MCP_CONNECTION_KEY_NAME, userCreatedKeys } from './api_key_policy';
 
 // Preview deployments must advertise and authorize against their own origin.
 // Vercel provides VERCEL_URL for each deployment; never derive OAuth issuer
@@ -148,16 +149,35 @@ export async function createAuthorizationCodeForAccount(input: {
   if (!/^[A-Za-z0-9_-]{43,128}$/.test(input.codeChallenge)) return { error: 'invalid_request' } as const;
 
   const existing = await getKeysByTenantId(user.tenantId);
-  let connectionKey = existing.find(key => key.name === 'ChatGPT MCP connection' && key.plan === 'free'
+  let connectionKey = existing.find(key => key.purpose === 'mcp_oauth' && key.plan === 'free'
     && (key.expires_at === null || key.expires_at > Date.now()) && key.runs_used < key.runs_limit);
   if (!connectionKey) {
-    if (existing.length >= 3) return { error: 'account_key_limit' } as const;
-    const created = await generateApiKey({
-      email: user.email, name: 'ChatGPT MCP connection', plan: 'free', tenantId: user.tenantId,
-    });
-    if (!created) return { error: 'account_key_unavailable' } as const;
-    connectionKey = created;
+    const staleConnectionKey = existing.find(key => key.purpose === 'mcp_oauth');
+    if (staleConnectionKey) {
+      await revokeKeyForTenant(staleConnectionKey.id, user.tenantId);
+      const refreshed = await getKeysByTenantId(user.tenantId);
+      connectionKey = refreshed.find(key => key.purpose === 'mcp_oauth' && key.plan === 'free'
+        && (key.expires_at === null || key.expires_at > Date.now()) && key.runs_used < key.runs_limit);
+    }
   }
+  if (!connectionKey) {
+    if (userCreatedKeys(existing).length >= FREE_KEY_LIMIT) return { error: 'account_key_limit' } as const;
+    let created: Awaited<ReturnType<typeof generateApiKey>> = null;
+    try {
+      created = await generateApiKey({
+        email: user.email, name: MCP_CONNECTION_KEY_NAME, plan: 'free', tenantId: user.tenantId, purpose: 'mcp_oauth',
+      });
+    } catch (error) {
+      // A concurrent consent request may win the unique tenant-purpose index.
+      // Reuse that key rather than turning the losing request into a 503.
+      connectionKey = (await getKeysByTenantId(user.tenantId)).find(key => key.purpose === 'mcp_oauth' && key.plan === 'free'
+        && (key.expires_at === null || key.expires_at > Date.now()) && key.runs_used < key.runs_limit);
+      if (!connectionKey) throw error;
+    }
+    if (!created && !connectionKey) return { error: 'account_key_unavailable' } as const;
+    if (!connectionKey && created) connectionKey = created;
+  }
+  if (!connectionKey) return { error: 'account_key_unavailable' } as const;
 
   await initMcpOAuthSchema();
   const code = randomToken('lex_code');
