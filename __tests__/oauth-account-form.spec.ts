@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createOAuthCsrfToken, oauthCsrfCookieName } from '@/lib/oauth_csrf';
 import { readOAuthAccountForm } from '@/lib/oauth_account_form';
+import { canonicalLexOrigin } from '@/lib/auth_accounts';
 
 const endpoint = 'https://www.lexaureon.com/api/auth/login';
 const fields = {
@@ -28,6 +29,11 @@ function request(origin = 'https://www.lexaureon.com', requestUrl = endpoint) {
 }
 
 describe('OAuth account form continuation', () => {
+  it('canonicalizes apex and www origins consistently for continuation validation', () => {
+    expect(canonicalLexOrigin('https://lexaureon.com')).toBe('https://www.lexaureon.com');
+    expect(canonicalLexOrigin('https://www.lexaureon.com')).toBe('https://www.lexaureon.com');
+    expect(canonicalLexOrigin('https://lex-preview.vercel.app')).toBe('https://lex-preview.vercel.app');
+  });
   it('constructs a local consent URL preserving OAuth state and PKCE parameters', () => {
     const { req, form } = request();
     const result = readOAuthAccountForm(req, form);
