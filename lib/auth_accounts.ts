@@ -125,7 +125,7 @@ function continuationSignature(encoded: string): string {
   return crypto.createHmac('sha256', secret).update('oauth-continuation:' + encoded).digest('base64url');
 }
 
-function canonicalLexOrigin(value: string): string {
+export function canonicalLexOrigin(value: string): string {
   const origin = new URL(value).origin;
   const parsed = new URL(origin);
   // The account-form parser and continuation verifier must agree on the
