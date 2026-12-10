@@ -32,12 +32,19 @@ function escapeHtml(value: string): string {
 
 function html(body: string, status = 200) {
   return new NextResponse(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connect Lex Aureon</title><style>
-    body{font-family:system-ui;max-width:560px;margin:6vh auto;padding:24px;color:#171717}
-    input{width:100%;padding:12px;margin:8px 0 16px;box-sizing:border-box;border:1px solid #bbb;border-radius:8px}
-    button{padding:12px 18px;border:0;border-radius:8px;background:#171717;color:white;cursor:pointer;width:100%}
-    a{color:#2457c5}small{color:#666}hr{border:0;border-top:1px solid #ddd;margin:24px 0}
-    .muted{color:#555;line-height:1.5}.panel{padding:18px;border:1px solid #ddd;border-radius:12px;margin:16px 0}
-  </style></head><body>${body}</body></html>`, {
+    *{box-sizing:border-box}body{font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:520px;margin:0 auto;padding:clamp(20px,5vw,34px) 20px 36px;color:#101828;background:#f8fafc;min-height:100vh}
+    .brand{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#667085;font-weight:700;margin:4px 0 28px}
+    h1{font-size:clamp(27px,7vw,34px);letter-spacing:-.04em;line-height:1.12;margin:0 0 12px}h2{font-size:18px;margin:0 0 8px}
+    input{width:100%;padding:13px 14px;margin:8px 0 16px;border:1px solid #d0d5dd;border-radius:10px;background:#fff;font:inherit;min-height:48px}
+    input:focus{outline:3px solid #dbeafe;border-color:#2563eb}
+    button{padding:14px 18px;border:0;border-radius:10px;background:#111827;color:white;cursor:pointer;width:100%;font:inherit;font-weight:650;min-height:48px}
+    button:hover{background:#263246}a{color:#2457c5}small{color:#667085;line-height:1.5;display:block;margin-top:12px}
+    hr{border:0;border-top:1px solid #e4e7ec;margin:22px 0}
+    .muted{color:#667085;line-height:1.55}.panel{padding:20px;background:#fff;border:1px solid #e4e7ec;border-radius:16px;margin:18px 0;box-shadow:0 2px 8px rgba(16,24,40,.03)}
+    .eyebrow{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#667085;margin:0 0 8px}.panel p{margin:0 0 16px}
+    details{background:#fff;border:1px solid #e4e7ec;border-radius:12px;padding:16px}summary{cursor:pointer;font-weight:650}details form{margin-top:16px}
+    @media(max-width:480px){body{padding:22px 16px 28px}.panel{padding:17px;margin:14px 0}}
+  </style></head><body><div class="brand">LEX AUREON · SECURE CONNECTION</div>${body}</body></html>`, {
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
@@ -101,7 +108,7 @@ function renderAccountForms(fields: AuthorizationFields, csrfToken: string, user
   }
 
   return `<h1>Connect Lex Aureon</h1>
-    <p class="muted">Sign in to your Lex account or create one to connect. New accounts must verify their email first. Lex will return you here to approve the connection.</p>
+    <p class="muted">Connect your ChatGPT workspace to Lex securely. Sign in or create a free account. New accounts verify their email before approving access.</p>
     <section class="panel">
       <h2>Sign in</h2>
       <form method="post" action="/api/auth/login" autocomplete="on">
@@ -120,7 +127,7 @@ function renderAccountForms(fields: AuthorizationFields, csrfToken: string, user
         <label>Workspace name<input name="company_name" type="text" autocomplete="organization" required minlength="2" maxlength="120"></label>
         <button type="submit">Create account and send verification email</button>
       </form>
-      <small>After email verification, return to this page and approve the connection.</small>
+      <small>We’ll email a verification link. Open it, then return to Lex to review and approve this connection. Creating an account does not grant access by itself.</small>
     </section>`;
 }
 
