@@ -43,7 +43,12 @@ export function readOAuthAccountForm(req: Request, form: FormData): OAuthAccount
   });
   if (!csrfVerified || !isTrustedOAuthFormPost(req, csrfVerified)) return null;
 
-  const continuation = new URL('/oauth/authorize', new URL(siteUrlForMetadata()).origin);
+  const configuredOrigin = new URL(siteUrlForMetadata()).origin;
+  const canonicalOrigin = new URL(configuredOrigin);
+  // Keep account-flow continuations on Lex's canonical www host even when
+  // deployment metadata is configured with the apex URL or a preview host.
+  if (canonicalOrigin.hostname === 'lexaureon.com') canonicalOrigin.hostname = 'www.lexaureon.com';
+  const continuation = new URL('/oauth/authorize', canonicalOrigin.origin);
   continuation.searchParams.set('client_id', clientId);
   continuation.searchParams.set('redirect_uri', redirectUri);
   continuation.searchParams.set('response_type', 'code');
