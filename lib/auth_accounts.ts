@@ -125,10 +125,20 @@ function continuationSignature(encoded: string): string {
   return crypto.createHmac('sha256', secret).update('oauth-continuation:' + encoded).digest('base64url');
 }
 
+export function canonicalLexOrigin(value: string): string {
+  const origin = new URL(value).origin;
+  const parsed = new URL(origin);
+  // The account-form parser and continuation verifier must agree on the
+  // canonical host. NEXT_PUBLIC_SITE_URL may be configured as the apex;
+  // account-flow links are intentionally canonicalized to www.
+  if (parsed.hostname === 'lexaureon.com') parsed.hostname = 'www.lexaureon.com';
+  return parsed.origin;
+}
+
 function encodeOAuthContinuation(value?: string): { encoded: string; signature: string } | null {
   if (!value) return null;
   const url = new URL(value);
-  const siteOrigin = new URL(env.NEXT_PUBLIC_SITE_URL).origin;
+  const siteOrigin = canonicalLexOrigin(env.NEXT_PUBLIC_SITE_URL);
   if (url.origin !== siteOrigin || url.pathname !== '/oauth/authorize') throw new Error('Invalid OAuth continuation.');
   const encoded = Buffer.from(url.toString()).toString('base64url');
   return { encoded, signature: continuationSignature(encoded) };
@@ -143,7 +153,7 @@ export function verifyOAuthContinuation(encoded?: string | null, signature?: str
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     const value = Buffer.from(encoded, 'base64url').toString('utf8');
     const url = new URL(value);
-    if (url.origin !== new URL(env.NEXT_PUBLIC_SITE_URL).origin || url.pathname !== '/oauth/authorize') return null;
+    if (url.origin !== canonicalLexOrigin(env.NEXT_PUBLIC_SITE_URL) || url.pathname !== '/oauth/authorize') return null;
     return url.toString();
   } catch {
     return null;

@@ -5,6 +5,7 @@ import { useAuth } from '@/app/context/AuthContext';
 import AuthModal from '@/components/AuthModal';
 import Link from 'next/link';
 import BitcoinUpgradeModal from '@/components/BitcoinUpgradeModal';
+import { FREE_KEY_LIMIT, userCreatedKeys } from '@/lib/api_key_policy';
 
 interface KeyRecord {
   id: string; name: string; key_preview: string; plan: string;
@@ -174,6 +175,8 @@ export default function KeysPage() {
   };
 
   const totalRuns = keys.reduce((sum, key) => sum + key.runs_used, 0);
+  const userKeyCount = userCreatedKeys(keys).length;
+  const keyLimitReached = userKeyCount >= FREE_KEY_LIMIT;
   const hasSovereignAccess = keys.some(key => key.plan === 'sovereign' && (key.expires_at === null || key.expires_at > Date.now()));
   const activityCutoff = activityWindow === 'all' ? 0 : Date.now() - (activityWindow === '7d' ? 7 : 30) * 24 * 60 * 60 * 1000;
   const query = activityQuery.trim().toLowerCase();
@@ -246,7 +249,7 @@ export default function KeysPage() {
               </div>
               <div className={panel + ' flex flex-col justify-between p-5 sm:p-6'}>
                 <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Key overview</p><div className="mt-4 grid grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{keys.length}<span className="ml-1 text-sm font-normal text-slate-500">/ 3</span></p><p className="mt-1 text-xs text-slate-500">Keys created</p></div>
+                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{userKeyCount}<span className="ml-1 text-sm font-normal text-slate-500">/ {FREE_KEY_LIMIT}</span></p><p className="mt-1 text-xs text-slate-500">Keys created</p></div>
                   <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4"><p className="text-2xl font-semibold tabular-nums text-white">{totalRuns.toLocaleString()}</p><p className="mt-1 text-xs text-slate-500">Runs used across keys</p></div>
                 </div></div>
                 <p className="mt-4 text-xs leading-5 text-slate-500">Free workspace allowance: up to 3 API keys, each with its own usage limit.</p>
@@ -267,7 +270,7 @@ export default function KeysPage() {
               </div>
               <div className="mt-5 grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <label className="block"><span className="mb-2 block text-xs font-medium text-slate-400">Key label</span><input value={name} onChange={event => setName(event.target.value)} maxLength={64} placeholder="e.g. Production agent" className="min-h-11 w-full rounded-xl border border-white/10 bg-[#090b11] px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-[#c9a84c]/60 focus:ring-2 focus:ring-[#c9a84c]/10" /></label>
-                <button onClick={() => void generate()} disabled={generating || loadingKeys || keys.length >= 3} className="min-h-11 w-full self-end rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d] focus-visible:ring-offset-2 focus-visible:ring-offset-[#11131b] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto">{generating ? 'Creating key…' : keys.length >= 3 ? 'Key limit reached' : '+ Generate API key'}</button>
+                <button onClick={() => void generate()} disabled={generating || loadingKeys || keyLimitReached} className="min-h-11 w-full self-end rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8c96d] focus-visible:ring-offset-2 focus-visible:ring-offset-[#11131b] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto">{generating ? 'Creating key…' : keyLimitReached ? 'Key limit reached' : '+ Generate API key'}</button>
               </div>
               <p className="mt-2 text-xs text-slate-500">The full secret is shown once only. You can revoke a key at any time.</p>
             </section>
