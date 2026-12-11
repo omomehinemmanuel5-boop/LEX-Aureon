@@ -72,7 +72,7 @@ export async function POST(req: Request) {
       // Keep the actionable backend reason while redacting common secret-bearing
       // values. Do not log request bodies, identifiers, or continuation data.
       errorMessage: (error instanceof Error ? error.message : 'Unknown registration failure')
-        .replace(/(?:password|token|secret|authorization|cookie|email)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
+        .replace(/(?:password|token|secret|authorization|cookie|email)\s*[:=]\s*[^\s,;]+/gi, '[SENSITIVE]=[REDACTED]')
         .replace(/https?:\/\/[^\s]+/gi, '[URL_REDACTED]')
         .slice(0, 240),
     });
