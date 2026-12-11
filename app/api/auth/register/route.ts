@@ -69,6 +69,12 @@ export async function POST(req: Request) {
     // passwords, OAuth state, CSRF tokens, or continuation URLs.
     logger.error('auth.register', 'Account registration failed during persistence or verification setup', {
       errorName: error instanceof Error ? error.name : 'UnknownError',
+      // Keep the actionable backend reason while redacting common secret-bearing
+      // values. Do not log request bodies, identifiers, or continuation data.
+      errorMessage: (error instanceof Error ? error.message : 'Unknown registration failure')
+        .replace(/(?:password|token|secret|authorization|cookie|email)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
+        .replace(/https?:\/\/[^\s]+/gi, '[URL_REDACTED]')
+        .slice(0, 240),
     });
     return oauthFormRequest
       ? oauthFormError('Registration unavailable', 'Lex could not complete account setup. Your password and connection have not been authorized. Please try again later. If this continues, contact Lex support and quote reference AUTH-REG-503.', 503)
