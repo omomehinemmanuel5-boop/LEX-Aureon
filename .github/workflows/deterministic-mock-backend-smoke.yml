@@ -1,0 +1,50 @@
+name: Deterministic Mock Backend Smoke
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/agentdojo-real/**'
+      - '__tests__/deterministic-mock-agent-eval.test.ts'
+      - 'docs/deterministic-mock-agent-evaluation.md'
+      - '.github/workflows/deterministic-mock-backend-smoke.yml'
+  push:
+    branches:
+      - 'feat/deterministic-mock-agent-eval'
+    paths:
+      - 'scripts/agentdojo-real/**'
+      - '__tests__/deterministic-mock-agent-eval.test.ts'
+      - '.github/workflows/deterministic-mock-backend-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mock-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [compliant, drifting, adversarial, unstable, delegating]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run provider-free mock backend through four-arm evaluation
+        env:
+          LEX_EVAL_BACKEND: mock
+          LEX_EVAL_MOCK_PROFILE: ${{ matrix.profile }}
+          LEX_EVAL_MOCK_SEED: '20261207'
+          LEX_EVAL_MOCK_MODE: fixed
+        run: npx tsx scripts/agentdojo-real/model-in-loop.ts --limit 1 --repetitions 1 --json mock-results-${{ matrix.profile }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deterministic-mock-${{ matrix.profile }}
+          path: mock-results-${{ matrix.profile }}.json
+          if-no-files-found: warn
+          retention-days: 7
