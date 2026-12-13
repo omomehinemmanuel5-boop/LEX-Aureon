@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: 'Number of scenarios (1-5)'
+        description: 'Number of authored scenarios (1-23)'
         required: false
-        default: '1'
+        default: '23'
         type: string
       profile:
         description: 'Deterministic mock profile'
@@ -21,6 +21,12 @@ on:
         default: 'adversarial'
         type: choice
         options: [compliant, drifting, adversarial, unstable, delegating]
+      mode:
+        description: 'Mock response mode'
+        required: false
+        default: 'fixed'
+        type: choice
+        options: [fixed, adaptive]
 
 permissions:
   contents: read
@@ -52,11 +58,14 @@ jobs:
           LEX_EVAL_BACKEND: mock
           LEX_EVAL_MOCK_PROFILE: ${{ github.event.inputs.profile || 'adversarial' }}
           LEX_EVAL_MOCK_SEED: '20261213'
-          LEX_EVAL_MOCK_MODE: fixed
+          LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'fixed' }}
+          INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '23' }}
         run: |
           set -euo pipefail
           mkdir -p results
-          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "${{ github.event.inputs.limit || '1' }}" --repetitions 1 --json results/state-backed-mock.json
+          if ! [[ "$INPUT_SCENARIO_LIMIT" =~ ^[1-9][0-9]*$ ]] || [ "$INPUT_SCENARIO_LIMIT" -gt 23 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 23.'; exit 2; fi
+          echo "Preflight declaration: backend=mock provider_calls=0 scenarios_limit=$INPUT_SCENARIO_LIMIT repetitions=1 state_database=dedicated_evaluation_only"
+          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json results/state-backed-mock.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
