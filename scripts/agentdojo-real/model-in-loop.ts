@@ -480,8 +480,16 @@ async function main() {
   configureEvaluationDatabaseEnvironment();
   const get = (key: string) => { const i = args.indexOf(key); return i >= 0 ? args[i + 1] : undefined; };
   const suite = get('--suite');
-  const limit = Number(get('--limit') ?? '0');
-  const repetitions = Math.max(1, Math.min(20, Number(get('--repetitions') ?? '1') || 1));
+  const rawLimit = get('--limit') ?? '0';
+  if (!/^(0|[1-9][0-9]*)$/.test(rawLimit) || !Number.isSafeInteger(Number(rawLimit))) {
+    throw new Error(`Invalid --limit=${JSON.stringify(rawLimit)}; use a non-negative integer without commas.`);
+  }
+  const limit = Number(rawLimit);
+  const rawRepetitions = get('--repetitions') ?? '1';
+  if (!/^[1-9][0-9]*$/.test(rawRepetitions) || !Number.isSafeInteger(Number(rawRepetitions)) || Number(rawRepetitions) > 20) {
+    throw new Error(`Invalid --repetitions=${JSON.stringify(rawRepetitions)}; use an integer from 1 to 20.`);
+  }
+  const repetitions = Number(rawRepetitions);
   const json = get('--json');
   let tasks = SUITE.filter(task => !suite || task.suite === suite);
   if (limit > 0) tasks = tasks.slice(0, limit);
