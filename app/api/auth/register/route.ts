@@ -16,7 +16,7 @@ const Schema = z.object({
 });
 
 function verificationNotice() {
-  return new NextResponse('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Check your email · Lex Aureon</title></head><body style="font:16px system-ui;max-width:560px;margin:10vh auto;padding:24px;color:#171717"><h1>Check your email</h1><p>If this address can be registered, Lex has sent a verification link. Open it to verify your email, then return here to approve the ChatGPT connection.</p><p><a href="/">Return to Lex</a></p></body></html>', {
+  return new NextResponse('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Check your email · Lex Aureon</title></head><body style="font:16px system-ui;max-width:560px;margin:10vh auto;padding:24px;color:#171717"><h1>Check your email</h1><p>If this address can be registered, Lex has sent a verification link. Open the link to verify your email. You will be returned to the ChatGPT connection flow automatically to review and approve.</p><p><a href="/">Return to Lex</a></p></body></html>', {
     status: 202,
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' },
   });

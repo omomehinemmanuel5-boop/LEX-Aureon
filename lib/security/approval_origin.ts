@@ -25,7 +25,7 @@ function configuredDeploymentOrigins(): Set<string> {
   return origins;
 }
 
-function isAllowedLexDeploymentOrigin(origin: string): boolean {
+export function isAllowedLexDeploymentOrigin(origin: string): boolean {
   if (OFFICIAL_LEX_ORIGINS.has(origin) || configuredDeploymentOrigins().has(origin)) return true;
   try {
     const hostname = new URL(origin).hostname.toLowerCase();

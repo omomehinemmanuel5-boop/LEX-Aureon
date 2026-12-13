@@ -127,7 +127,7 @@ function renderAccountForms(fields: AuthorizationFields, csrfToken: string, user
         <label>Workspace name<input name="company_name" type="text" autocomplete="organization" required minlength="2" maxlength="120"></label>
         <button type="submit">Create account and send verification email</button>
       </form>
-      <small>We’ll email a verification link. Open it, then return to Lex to review and approve this connection. Creating an account does not grant access by itself.</small>
+      <small>We’ll email a verification link. Open it to verify your account, then Lex will return you here to review and approve this connection. Creating an account does not grant access by itself; after approval, Lex creates a workspace-bound MCP connection key automatically.</small>
     </section>`;
 }
 

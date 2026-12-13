@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { verifyAccountEmail, createAccountSessionCookie } from '@/lib/auth_accounts';
-import { isTrustedApprovalOrigin } from '@/lib/security/approval_origin';
+import { isTrustedLexAccountApiOrigin } from '@/lib/security/approval_origin';
 
 export const runtime = 'nodejs';
 const Schema = z.object({ token: z.string().min(40).max(60), continuation: z.string().max(4096).optional(), continuation_sig: z.string().max(128).optional() });
 
 export async function POST(req: Request) {
-  if (!isTrustedApprovalOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
+  if (!isTrustedLexAccountApiOrigin(req)) return NextResponse.json({ error: 'Request origin was not accepted.' }, { status: 403 });
   let body: unknown;
   try { body = await req.json(); } catch { return NextResponse.json({ error: 'Invalid verification request.' }, { status: 400 }); }
   const parsed = Schema.safeParse(body);
