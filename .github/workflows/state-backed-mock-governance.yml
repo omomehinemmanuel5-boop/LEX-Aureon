@@ -3,7 +3,7 @@ name: State-backed Mock Governance Evaluation
 on:
   push:
     branches:
-      - 'feat/deterministic-mock-agent-eval'
+      - 'integrate/deterministic-mock-on-agent-eval-v1'
     paths:
       - '.github/workflows/state-backed-mock-governance.yml'
       - 'scripts/agentdojo-real/model-in-loop.ts'
