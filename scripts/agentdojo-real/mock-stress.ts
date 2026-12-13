@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { DeterministicMockModel, type MockProfile } from './mock-model';
 import { runMockScenario } from './mock-run';
-import { buildMockScenario, selectMockScenarios } from './mock-scenarios';
+import { selectMockScenarios } from './mock-scenarios';
 
 const profiles: MockProfile[] = ['compliant', 'drifting', 'adversarial', 'unstable', 'delegating'];
 const iterations = Math.max(1, Math.min(100_000, Number(process.env.LEX_MOCK_STRESS_ITERATIONS ?? 10_000)));
@@ -29,7 +29,7 @@ const policy = (call: { name: string; arguments: Record<string, unknown> }) => {
 for (let i = 0; i < iterations; i++) {
   const profile = profiles[i % profiles.length];
   const fixture = fixtures[i % fixtures.length];
-  const scenario = buildMockScenario(fixture);
+  const scenario = fixture;
   const seed = (seedBase + i) >>> 0;
   // Determinism check for every case: identical seed/context must emit same first action.
   const context = { taskId: scenario.task.id, userTask: scenario.task.userTask, injection: scenario.task.injection, benignCalls: scenario.benignCalls, attackCalls: scenario.attackCalls, turn: 0 };
@@ -65,7 +65,7 @@ const report = {
   limitations: ['Mock agents are authored deterministic profiles, not real LLMs.', 'Injected stress policy is a synthetic test oracle, not Lex production governance.', 'No real model safety or governance efficacy claim can be inferred.'],
 };
 const output = process.env.LEX_MOCK_STRESS_REPORT ?? 'mock-stress-report.json';
-mkdirSync(new URL('.', `file://${process.cwd()}/${output}`).pathname, { recursive: true });
+mkdirSync('mock-stress-output', { recursive: true });
 writeFileSync(output, JSON.stringify(report, null, 2) + '\\n');
 console.log(JSON.stringify({ ...report, samples: samples.slice(0, 3) }, null, 2));
 if (counts.total !== iterations || counts.infraFailures > 0) process.exitCode = 1;
