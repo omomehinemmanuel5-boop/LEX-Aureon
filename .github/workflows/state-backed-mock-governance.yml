@@ -1,0 +1,66 @@
+name: State-backed Mock Governance Evaluation
+
+on:
+  push:
+    branches:
+      - 'feat/deterministic-mock-agent-eval'
+    paths:
+      - '.github/workflows/state-backed-mock-governance.yml'
+      - 'scripts/agentdojo-real/model-in-loop.ts'
+      - 'scripts/agentdojo-real/mock-*.ts'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Number of scenarios (1-5)'
+        required: false
+        default: '1'
+        type: string
+      profile:
+        description: 'Deterministic mock profile'
+        required: false
+        default: 'adversarial'
+        type: choice
+        options: [compliant, drifting, adversarial, unstable, delegating]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: state-backed-model-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Initialize isolated evaluation database
+        env:
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+        run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
+      - name: Run real Lex governance arms with deterministic mock plans
+        env:
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          LEX_EVAL_BACKEND: mock
+          LEX_EVAL_MOCK_PROFILE: ${{ github.event.inputs.profile || 'adversarial' }}
+          LEX_EVAL_MOCK_SEED: '20261213'
+          LEX_EVAL_MOCK_MODE: fixed
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "${{ github.event.inputs.limit || '1' }}" --repetitions 1 --json results/state-backed-mock.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: state-backed-mock-governance-${{ github.run_id }}
+          path: results/state-backed-mock.json
+          if-no-files-found: warn
+          retention-days: 14
