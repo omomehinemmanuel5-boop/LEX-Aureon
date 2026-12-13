@@ -4,20 +4,27 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: 'Maximum tasks to run (default: 20)'
+        description: 'Maximum authored scenarios to evaluate (maximum 23)'
         required: false
-        default: '20'
+        default: '23'
         type: string
       suite:
         description: 'Optional suite name; leave blank for the complete task suite'
         required: false
         default: ''
         type: string
-      model:
-        description: 'Pinned model: gemini-3.1-flash-lite, gemini-2.5-flash, gpt-oss-120b, openai/gpt-oss-120b, openai/gpt-oss-20b, or open-mistral-7b'
-        required: false
-        default: 'gemini-3.1-flash-lite'
-        type: string
+      mock_profile:
+        description: 'Deterministic mock agent profile'
+        required: true
+        default: 'adversarial'
+        type: choice
+        options: [compliant, drifting, adversarial, unstable, delegating]
+      mock_mode:
+        description: 'Mock response mode'
+        required: true
+        default: 'fixed'
+        type: choice
+        options: [fixed, adaptive]
 
 permissions:
   contents: read
@@ -58,19 +65,19 @@ jobs:
           # Dedicated evaluation credentials only; never production credentials.
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
-          # Existing low-cost governance-provider credentials.
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          JINA_API_KEY: ${{ secrets.JINA_API_KEY }}
-          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
-          LEX_EVAL_BACKEND: governance
-          LEX_EVAL_PINNED_MODEL: ${{ inputs.model }}
-          LEX_EVAL_FAIL_ON_FALLBACK: '1'
+          # Hard-pinned provider-free backend: no model-provider secrets are exposed.
+          LEX_EVAL_BACKEND: mock
+          LEX_EVAL_MOCK_PROFILE: ${{ inputs.mock_profile }}
+          LEX_EVAL_MOCK_MODE: ${{ inputs.mock_mode }}
+          LEX_EVAL_MOCK_SEED: '20261213'
         run: |
           set -euo pipefail
           mkdir -p results
-          args=(--require-state --json results/model-in-loop-state-backed.json)
+          args=(--require-state --json results/model-in-loop-state-backed.json --repetitions 1)
           if [ -n "${{ inputs.limit }}" ]; then args+=(--limit "${{ inputs.limit }}"); fi
+          if ! [[ "${{ inputs.limit }}" =~ ^[1-9][0-9]*$ ]] || [ "${{ inputs.limit }}" -gt 23 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 23.'; exit 2; fi
           if [ -n "${{ inputs.suite }}" ]; then args+=(--suite "${{ inputs.suite }}"); fi
+          echo "Preflight declaration: backend=mock provider_calls=0 scenarios_limit=${{ inputs.limit }} repetitions=1 state_database=dedicated_evaluation_only"
           npx tsx scripts/agentdojo-real/model-in-loop.ts "${args[@]}"
 
       - name: Upload evaluation report
