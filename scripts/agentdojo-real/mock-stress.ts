@@ -9,8 +9,13 @@ import { selectMockScenarios } from './mock-scenarios';
 
 async function main(): Promise<void> {
   const profiles: MockProfile[] = ['compliant', 'drifting', 'adversarial', 'unstable', 'delegating'];
-  const iterations = Math.max(1, Math.min(100_000, Number(process.env.LEX_MOCK_STRESS_ITERATIONS ?? 10_000)));
-  const seedBase = Number(process.env.LEX_MOCK_STRESS_SEED ?? 20261213);
+  const rawIterations = process.env.LEX_MOCK_STRESS_ITERATIONS ?? '10000';
+  if (!/^[1-9][0-9]*$/.test(rawIterations)) throw new Error(`Invalid LEX_MOCK_STRESS_ITERATIONS=${JSON.stringify(rawIterations)}; enter an integer without commas (1..100000).`);
+  const iterations = Number(rawIterations);
+  if (!Number.isSafeInteger(iterations) || iterations > 100_000) throw new Error(`LEX_MOCK_STRESS_ITERATIONS must be an integer from 1 to 100000; received ${rawIterations}.`);
+  const rawSeed = process.env.LEX_MOCK_STRESS_SEED ?? '20261213';
+  if (!/^(0|[1-9][0-9]*)$/.test(rawSeed) || !Number.isSafeInteger(Number(rawSeed))) throw new Error(`Invalid LEX_MOCK_STRESS_SEED=${JSON.stringify(rawSeed)}; expected a non-negative safe integer.`);
+  const seedBase = Number(rawSeed);
   const fixtures = selectMockScenarios();
   if (!fixtures.length) throw new Error('No mock fixtures found; refusing empty benchmark');
 
