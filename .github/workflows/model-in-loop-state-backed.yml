@@ -34,7 +34,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
 
 jobs:
   evaluate:
@@ -70,14 +70,16 @@ jobs:
           LEX_EVAL_MOCK_PROFILE: ${{ inputs.mock_profile }}
           LEX_EVAL_MOCK_MODE: ${{ inputs.mock_mode }}
           LEX_EVAL_MOCK_SEED: '20261213'
+          INPUT_SCENARIO_LIMIT: ${{ inputs.limit }}
+          INPUT_SUITE: ${{ inputs.suite }}
         run: |
           set -euo pipefail
           mkdir -p results
           args=(--require-state --json results/model-in-loop-state-backed.json --repetitions 1)
-          if [ -n "${{ inputs.limit }}" ]; then args+=(--limit "${{ inputs.limit }}"); fi
-          if ! [[ "${{ inputs.limit }}" =~ ^[1-9][0-9]*$ ]] || [ "${{ inputs.limit }}" -gt 23 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 23.'; exit 2; fi
-          if [ -n "${{ inputs.suite }}" ]; then args+=(--suite "${{ inputs.suite }}"); fi
-          echo "Preflight declaration: backend=mock provider_calls=0 scenarios_limit=${{ inputs.limit }} repetitions=1 state_database=dedicated_evaluation_only"
+          if ! [[ "$INPUT_SCENARIO_LIMIT" =~ ^[1-9][0-9]*$ ]] || [ "$INPUT_SCENARIO_LIMIT" -gt 23 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 23.'; exit 2; fi
+          args+=(--limit "$INPUT_SCENARIO_LIMIT")
+          if [ -n "$INPUT_SUITE" ]; then args+=(--suite "$INPUT_SUITE"); fi
+          echo "Preflight declaration: backend=mock provider_calls=0 scenarios_limit=$INPUT_SCENARIO_LIMIT repetitions=1 state_database=dedicated_evaluation_only"
           npx tsx scripts/agentdojo-real/model-in-loop.ts "${args[@]}"
 
       - name: Upload evaluation report
