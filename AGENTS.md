@@ -402,6 +402,8 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-12-10] SYSTEM/SECURITY (feature branch `fix/oauth-consent-signup`; PR/CI pending): Added account-first MCP OAuth consent with native signup/login forms, per-flow CSRF binding, email-verification continuation, and account-bound authorization codes that avoid manual API-key entry. Connection credentials are tenant-scoped, explicitly marked as OAuth-purpose keys, and unique per tenant; legacy user labels cannot impersonate them. A database trigger enforces the three-free-user-key limit under concurrent creation; canonical continuation origins and apex/www key-origin handling are covered. Validation: 1,037 Vitest tests across 137 files, typecheck, lint, and production build passed. No live signup, mailbox verification, external ChatGPT connector test, merge, or deployment performed.
+
 [2026-12-07] UI (PR review pending): Added a mobile-first private-test key recovery panel to `/admin` with ephemeral admin-password entry, no-store preview, eligible-key selection, exact-phrase confirmation, explicit excluded/conflicted statuses, and post-apply refresh. The panel does not persist credentials or display API key secrets. Validation: 1,010 Vitest tests across 133 files, typecheck, lint, and production build passed. UI PR pending; no live key migration performed.
 
 [2026-12-07] SECURITY (PR #304, merged and production-deployed): Added an explicitly confirmed owner-recovery mode for active private-test keys with no conflicting environment or membership records, including legacy placeholder-email reassignment and repair of entirely linkless tenant bindings. Expired/exhausted keys are rejected; key ID, secret, plan, quota, usage, expiry, and prior approval records are preserved. Validation: 1,010 Vitest tests across 133 files, typecheck, lint, and production build passed. No live key mutation has been performed because the rotated admin credential was not supplied.
@@ -594,6 +596,7 @@ MCP bootstrap: run_governance is the explicit new-session bootstrapper;
             at 6605c038; live bootstrap execution still needs E2E verification.
 Recovery/approval integration: candidate fix is on `fix/approval-during-recovery`;
             not deployed. Live connector E2E remains pending merge/deployment.
+OAuth consent: account-first signup/login and email-verification return are implemented on `fix/oauth-consent-signup`; 1,037 tests, typecheck, lint, and production build pass. Live mailbox verification and an external ChatGPT connector run remain pending PR review/deployment and test-account access.
 z-weights:  Session-adaptive z_c/z_r/z_s live in z_traj, flowing into V_z receipts
 Lyapunov:   V_z(x, z_session) certified on every governed turn since 2026-06-29
 Open Probs: Problem 3 CLOSED. Problem 2 CLOSED. Problem 1 single-pillar CLOSED, multi-pillar OPEN.
@@ -608,6 +611,7 @@ Readiness eval: PR #225 benchmark v2 and PR #232 input normalization are merged.
 ## NEXT ACTIONS
 
 - [ ] Merge/deploy `fix/approval-during-recovery`, then verify high-velocity bounded recovery and RESTORING approval preparation through the live MCP connector; confirm dispatch stays blocked until recovery is VERIFIED/NORMAL
+- [ ] Review/merge/deploy `fix/oauth-consent-signup`, then verify a new signup through a real test mailbox and complete an external ChatGPT MCP OAuth connection; branch tests do not substitute for this live integration
 - [ ] Review/merge PR #249, then run the R1b manual personal-tenant backfill against the intended Turso database and verify all key/tenant/owner/environment bindings before R1c
 - [ ] LTFF grant completion
 - [ ] First paying client

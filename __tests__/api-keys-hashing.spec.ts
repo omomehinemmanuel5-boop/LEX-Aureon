@@ -33,8 +33,8 @@ function installFakeDb() {
   dbBatch.mockImplementation(async (statements: Array<{ sql: string; args: unknown[] }>) => {
     for (const statement of statements) {
       if (statement.sql.startsWith('INSERT INTO api_keys')) {
-        const [id, key, keyHash, keyPrefix, keyPreview, name, email, plan, limit, expiresAt, tenantId] = statement.args;
-        rows.push({ id, key, key_hash: keyHash, key_prefix: keyPrefix, key_preview: keyPreview, name, email, plan, runs_used: 0, runs_limit: limit, created_at: Date.now(), last_used_at: null, expires_at: expiresAt, tenant_id: tenantId });
+        const [id, key, keyHash, keyPrefix, keyPreview, name, email, plan, limit, expiresAt, tenantId, purpose] = statement.args;
+        rows.push({ id, key, key_hash: keyHash, key_prefix: keyPrefix, key_preview: keyPreview, name, email, plan, runs_used: 0, runs_limit: limit, created_at: Date.now(), last_used_at: null, expires_at: expiresAt, tenant_id: tenantId, purpose });
       }
     }
     return [];
@@ -62,6 +62,7 @@ describe('API key hashing', () => {
       expect.stringContaining('INSERT INTO tenant_environments'),
     ]));
     expect(created?.tenant_id).toBe(`tn_personal_${created?.id}`);
+    expect(created?.purpose).toBe('user');
 
     const validated = await validateApiKey(created!.key);
     expect(validated.valid).toBe(true);

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 type VerificationResult = {
   error?: string;
@@ -17,6 +17,7 @@ export default function VerifyEmailPage() {
   const [message, setMessage] = useState('Preparing your secure verification link…');
   const [email, setEmail] = useState('');
   const [destination, setDestination] = useState('');
+  const resumed = useRef(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -32,6 +33,13 @@ export default function VerifyEmailPage() {
       setMessage('This verification link is incomplete. Request a fresh link or sign in if you have already verified your email.');
     }
   }, []);
+
+  useEffect(() => {
+    if (status !== 'done' || !destination || resumed.current) return;
+    resumed.current = true;
+    const timer = window.setTimeout(() => window.location.assign(destination), 1200);
+    return () => window.clearTimeout(timer);
+  }, [status, destination]);
 
   const verify = async () => {
     if (!token) return;

@@ -179,9 +179,29 @@ export function isTrustedLexKeyApiOrigin(req: Request): boolean {
   try {
     const requestUrl = new URL(req.url);
     if (requestUrl.protocol !== 'https:') return false;
-    return isAllowedLexDeploymentOrigin(requestUrl.origin)
-      && req.headers.get('origin') === requestUrl.origin;
+    if (!isAllowedLexDeploymentOrigin(requestUrl.origin)) return false;
+    const suppliedOrigin = req.headers.get('origin');
+    if (suppliedOrigin === requestUrl.origin) return true;
+    // A 308 from the apex to www preserves the browser's original Origin.
+    // Permit this only between the two exact official Lex origins.
+    return suppliedOrigin !== null
+      && OFFICIAL_LEX_ORIGINS.has(suppliedOrigin)
+      && OFFICIAL_LEX_ORIGINS.has(requestUrl.origin);
   } catch {
     return false;
   }
+}
+
+/** Return a safe diagnostic code for a rejected key-creation request. */
+export function keyOriginFailure(req: Request): string | null {
+  if (isTrustedLexKeyApiOrigin(req)) return null;
+  if (req.method !== 'POST') return 'method_not_post';
+  const contentType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (contentType !== 'application/json') return 'content_type_not_json';
+  let requestUrl: URL;
+  try { requestUrl = new URL(req.url); } catch { return 'invalid_request_url'; }
+  if (requestUrl.protocol !== 'https:') return 'not_https';
+  if (!isAllowedLexDeploymentOrigin(requestUrl.origin)) return 'host_not_allowed';
+  if (req.headers.get('origin') === null) return 'origin_missing';
+  return 'origin_mismatch';
 }

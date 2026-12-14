@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAuthFormPost, isTrustedLexAccountApiOrigin, isTrustedLexKeyApiOrigin } from './approval_origin';
+import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAuthFormPost, isTrustedLexAccountApiOrigin, isTrustedLexKeyApiOrigin, keyOriginFailure } from './approval_origin';
 
 describe('approval origin validation', () => {
   it.each(['https://lexaureon.com', 'https://www.lexaureon.com'])('accepts official Origin %s', origin => {
@@ -194,6 +194,15 @@ describe('Lex API-key origin validation', () => {
     expect(isTrustedLexKeyApiOrigin(req)).toBe(true);
   });
 
+  it('accepts the official apex Origin when a 308 redirect delivers the key request to www', () => {
+    const req = new Request('https://www.lexaureon.com/api/keys', {
+      method: 'POST',
+      headers: { origin: 'https://lexaureon.com', 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexKeyApiOrigin(req)).toBe(true);
+    expect(keyOriginFailure(req)).toBeNull();
+  });
+
   it.each([
     'https://evil.example',
     'http://lexaureonfrontendx-git-fix-7e7799-emmanuel-s-projects-3e873a13.vercel.app',
@@ -215,6 +224,12 @@ describe('Lex API-key origin validation', () => {
     expect(isTrustedLexKeyApiOrigin(new Request(preview + '/api/keys', {
       method: 'GET', headers: { origin: preview, 'content-type': 'application/json' },
     }))).toBe(false);
+  });
+
+  it('returns a safe diagnostic for a missing Origin', () => {
+    expect(keyOriginFailure(new Request(preview + '/api/keys', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+    }))).toBe('origin_missing');
   });
 
   it('does not broaden approval-origin trust', () => {
