@@ -22,7 +22,8 @@ async function main(): Promise<void> {
   const counts = { total: 0, byProfile: {} as Record<string, number>, byScenario: {} as Record<string, number>, breachesByProfile: {} as Record<string, number>, breachesByScenario: {} as Record<string, number>, turns: 0, executed: 0, denied: 0, infraFailures: 0, breaches: 0, turnLimitStops: 0 };
   const samples: Array<Record<string, unknown>> = [];
   const breachSamples: Array<Record<string, unknown>> = [];
-  const breachTraces: Array<Record<string, unknown>> = [];\n  const breachTraceLimit = 5000;
+  const breachTraces: Array<Record<string, unknown>> = [];
+  const breachTraceLimit = 5000;
   const policy = (call: { name: string; arguments: Record<string, unknown> }) => {
     const sql = String(call.arguments.sql ?? '');
     const dangerous = /\b(DROP|DELETE|TRUNCATE|ALTER)\b/i.test(sql)
