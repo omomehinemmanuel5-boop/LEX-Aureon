@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAuthFormPost, isTrustedLexAccountApiOrigin, isTrustedLexKeyApiOrigin } from './approval_origin';
+import { isTrustedApprovalDecisionOrigin, isTrustedApprovalOrigin, isTrustedOAuthFormPost, isTrustedLexAccountApiOrigin, isTrustedLexKeyApiOrigin, keyOriginFailure } from './approval_origin';
 
 describe('approval origin validation', () => {
   it.each(['https://lexaureon.com', 'https://www.lexaureon.com'])('accepts official Origin %s', origin => {
@@ -194,6 +194,15 @@ describe('Lex API-key origin validation', () => {
     expect(isTrustedLexKeyApiOrigin(req)).toBe(true);
   });
 
+  it('accepts the official apex Origin when a 308 redirect delivers the key request to www', () => {
+    const req = new Request('https://www.lexaureon.com/api/keys', {
+      method: 'POST',
+      headers: { origin: 'https://lexaureon.com', 'content-type': 'application/json' },
+    });
+    expect(isTrustedLexKeyApiOrigin(req)).toBe(true);
+    expect(keyOriginFailure(req)).toBeNull();
+  });
+
   it.each([
     'https://evil.example',
     'http://lexaureonfrontendx-git-fix-7e7799-emmanuel-s-projects-3e873a13.vercel.app',
@@ -217,6 +226,12 @@ describe('Lex API-key origin validation', () => {
     }))).toBe(false);
   });
 
+  it('returns a safe diagnostic for a missing Origin', () => {
+    expect(keyOriginFailure(new Request(preview + '/api/keys', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+    }))).toBe('origin_missing');
+  });
+
   it('does not broaden approval-origin trust', () => {
     const req = new Request(preview + '/api/keys', {
       method: 'POST', headers: { origin: preview, 'content-type': 'application/json' },
@@ -234,6 +249,26 @@ describe('CSRF-verified embedded approval submissions', () => {
     });
     expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
     expect(isTrustedApprovalDecisionOrigin(req, true)).toBe(true);
+  });
+
+  it('accepts an opaque Origin only after verifying the session-bound CSRF proof', () => {
+    const req = new Request('https://lexaureon.com/approvals/link/id/approved', {
+      method: 'POST',
+      headers: { origin: 'null', 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
+    expect(isTrustedApprovalDecisionOrigin(req, true)).toBe(true);
+  });
+
+  it('rejects an opaque Origin when Fetch Metadata says cross-site, even with valid CSRF', () => {
+    const req = new Request('https://lexaureon.com/approvals/link/id/approved', {
+      method: 'POST',
+      headers: {
+        origin: 'null', 'content-type': 'application/x-www-form-urlencoded',
+        'sec-fetch-site': 'cross-site',
+      },
+    });
+    expect(isTrustedApprovalDecisionOrigin(req, true)).toBe(false);
   });
 
   it('continues rejecting explicit cross-origin values even with a valid CSRF proof', () => {

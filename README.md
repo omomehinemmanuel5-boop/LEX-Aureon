@@ -1,13 +1,22 @@
 # Lex Aureon — Constitutional AI Governance
 
-> A runtime governance and control layer for LLMs and AI agents. Lex evaluates model outputs and proposed actions against a persistent constitutional policy, governs execution at the tool boundary, and records decisions for inspection and verification.
+## Lex in 60 seconds
+
+**The problem:** AI models can produce unsafe or policy-violating outputs, and AI agents can turn recommendations into real-world actions. In many systems, the model's answer, the application's authorization decision, and the action's execution are too closely coupled—or lack a persistent, independently inspectable governance layer.
+
+**The solution:** Lex Aureon is an open-source runtime governance layer for AI models and agents. It evaluates outputs and proposed actions against policy, governance state, and authorization constraints, then allows, constrains, corrects, requires human approval, or blocks them. Decisions generate governance records that can be inspected and verified.
+
+**One-sentence architecture:** Lex is a stateful constitutional governance runtime that evaluates AI outputs and proposed tool actions through a shared policy-and-state engine, enforces decisions at the execution boundary, and records audit evidence.
+
+**Core principle:** A model recommendation is not authorization, and authorization is not execution. Lex governs the conditions under which AI outputs are accepted and agent actions are allowed to proceed.
+
+Lex does not replace the underlying model, tool provider, identity provider, or application-specific authorization system. Integrators remain responsible for the operations they expose and for enforcing controls outside Lex-governed paths.
+
 
 [![CI](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/workflows/ci.yml/badge.svg)](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/workflows/ci.yml)
 [![Research paper](https://img.shields.io/badge/Zenodo-10.5281%2Fzenodo.20183807-blue)](https://doi.org/10.5281/zenodo.20183807)
 [![Live system](https://img.shields.io/badge/live-lexaureon.com-gold)](https://lexaureon.com)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
-
-Lex Aureon is designed around a central distinction: **a model's recommendation is not an authorization decision, and an authorization decision is not execution.** The governance layer evaluates requests, constrains tool execution, tracks state and policy, and emits evidence that can be inspected later.
 
 ## Explore Lex
 

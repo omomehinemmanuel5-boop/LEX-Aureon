@@ -21,6 +21,10 @@ vi.mock('../lib/db', async () => {
         environment_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, display_name TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'active', created_at INTEGER NOT NULL
       )`, args: [] },
+      { sql: `CREATE TABLE IF NOT EXISTS private_test_key_binding_audit (
+        event_id TEXT PRIMARY KEY, key_id TEXT NOT NULL, old_tenant_id TEXT NOT NULL,
+        new_tenant_id TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL
+      )`, args: [] },
       { sql: 'CREATE INDEX IF NOT EXISTS idx_tenant_members_actor ON tenant_members(actor_id)', args: [] },
       { sql: 'CREATE INDEX IF NOT EXISTS idx_tenant_environments_tenant ON tenant_environments(tenant_id)', args: [] },
     ], 'write');
@@ -238,15 +242,15 @@ describe('private-test key approval identity integration', () => {
       ownerId: key!.id, tenantId: oldTenant, sessionId: 'pre-migration-session', toolName, args,
     });
     await db.batch([
-      { sql: 'UPDATE api_keys SET tenant_id = NULL, email = ?, runs_used = 185, expires_at = NULL WHERE id = ?', args: [account.email, key!.id] },
+      { sql: 'UPDATE api_keys SET tenant_id = NULL, email = ?, runs_used = 185, expires_at = NULL WHERE id = ?', args: ['private-test@lexaureon.local', key!.id] },
       { sql: 'DELETE FROM tenant_environments WHERE environment_id = ?', args: [key!.id] },
       { sql: 'DELETE FROM tenant_members WHERE tenant_id = ? AND actor_id = ?', args: [oldTenant, `api_key:${key!.id}`] },
     ], 'write');
 
     const preview = await listPrivateTestKeyBindingCandidates(tenantId, account.email);
-    expect(preview.find(candidate => candidate.id === key!.id)?.status).toBe('tenantless_ready');
+    expect(preview.find(candidate => candidate.id === key!.id)?.status).toBe('owner_recovery_ready');
     const migrated = await rebindPrivateTestKeys({
-      keyIds: [key!.id], targetTenantId: tenantId, targetEmail: account.email, migratedBy: 'admin-password',
+      keyIds: [key!.id], targetTenantId: tenantId, targetEmail: account.email, migratedBy: 'admin-password', mode: 'owner_recovery',
     });
     expect(migrated).toEqual({ rebound: [key!.id], alreadyBound: [] });
 
@@ -296,6 +300,80 @@ describe('private-test key approval identity integration', () => {
     })).toBe(true);
     expect(await consumeApprovalRequest({
       requestId: freshApproval.requestId, ownerId: key!.id, tenantId, sessionId: 'post-migration-session', toolName, args,
+    })).toMatchObject({ consumed: true });
+  });
+
+  it('recovers a linkless tenant-bound key in place without transferring old approvals', async () => {
+    const db = await client();
+    const oldTenant = 'tn_personal_linkless123456';
+    const created = Math.floor(Date.now() / 1000);
+    await db.execute({
+      sql: `INSERT INTO tenants (id, kind, display_name, status, created_at, updated_at)
+            VALUES (?, 'personal', 'Linkless legacy tenant', 'active', ?, ?)`,
+      args: [oldTenant, created, created],
+    });
+    const key = await generateApiKey({
+      email: 'private-test@lexaureon.local',
+      name: 'Linkless source-tenant key',
+      plan: 'private_test',
+      tenantId: oldTenant,
+    });
+    expect(key).toBeTruthy();
+    const oldApproval = await createApprovalRequest({
+      ownerId: key!.id, tenantId: oldTenant, sessionId: 'linkless-old-session', toolName, args,
+    });
+    await db.batch([
+      { sql: 'DELETE FROM tenant_environments WHERE environment_id = ?', args: [key!.id] },
+      { sql: 'DELETE FROM tenant_members WHERE tenant_id = ? AND actor_id = ?', args: [oldTenant, `api_key:${key!.id}`] },
+    ], 'write');
+
+    const preview = await listPrivateTestKeyBindingCandidates(tenantId, account.email);
+    expect(preview.find(candidate => candidate.id === key!.id)?.status).toBe('owner_recovery_ready');
+    const migrated = await rebindPrivateTestKeys({
+      keyIds: [key!.id], targetTenantId: tenantId, targetEmail: account.email,
+      migratedBy: 'admin-password', mode: 'owner_recovery',
+    });
+    expect(migrated).toEqual({ rebound: [key!.id], alreadyBound: [] });
+
+    const stored = await db.execute({
+      sql: 'SELECT id, key_hash, email, plan, runs_used, runs_limit, expires_at, tenant_id FROM api_keys WHERE id = ?',
+      args: [key!.id],
+    });
+    expect(stored.rows[0]).toMatchObject({
+      id: key!.id,
+      key_hash: createHash('sha256').update(key!.key).digest('hex'),
+      email: account.email,
+      plan: 'private_test',
+      runs_used: 0,
+      runs_limit: key!.runs_limit,
+      expires_at: key!.expires_at,
+      tenant_id: tenantId,
+    });
+    expect(await validateApiKey(key!.key)).toMatchObject({
+      valid: true,
+      key: { id: key!.id, email: account.email, plan: 'private_test', tenant_id: tenantId },
+    });
+    const environment = await db.execute({
+      sql: 'SELECT tenant_id, status FROM tenant_environments WHERE environment_id = ?', args: [key!.id],
+    });
+    expect(environment.rows[0]).toMatchObject({ tenant_id: tenantId, status: 'active' });
+    const member = await db.execute({
+      sql: 'SELECT role, status FROM tenant_members WHERE tenant_id = ? AND actor_id = ?', args: [tenantId, `api_key:${key!.id}`],
+    });
+    expect(member.rows[0]).toMatchObject({ role: 'member', status: 'active' });
+    expect((await listApprovalRequests(oldTenant)).some(item => item.request_id === oldApproval.requestId)).toBe(true);
+    expect(await decideApprovalRequestForOwner({
+      requestId: oldApproval.requestId, ownerId: account.id, tenantId, decision: 'approved',
+    })).toBe(false);
+
+    const freshApproval = await createApprovalRequest({
+      ownerId: key!.id, tenantId, sessionId: 'linkless-new-session', toolName, args,
+    });
+    expect(await decideApprovalRequestForOwner({
+      requestId: freshApproval.requestId, ownerId: account.id, tenantId, decision: 'approved',
+    })).toBe(true);
+    expect(await consumeApprovalRequest({
+      requestId: freshApproval.requestId, ownerId: key!.id, tenantId, sessionId: 'linkless-new-session', toolName, args,
     })).toMatchObject({ consumed: true });
   });
 });

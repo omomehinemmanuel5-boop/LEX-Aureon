@@ -120,8 +120,24 @@ describe('admin private-test key tenant binding', () => {
       keyIds: ['key-id-12345678'],
       targetTenantId: owner.tenantId,
       targetEmail: owner.email,
-      migratedBy: 'admin-password',
+      migratedBy: owner.id,
     });
     expect((await response.json()).rebound).toEqual(['key-id-12345678']);
+  });
+
+  it('activates owner recovery only with its exact confirmation phrase and selected IDs', async () => {
+    const response = await bindKeys(request('/api/admin/mcp-test-key/bind', {
+      action: 'rebind',
+      key_ids: ['key-id-12345678'],
+      confirmation: 'CONFIRM_OWNER_RECOVERY_FOR_SELECTED_ACTIVE_PRIVATE_TEST_KEYS',
+    }));
+    expect(response.status).toBe(200);
+    expect(mocks.rebindPrivateTestKeys).toHaveBeenCalledWith({
+      keyIds: ['key-id-12345678'],
+      targetTenantId: owner.tenantId,
+      targetEmail: owner.email,
+      migratedBy: owner.id,
+      mode: 'owner_recovery',
+    });
   });
 });
