@@ -18,8 +18,6 @@ Lex does not replace the underlying model, tool provider, identity provider, or 
 [![Live system](https://img.shields.io/badge/live-lexaureon.com-gold)](https://lexaureon.com)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
 
-Lex Aureon is designed around a central distinction: **a model's recommendation is not an authorization decision, and an authorization decision is not execution.** The governance layer evaluates requests, constrains tool execution, tracks state and policy, and emits evidence that can be inspected later.
-
 ## Explore Lex
 
 | Resource | Description |
