@@ -1,0 +1,34 @@
+name: Deterministic Mock Backend Smoke
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/agentdojo-real/mock-*.ts'
+      - '__tests__/deterministic-mock-agent-eval.test.ts'
+      - 'docs/deterministic-mock-agent-evaluation.md'
+      - '.github/workflows/deterministic-mock-backend-smoke.yml'
+  push:
+    branches:
+      - 'integrate/deterministic-mock-on-agent-eval-v1'
+    paths:
+      - 'scripts/agentdojo-real/mock-*.ts'
+      - '__tests__/deterministic-mock-agent-eval.test.ts'
+      - '.github/workflows/deterministic-mock-backend-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mock-backend-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run deterministic mock model and isolated-loop tests
+        run: npx vitest run __tests__/deterministic-mock-agent-eval.test.ts

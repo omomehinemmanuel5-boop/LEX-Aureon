@@ -402,10 +402,6 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
-[2026-12-07] UI (PR review pending): Added a mobile-first private-test key recovery panel to `/admin` with ephemeral admin-password entry, no-store preview, eligible-key selection, exact-phrase confirmation, explicit excluded/conflicted statuses, and post-apply refresh. The panel does not persist credentials or display API key secrets. Validation: 1,010 Vitest tests across 133 files, typecheck, lint, and production build passed. UI PR pending; no live key migration performed.
-
-[2026-12-07] SECURITY (PR #304, merged and production-deployed): Added an explicitly confirmed owner-recovery mode for active private-test keys with no conflicting environment or membership records, including legacy placeholder-email reassignment and repair of entirely linkless tenant bindings. Expired/exhausted keys are rejected; key ID, secret, plan, quota, usage, expiry, and prior approval records are preserved. Validation: 1,010 Vitest tests across 133 files, typecheck, lint, and production build passed. No live key mutation has been performed because the rotated admin credential was not supplied.
-
 [2026-11-29] DOCS: Added `docs/plan-approval-runtime-spec.md` as a separate proposed integration contract for bounded plan approval, preserving the existing trajectory cursor and constitutional executor. Documentation only; no runtime code, migrations, production configuration, or deployment changed.
 
 [2026-11-30] INTEGRATION (PR #289; PR #287 safety requirements): Implemented a durable owner/tenant/session-bound plan lifecycle with immutable manifests, exact operator approval, bounded ordered writes, GitHub branch-head/parent and content postconditions, and one trajectory cursor as execution authority. Carried forward trajectory denial neutrality, fail-closed unknown-side-effect locking, expiry handling, and expected-state-aware GitHub writes that reject stale blob SHAs and non-404 preflight failures. Operator reconciliation remains required for uncertain outcomes. Runtime schema creation is idempotent. Feature branch only; CI/review pending; no merge, production deployment, environment/secret change, or manual migration performed.
@@ -662,3 +658,6 @@ This is Emmanuel's life work.
 Treat it with care, precision, and respect.
 Every line of code represents his sovereignty.
 Build it like it matters — because it does.
+
+
+[2026-12-05] EVALUATION SUITE REBUILD: Ported the staged Agent Evaluation Suite v1 synthetic fixture tests, mocked governed-execution tests, isolated local libSQL state/receipt integration test, methodology page and protocol documentation onto current mainline. Evaluation DB preflight requires dedicated TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN, rejects canonical DB fallback and same-URL application DB, and checks z_traj, trajectory_state, and trajectory_receipts. No remote DB, provider-backed model benchmark, production deployment, or merge performed.

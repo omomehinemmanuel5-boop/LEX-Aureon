@@ -23,6 +23,14 @@ This differs from a direct canonical-state read when no row exists: the diagnost
 
 For an existing stable-ID trajectory, `ON CONFLICT DO NOTHING` preserves its current state and history. That is why the selected production row must be inspected before treating the merge as operationally validated.
 
+## Initial bootstrap versus recovery
+
+A new neutral trajectory is an initial trust-establishment case, not evidence of a previously healthy session that has drifted. The canonical state now reports `sessionLifecycle: BOOTSTRAPPING` when the trajectory exists but has no stable observations. As real observations accumulate it reports `STABILITY_VERIFICATION`, and after current exact-snapshot canary evidence it reports `ESTABLISHED`. A trajectory below the recovery threshold is still classified as `RECOVERING`, and a trajectory below the hard floor remains `QUARANTINED`.
+
+This field is descriptive only. The existing `recoveryState` and `recoveryCapabilityAllowed` logic remain authoritative for capability admission. In particular, a fresh session can be `BOOTSTRAPPING` while its authorization state remains `RESTORING`; neither label grants write authority. The client advances initial establishment through the existing authenticated `request_recovery_pulse` operation. Each pulse uses the production recovery controller, persisted dwell interval, and compare-and-set update. Denied tool actions do not count as stability observations.
+
+The state-backed model evaluation now uses the same `advanceRecoveryPlane` implementation to establish each isolated evaluation session before it scores model-generated actions. It waits for the actual observation interval and verifies the canonical read-back plus passing canary. It does not seed `n_stable`, change CRS values, write synthetic canary evidence, or bypass policy/approval checks. Failure to establish a session is reported as an infrastructure failure and excluded from comparative scoring.
+
 ## Recovery prerequisites remain unchanged
 
 The current source requires all existing recovery conditions before consequential execution can proceed:

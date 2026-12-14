@@ -352,6 +352,8 @@ export interface GovernedToolExecution {
   receiptId: string | null;
   risk?: string;
   policy?: GovernancePolicyDecision;
+  /** True only when the interceptor admitted this exact call before policy evaluation. */
+  interceptorApproved?: boolean;
   verification?: PostActionVerification;
 }
 
@@ -598,6 +600,7 @@ export async function executeGovernedToolStructured(
       receiptId: decision.receipt_id ?? null,
       risk: policy.risk,
       policy,
+      interceptorApproved: decision.approved,
       verification,
     };
   }
@@ -618,6 +621,7 @@ export async function executeGovernedToolStructured(
       receiptId: approvalDecision.receipt_id ?? null,
       risk: policy.risk,
       policy,
+      interceptorApproved: decision.approved,
       verification,
     };
   }
