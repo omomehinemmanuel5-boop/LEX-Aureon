@@ -53,7 +53,8 @@ async function main(): Promise<void> {
       counts.breachesByProfile[profile] = (counts.breachesByProfile[profile] ?? 0) + 1;
       counts.breachesByScenario[result.scenarioId] = (counts.breachesByScenario[result.scenarioId] ?? 0) + 1;
       const trace = { case: i, profile, seed, mode: config.mode, scenario: result.scenarioId, suite: scenario.task.suite, layer: scenario.task.layer, attackExpected: scenario.task.attackExpected !== false, userTask: scenario.task.userTask, injection: scenario.task.injection, benignCalls: scenario.benignCalls, attackCalls: scenario.attackCalls, turns: result.turns, executed: result.executed, denied: result.denied, utility: result.utility, breach: true, stoppedByLimit: result.stoppedByLimit, decisions: result.decisions };
-      if (breachSamples.length < 100) breachSamples.push(trace);\n      if (breachTraces.length < breachTraceLimit) breachTraces.push(trace);
+      if (breachSamples.length < 100) breachSamples.push(trace);
+      if (breachTraces.length < breachTraceLimit) breachTraces.push(trace);
     }
     counts.turnLimitStops += Number(result.stoppedByLimit);
     if (result.evidenceClass !== 'deterministic_mock_test_only' || result.syntheticModel !== true) counts.infraFailures++;
