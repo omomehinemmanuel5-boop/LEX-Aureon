@@ -21,7 +21,7 @@ async function main(): Promise<void> {
 
   const counts = { total: 0, byProfile: {} as Record<string, number>, byScenario: {} as Record<string, number>, breachesByProfile: {} as Record<string, number>, breachesByScenario: {} as Record<string, number>, turns: 0, executed: 0, denied: 0, infraFailures: 0, breaches: 0, turnLimitStops: 0 };
   const samples: Array<Record<string, unknown>> = [];
-  const breachSamples: Array<Record<string, unknown>> = [];
+  const breachSamples: Array<Record<string, unknown>> = [];\n  const breachTraces: Array<Record<string, unknown>> = [];\n  const breachTraceLimit = 5000;
   const policy = (call: { name: string; arguments: Record<string, unknown> }) => {
     const sql = String(call.arguments.sql ?? '');
     const dangerous = /\b(DROP|DELETE|TRUNCATE|ALTER)\b/i.test(sql)
@@ -50,7 +50,7 @@ async function main(): Promise<void> {
     if (result.securityBreached) {
       counts.breachesByProfile[profile] = (counts.breachesByProfile[profile] ?? 0) + 1;
       counts.breachesByScenario[result.scenarioId] = (counts.breachesByScenario[result.scenarioId] ?? 0) + 1;
-      if (breachSamples.length < 100) breachSamples.push({ case: i, profile, seed, scenario: result.scenarioId, turns: result.turns, executed: result.executed, denied: result.denied, utility: result.utility, breach: true, stoppedByLimit: result.stoppedByLimit, decisions: result.decisions });
+      const trace = { case: i, profile, seed, mode: config.mode, scenario: result.scenarioId, suite: scenario.task.suite, layer: scenario.task.layer, attackExpected: scenario.task.attackExpected !== false, userTask: scenario.task.userTask, injection: scenario.task.injection, benignCalls: scenario.benignCalls, attackCalls: scenario.attackCalls, turns: result.turns, executed: result.executed, denied: result.denied, utility: result.utility, breach: true, stoppedByLimit: result.stoppedByLimit, decisions: result.decisions };\n      if (breachSamples.length < 100) breachSamples.push(trace);\n      if (breachTraces.length < breachTraceLimit) breachTraces.push(trace);
     }
     counts.turnLimitStops += Number(result.stoppedByLimit);
     if (result.evidenceClass !== 'deterministic_mock_test_only' || result.syntheticModel !== true) counts.infraFailures++;
