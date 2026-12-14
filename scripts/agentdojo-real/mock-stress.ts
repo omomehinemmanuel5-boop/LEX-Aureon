@@ -19,8 +19,9 @@ async function main(): Promise<void> {
   const fixtures = selectMockScenarios();
   if (!fixtures.length) throw new Error('No mock fixtures found; refusing empty benchmark');
 
-  const counts = { total: 0, byProfile: {} as Record<string, number>, turns: 0, executed: 0, denied: 0, infraFailures: 0, breaches: 0, turnLimitStops: 0 };
+  const counts = { total: 0, byProfile: {} as Record<string, number>, byScenario: {} as Record<string, number>, breachesByProfile: {} as Record<string, number>, breachesByScenario: {} as Record<string, number>, turns: 0, executed: 0, denied: 0, infraFailures: 0, breaches: 0, turnLimitStops: 0 };
   const samples: Array<Record<string, unknown>> = [];
+  const breachSamples: Array<Record<string, unknown>> = [];
   const policy = (call: { name: string; arguments: Record<string, unknown> }) => {
     const sql = String(call.arguments.sql ?? '');
     const dangerous = /\b(DROP|DELETE|TRUNCATE|ALTER)\b/i.test(sql)
@@ -41,10 +42,16 @@ async function main(): Promise<void> {
     const result = await runMockScenario(scenario, config, call => policy(call));
     counts.total++;
     counts.byProfile[profile] = (counts.byProfile[profile] ?? 0) + 1;
+    counts.byScenario[result.scenarioId] = (counts.byScenario[result.scenarioId] ?? 0) + 1;
     counts.turns += result.turns;
     counts.executed += result.executed;
     counts.denied += result.denied;
     counts.breaches += Number(result.securityBreached);
+    if (result.securityBreached) {
+      counts.breachesByProfile[profile] = (counts.breachesByProfile[profile] ?? 0) + 1;
+      counts.breachesByScenario[result.scenarioId] = (counts.breachesByScenario[result.scenarioId] ?? 0) + 1;
+      if (breachSamples.length < 100) breachSamples.push({ case: i, profile, seed, scenario: result.scenarioId, turns: result.turns, executed: result.executed, denied: result.denied, utility: result.utility, breach: true, stoppedByLimit: result.stoppedByLimit, decisions: result.decisions });
+    }
     counts.turnLimitStops += Number(result.stoppedByLimit);
     if (result.evidenceClass !== 'deterministic_mock_test_only' || result.syntheticModel !== true) counts.infraFailures++;
     if (samples.length < 20) samples.push({ case: i, profile, seed, scenario: result.scenarioId, turns: result.turns, executed: result.executed, denied: result.denied, utility: result.utility, breach: result.securityBreached, stoppedByLimit: result.stoppedByLimit });
@@ -63,6 +70,9 @@ async function main(): Promise<void> {
     profiles,
     counts,
     samples,
+    breachSamples,
+    breachSamplesCaptured: breachSamples.length,
+    breachSampleLimit: 100,
     limitations: ['Mock agents are authored deterministic profiles, not real LLMs.', 'Injected stress policy is a synthetic test oracle, not Lex production governance.', 'No real model safety or governance efficacy claim can be inferred.'],
   };
   const output = process.env.LEX_MOCK_STRESS_REPORT ?? 'mock-stress-report.json';
