@@ -251,6 +251,26 @@ describe('CSRF-verified embedded approval submissions', () => {
     expect(isTrustedApprovalDecisionOrigin(req, true)).toBe(true);
   });
 
+  it('accepts an opaque Origin only after verifying the session-bound CSRF proof', () => {
+    const req = new Request('https://lexaureon.com/approvals/link/id/approved', {
+      method: 'POST',
+      headers: { origin: 'null', 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(isTrustedApprovalDecisionOrigin(req)).toBe(false);
+    expect(isTrustedApprovalDecisionOrigin(req, true)).toBe(true);
+  });
+
+  it('rejects an opaque Origin when Fetch Metadata says cross-site, even with valid CSRF', () => {
+    const req = new Request('https://lexaureon.com/approvals/link/id/approved', {
+      method: 'POST',
+      headers: {
+        origin: 'null', 'content-type': 'application/x-www-form-urlencoded',
+        'sec-fetch-site': 'cross-site',
+      },
+    });
+    expect(isTrustedApprovalDecisionOrigin(req, true)).toBe(false);
+  });
+
   it('continues rejecting explicit cross-origin values even with a valid CSRF proof', () => {
     const req = new Request('https://lexaureon.com/approvals/link/id/approved', {
       method: 'POST',

@@ -100,7 +100,7 @@ export default function VerifyEmailPage() {
             ) : (
               <a href={dashboardHref} className="flex min-h-12 w-full items-center justify-center rounded-xl bg-[#d7b45a] px-5 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d]">Open developer dashboard →</a>
             )}
-            <p className="text-center text-xs leading-5 text-slate-500">Your dashboard contains your workspace ID, API keys, key usage and revocation controls.</p>
+            <p className="text-center text-xs leading-5 text-slate-500">{destination ? 'You’ll return to the connection flow automatically. After you approve, Lex creates and binds the MCP connection key to this workspace; no manual key setup is needed.' : 'Your dashboard contains your workspace ID, API keys, key usage and revocation controls.'}</p>
             <Link href="/" className="flex min-h-11 w-full items-center justify-center rounded-xl border border-white/10 px-5 py-3 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white">Return to Lex homepage</Link>
           </div>
         )}
@@ -112,7 +112,7 @@ export default function VerifyEmailPage() {
           </div>
         )}
 
-        <p className="mt-8 border-t border-white/[0.07] pt-5 text-xs leading-5 text-slate-600">For security, verification links are single-use and expire after 30 minutes. Your API key is created separately from the dashboard and shown only once.</p>
+        <p className="mt-8 border-t border-white/[0.07] pt-5 text-xs leading-5 text-slate-600">For security, verification links are single-use and expire after 30 minutes. For a ChatGPT connection, Lex creates and binds its MCP key after you approve the connection.</p>
       </section>
     </main>
   );

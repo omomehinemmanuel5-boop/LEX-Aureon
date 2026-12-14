@@ -25,7 +25,7 @@ function configuredDeploymentOrigins(): Set<string> {
   return origins;
 }
 
-function isAllowedLexDeploymentOrigin(origin: string): boolean {
+export function isAllowedLexDeploymentOrigin(origin: string): boolean {
   if (OFFICIAL_LEX_ORIGINS.has(origin) || configuredDeploymentOrigins().has(origin)) return true;
   try {
     const hostname = new URL(origin).hostname.toLowerCase();
@@ -83,13 +83,16 @@ export function isTrustedApprovalDecisionOrigin(req: Request, csrfVerified = fal
   }
 
   const suppliedOrigin = req.headers.get('origin');
-  if (suppliedOrigin !== null) return suppliedOrigin === requestOrigin && isOfficialOrigin(suppliedOrigin);
+  if (suppliedOrigin !== null && suppliedOrigin !== 'null') {
+    return suppliedOrigin === requestOrigin && isOfficialOrigin(suppliedOrigin);
+  }
 
-  // Embedded WebViews may omit both Origin and Fetch Metadata. A valid,
-  // session-bound synchronizer token is the fallback; explicit cross-site
+  // Embedded WebViews may omit Origin or report an opaque `null` origin. A
+  // valid, session-bound synchronizer token is the fallback; explicit cross-site
   // metadata remains a hard rejection.
   if (req.headers.get('sec-fetch-site') === 'cross-site') return false;
   if (csrfVerified) return true;
+  if (suppliedOrigin === 'null') return false;
 
   return req.headers.get('sec-fetch-site') === 'same-origin'
     && req.headers.get('sec-fetch-mode') === 'navigate'

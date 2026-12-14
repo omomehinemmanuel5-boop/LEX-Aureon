@@ -48,12 +48,12 @@ describe('OAuth account form continuation', () => {
     expect(continuation.searchParams.get('code_challenge_method')).toBe('S256');
   });
 
-  it('uses the configured canonical origin for continuations submitted from a Lex preview', () => {
+  it('preserves the exact Lex preview origin for email verification and continuation', () => {
     const preview = 'https://lexaureonfrontendx-fix-oauth-emmanuel-s-projects-3e873a13.vercel.app';
     const { req, form } = request(preview, `${preview}/api/auth/login`);
     const result = readOAuthAccountForm(req, form);
     expect(result).not.toBeNull();
-    expect(new URL(result!.continuationUrl).origin).toBe('https://www.lexaureon.com');
+    expect(new URL(result!.continuationUrl).origin).toBe(preview);
   });
 
   it('rejects a foreign Origin even when the CSRF cookie matches', () => {

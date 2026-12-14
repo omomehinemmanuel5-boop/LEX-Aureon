@@ -1,3 +1,4 @@
+import { isAllowedLexDeploymentOrigin } from './security/approval_origin';
 import crypto from 'crypto';
 import { env } from './env';
 import { getClient } from './db';
@@ -138,8 +139,9 @@ export function canonicalLexOrigin(value: string): string {
 function encodeOAuthContinuation(value?: string): { encoded: string; signature: string } | null {
   if (!value) return null;
   const url = new URL(value);
-  const siteOrigin = canonicalLexOrigin(env.NEXT_PUBLIC_SITE_URL);
-  if (url.origin !== siteOrigin || url.pathname !== '/oauth/authorize') throw new Error('Invalid OAuth continuation.');
+  if (!isAllowedLexDeploymentOrigin(url.origin) || url.pathname !== '/oauth/authorize' || url.hash) {
+    throw new Error('Invalid OAuth continuation.');
+  }
   const encoded = Buffer.from(url.toString()).toString('base64url');
   return { encoded, signature: continuationSignature(encoded) };
 }
@@ -153,7 +155,7 @@ export function verifyOAuthContinuation(encoded?: string | null, signature?: str
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     const value = Buffer.from(encoded, 'base64url').toString('utf8');
     const url = new URL(value);
-    if (url.origin !== canonicalLexOrigin(env.NEXT_PUBLIC_SITE_URL) || url.pathname !== '/oauth/authorize') return null;
+    if (!isAllowedLexDeploymentOrigin(url.origin) || url.pathname !== '/oauth/authorize' || url.hash) return null;
     return url.toString();
   } catch {
     return null;
@@ -171,8 +173,10 @@ async function issueVerificationEmail(userId: string, email: string, continuatio
     sql: 'INSERT INTO account_email_verifications (token_hash, user_id, expires_at, consumed_at) VALUES (?, ?, ?, NULL)',
     args: [tokenHash, userId, expiresAt],
   });
-  const origin = new URL(env.NEXT_PUBLIC_SITE_URL).origin;
   const continuation = encodeOAuthContinuation(continuationUrl);
+  const origin = continuationUrl && continuation
+    ? new URL(continuationUrl).origin
+    : canonicalLexOrigin(env.NEXT_PUBLIC_SITE_URL);
   const verificationParams = new URLSearchParams({ token });
   if (continuation) {
     verificationParams.set('continue', continuation.encoded);

@@ -1,7 +1,6 @@
-import { isTrustedOAuthFormPost } from './security/approval_origin';
+import { isAllowedLexDeploymentOrigin, isTrustedOAuthFormPost } from './security/approval_origin';
 import { oauthCsrfCookieName, verifyOAuthCsrfToken } from './oauth_csrf';
 import { MCP_SCOPE, normalizeMcpResource } from './mcp_oauth';
-import { siteUrlForMetadata } from './env';
 
 export interface OAuthAccountForm {
   clientId: string;
@@ -43,12 +42,18 @@ export function readOAuthAccountForm(req: Request, form: FormData): OAuthAccount
   });
   if (!csrfVerified || !isTrustedOAuthFormPost(req, csrfVerified)) return null;
 
-  const configuredOrigin = new URL(siteUrlForMetadata()).origin;
-  const canonicalOrigin = new URL(configuredOrigin);
-  // Keep account-flow continuations on Lex's canonical www host even when
-  // deployment metadata is configured with the apex URL or a preview host.
-  if (canonicalOrigin.hostname === 'lexaureon.com') canonicalOrigin.hostname = 'www.lexaureon.com';
-  const continuation = new URL('/oauth/authorize', canonicalOrigin.origin);
+  let continuationOrigin: URL;
+  try {
+    continuationOrigin = new URL(req.url);
+  } catch {
+    return null;
+  }
+  if (!isAllowedLexDeploymentOrigin(continuationOrigin.origin)) return null;
+  // Canonicalize the production apex to www after Vercel redirects; preserve
+  // preview deployment hosts so the email round-trip stays on the deployment
+  // that holds the matching session-signing secret and OAuth client state.
+  if (continuationOrigin.hostname === 'lexaureon.com') continuationOrigin.hostname = 'www.lexaureon.com';
+  const continuation = new URL('/oauth/authorize', continuationOrigin.origin);
   continuation.searchParams.set('client_id', clientId);
   continuation.searchParams.set('redirect_uri', redirectUri);
   continuation.searchParams.set('response_type', 'code');
