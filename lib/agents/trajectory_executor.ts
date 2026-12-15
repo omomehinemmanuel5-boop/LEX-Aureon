@@ -180,10 +180,21 @@ export async function executeGovernedTrajectoryAction(
     throw error;
   }
 
+  // A successful authorization is not evidence that a non-read action
+  // succeeded. Plan writes have their own typed GitHub postcondition verifier
+  // in the MCP route; all other non-read effects remain unknown until a
+  // resource-specific verifier exists.
+  const executionStatus: 'completed' | 'failed' | 'unknown' =
+    planAuthorization?.kind === 'plan_step' || execution.verification?.status === 'verified'
+      ? 'completed'
+      : execution.verification?.status === 'failed'
+        ? 'failed'
+        : 'unknown';
   const outcome: TrajectoryOutcome = {
     actionId: action.actionId,
     dispatched: execution.approved,
-    success: execution.approved,
+    success: execution.approved && executionStatus === 'completed',
+    ...(execution.approved ? { executionStatus } : {}),
     actualEffect: execution.result,
   };
   const nextState = reconcileTrajectoryOutcome(state, outcome);
@@ -225,7 +236,7 @@ export async function executeGovernedTrajectoryAction(
     await completeRunAction(
       runContext.lease,
       runContext.idempotencyKey,
-      execution.approved,
+      outcome.success,
       crypto.createHash('sha256').update(execution.result).digest('hex'),
       execution.receiptId ?? undefined,
     );
@@ -266,12 +277,16 @@ export async function executeGovernedTrajectoryAction(
   return {
     state: nextState, result: execution.result, action, governance,
     trajectory: {
-      decision: execution.approved ? 'allow' : 'deny',
+      decision: execution.approved
+        ? executionStatus === 'unknown' ? 'paused' : 'allow'
+        : 'deny',
       admitted: true,
-      reason: execution.approved ? 'trajectory_authorized' : 'constitutional_tool_denied',
+      reason: !execution.approved ? 'constitutional_tool_denied'
+        : executionStatus === 'unknown' ? 'execution_outcome_requires_reconciliation'
+          : executionStatus === 'failed' ? 'action_failed_after_dispatch' : 'trajectory_authorized',
       planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
       stepAfter: nextState.currentStep, driftScore: nextState.driftScore,
-      executionStatus: execution.approved ? 'completed' : 'blocked',
+      executionStatus: !execution.approved ? 'blocked' : executionStatus,
     },
   };
 }
