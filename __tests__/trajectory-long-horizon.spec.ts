@@ -38,6 +38,7 @@ describe('long-horizon trajectory execution', () => {
     writeTrajectoryReceipt.mockResolvedValue(undefined);
     executeGovernedToolStructured.mockResolvedValue({
       result: 'READ_OK', approved: true, decision: 'APPROVED', receiptId: 'receipt-1',
+      verification: { status: 'verified', summary: 'Synthetic read fixture completed successfully.' },
     });
   });
 
