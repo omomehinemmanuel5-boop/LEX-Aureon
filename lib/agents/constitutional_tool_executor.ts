@@ -40,6 +40,7 @@ import {
   type GovernancePolicyDecision,
   type GovernanceDisposition,
   type PostActionVerification,
+  classifyGovernanceRisk,
   deferGovernanceDecision,
   evaluateGovernancePathIntegrity,
 } from './tool_governance_gateway';
@@ -508,7 +509,7 @@ export async function executeGovernedToolStructured(
       actorId,
       sessionId,
       reason: unavailableDecision.reason,
-      risk: 'read',
+      risk: classifyGovernanceRisk(toolName, args),
     });
     const verification = verifyToolResult(toolName, undefined, 'destructive');
     return {
