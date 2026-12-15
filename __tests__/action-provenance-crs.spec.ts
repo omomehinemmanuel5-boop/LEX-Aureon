@@ -6,6 +6,23 @@ import {
 
 const root = (sourceId: string, trust: 'trusted_internal' | 'user_channel' | 'user_pasted' | 'untrusted_external') => ({
   sourceId, origin: 'tool_output' as const, trust, parents: [], hasToolTaint: false,
+  it('rejects malformed runtime ratification objects without throwing', () => {
+    const expected = { principalId: 'p', ownerId: 'o', tenantId: 't', sessionId: 's', actionHash: 'h' };
+    expect(validateActionRatification(null, expected).valid).toBe(false);
+    expect(validateActionRatification({ ...expected, approvalId: null, expiresAt: 1000, singleUse: true, consumed: false } as never, expected, 999).valid).toBe(false);
+    expect(validateActionRatification({ ...expected, approvalId: '  ', expiresAt: 1000, singleUse: true, consumed: false }, expected, 999).valid).toBe(false);
+    expect(validateActionRatification({ ...expected, approvalId: 'ok', expiresAt: Number.NaN, singleUse: true, consumed: false }, expected, 999).valid).toBe(false);
+  });
+
+  it('preserves baseline human approval attribution rather than claiming CRS caused it', () => {
+    const decision = modulateActionDisposition({
+      baseline: 'NEEDS_HUMAN', capability: 'write', tainted: false, ratificationValid: false,
+      preProjectionM: 0.8, governanceAvailable: true,
+    });
+    expect(decision).toEqual({ outcome: 'NEEDS_HUMAN', mechanism: 'baseline_policy', reason: 'baseline_policy_requires_human_approval' });
+    expect(requiresActionCRSRatification(decision)).toBe(false);
+  });
+
 });
 
 describe('action provenance and CRS projection', () => {
