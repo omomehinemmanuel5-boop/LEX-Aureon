@@ -390,9 +390,12 @@ async function executeGovernedToolStructuredInternal(
   // Internal grant metadata is injected only by the authenticated MCP route after a read-only match.
   // Strip it before hashing arguments, classification, or invoking any tool adapter.
   const scopedGrantId = typeof args.__scoped_grant_id === 'string' ? args.__scoped_grant_id : undefined;
-  if (scopedGrantId) {
+  if (scopedGrantId || '__provenance' in args || '__lex_provenance' in args) {
     args = { ...args };
-    delete args.__scoped_grant_id;
+    if (scopedGrantId) delete args.__scoped_grant_id;
+    // Reserved metadata is never action data or a provenance authority.
+    delete args.__provenance;
+    delete args.__lex_provenance;
   }
 
   // Reference-monitor admission: capability must be explicitly registered.
