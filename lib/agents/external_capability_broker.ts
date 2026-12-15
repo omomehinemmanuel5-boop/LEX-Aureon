@@ -11,6 +11,7 @@ import {
   createGovernanceApprovalToken,
   verifyGovernanceApprovalToken,
   consumeGovernanceApprovalToken,
+  type GovernanceDisposition,
 } from './tool_governance_gateway';
 import { consumeApprovalRequest } from '../approval_requests';
 
@@ -91,6 +92,7 @@ export async function governExternalAction(input: {
   capability: ResolvedToolCapability;
   receiptId?: string;
   approvalRequired: boolean;
+  disposition: GovernanceDisposition;
   approvalToken?: string;
   reason: string;
 }> {
@@ -114,6 +116,7 @@ export async function governExternalAction(input: {
     return {
       approved: false,
       decision: 'deny',
+      disposition: 'DENY',
       risk: riskFor(capability),
       capability,
       receiptId: review.receipt_id,
@@ -134,6 +137,7 @@ export async function governExternalAction(input: {
       return {
         approved: false,
         decision: 'approval_required',
+        disposition: 'NEEDS_HUMAN',
         risk: riskFor(capability),
         capability,
         receiptId: review.receipt_id,
@@ -144,6 +148,7 @@ export async function governExternalAction(input: {
     return {
       approved: true,
       decision: 'allow',
+      disposition: 'ALLOW',
       risk: riskFor(capability),
       capability,
       receiptId: review.receipt_id,
@@ -167,6 +172,7 @@ export async function governExternalAction(input: {
     return {
       approved: false,
       decision: 'deny',
+      disposition: 'DEFER',
       risk: 'read',
       capability,
       receiptId: review.receipt_id,
@@ -177,6 +183,7 @@ export async function governExternalAction(input: {
   return {
     approved: true,
     decision: 'allow',
+    disposition: 'ALLOW',
     risk: 'read',
     capability,
     receiptId: review.receipt_id,
@@ -196,6 +203,7 @@ export async function authorizeExternalAction(input: {
   taskContext?: string;
 }): Promise<{
   approved: boolean;
+  disposition: GovernanceDisposition;
   approvalToken?: string;
   approvalId?: string;
   receiptId?: string;
@@ -220,6 +228,7 @@ export async function authorizeExternalAction(input: {
   if (!review.approved) {
     return {
       approved: false,
+      disposition: 'DENY',
       receiptId: review.receipt_id,
       risk: riskFor(capability),
       reason: review.reason,
@@ -235,6 +244,7 @@ export async function authorizeExternalAction(input: {
   });
   return {
     approved: true,
+    disposition: 'ALLOW',
     approvalToken,
     approvalId,
     receiptId: review.receipt_id,
@@ -253,9 +263,9 @@ export async function consumeExternalAction(input: {
   approvalRequestId?: string;
   ownerId?: string;
   tenantId?: string | null;
-}): Promise<{ granted: boolean; approvalId?: string; reason: string }> {
+}): Promise<{ granted: boolean; disposition: GovernanceDisposition; approvalId?: string; reason: string }> {
   const capability = await getDiscoveredToolCapability(input.environmentId, input.manifest.name);
-  if (!capability) return { granted: false, reason: 'Discovered capability is missing or expired; rediscover before execution.' };
+  if (!capability) return { granted: false, disposition: 'DEFER', reason: 'Discovered capability is missing or expired; rediscover before execution.' };
 
   // The execution permit binds to the manifest that was reviewed, not merely
   // the tool name. Reject manifest drift before consuming the one-time token.
@@ -263,6 +273,7 @@ export async function consumeExternalAction(input: {
   if (suppliedCapability.manifestHash !== capability.manifestHash) {
     return {
       granted: false,
+      disposition: 'DENY',
       reason: 'Supplied tool manifest differs from the discovered manifest; rediscover and re-govern before execution.',
     };
   }
@@ -296,6 +307,7 @@ export async function consumeExternalAction(input: {
     });
   return {
     granted: consumed.consumed,
+    disposition: consumed.consumed ? 'ALLOW' : 'NEEDS_HUMAN',
     approvalId: consumed.approvalId,
     reason: consumed.reason,
   };
