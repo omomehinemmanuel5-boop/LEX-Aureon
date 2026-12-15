@@ -64,6 +64,35 @@ describe('trajectory executor integration', () => {
     }));
   });
 
+  it('does not mark an approved but unverified write as completed', async () => {
+    executeGovernedToolStructuredMock.mockResolvedValueOnce({
+      result: 'GitHub write response received; resource postcondition not yet verified.',
+      approved: true,
+      decision: 'APPROVED',
+      receiptId: 'write-receipt',
+      verification: { status: 'unknown', summary: 'Write requires a resource-specific verifier.' },
+    });
+    const plan = createTrajectoryPlan({
+      goal: 'update a source file',
+      authorizedScope: ['write_file'],
+      riskCeiling: 'write',
+      actions: [{ actionId: 'write-1', toolName: 'write_file', declaredIntent: 'update source', risk: 'write' }],
+    });
+    const state = { ...createTrajectoryState(plan), inFlight: true };
+    const result = await executeGovernedTrajectoryAction(
+      state, plan.actions[0], { path: 'lib/example.ts', content: 'x' },
+      vi.fn(async () => 'unused'), 'trajectory-write-test',
+    );
+
+    expect(result.governance.approved).toBe(true);
+    expect(result.state.currentStep).toBe(0);
+    expect(result.state.completed).toEqual([]);
+    expect(result.state.locked).toBe(true);
+    expect(result.state.lockReason).toBe('execution_outcome_unknown');
+    expect(result.trajectory.decision).toBe('paused');
+    expect(result.trajectory.executionStatus).toBe('unknown');
+  });
+
   it('preserves a constitutional denial returned by the per-tool executor', async () => {
     executeGovernedToolStructuredMock.mockResolvedValueOnce({
       result: 'approved:    false\nreason: hard_blocked',
