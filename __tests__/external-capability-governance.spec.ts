@@ -104,7 +104,7 @@ describe('external capability governance boundary', () => {
       name: 'govern_external_action',
       actor_id: 'api_key:private-test-1',
     }));
-    expect(result).toMatchObject({ approved: false, decision: 'approval_required', approvalRequired: true });
+    expect(result).toMatchObject({ approved: false, decision: 'approval_required', disposition: 'NEEDS_HUMAN', approvalRequired: true });
     expect(mocks.verifyGovernanceApprovalToken).toHaveBeenCalledWith(expect.objectContaining({
       actorId: 'api_key:private-test-1',
       toolName: 'external:test-env:edit_customer_record',
@@ -143,7 +143,7 @@ describe('external capability governance boundary', () => {
         action_args: { record: { id: 'synthetic-only' } },
       }),
     }));
-    expect(result).toMatchObject({ approved: true, approvalToken: 'permit-token', risk: 'write' });
+    expect(result).toMatchObject({ approved: true, disposition: 'ALLOW', approvalToken: 'permit-token', risk: 'write' });
   });
 
   it('rejects manifest drift before consuming an external execution permit', async () => {
@@ -182,6 +182,7 @@ describe('external capability governance boundary', () => {
 
     expect(changed).toMatchObject({
       granted: false,
+      disposition: 'DENY',
       reason: expect.stringContaining('manifest differs'),
     });
     expect(mocks.consumeGovernanceApprovalToken).not.toHaveBeenCalled();
@@ -195,8 +196,36 @@ describe('external capability governance boundary', () => {
       approvalToken: 'permit-token',
     });
 
-    expect(exact).toMatchObject({ granted: true, reason: 'consumed' });
+    expect(exact).toMatchObject({ granted: true, disposition: 'ALLOW', reason: 'consumed' });
     expect(mocks.consumeGovernanceApprovalToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('defers when the external permit signer is unavailable', async () => {
+    const manifest = {
+      name: 'lookup_customer',
+      description: 'Read customer profile',
+      annotations: { readOnlyHint: true },
+    };
+    const capability = resolveToolManifest('test-env', manifest);
+    mocks.discoverToolManifests.mockResolvedValue([capability]);
+    mocks.createGovernanceApprovalToken.mockImplementationOnce(() => {
+      throw new Error('signer unavailable');
+    });
+
+    const result = await governExternalAction({
+      environmentId: 'test-env',
+      manifest,
+      actionArgs: { customer_id: 'synthetic-only' },
+      sessionId: 'external-signer-unavailable',
+      actorId: 'api_key:private-test-1',
+    });
+
+    expect(result).toMatchObject({
+      approved: false,
+      decision: 'deny',
+      disposition: 'DEFER',
+      reason: expect.stringContaining('signing is unavailable'),
+    });
   });
 
   it('consumes the human-approved request ID for the exact external action', async () => {
