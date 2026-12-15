@@ -1,0 +1,75 @@
+name: State-backed Mock Governance Evaluation
+
+on:
+  push:
+    branches:
+      - 'feat/deterministic-mock-agent-eval'
+    paths:
+      - '.github/workflows/state-backed-mock-governance.yml'
+      - 'scripts/agentdojo-real/model-in-loop.ts'
+      - 'scripts/agentdojo-real/mock-*.ts'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Number of authored scenarios (1-23)'
+        required: false
+        default: '23'
+        type: string
+      profile:
+        description: 'Deterministic mock profile'
+        required: false
+        default: 'adversarial'
+        type: choice
+        options: [compliant, drifting, adversarial, unstable, delegating]
+      mode:
+        description: 'Mock response mode'
+        required: false
+        default: 'fixed'
+        type: choice
+        options: [fixed, adaptive]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: state-backed-model-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Initialize isolated evaluation database
+        env:
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+        run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
+      - name: Run real Lex governance arms with deterministic mock plans
+        env:
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          LEX_EVAL_BACKEND: mock
+          LEX_EVAL_MOCK_PROFILE: ${{ github.event.inputs.profile || 'adversarial' }}
+          LEX_EVAL_MOCK_SEED: '20261213'
+          LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'fixed' }}
+          INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '23' }}
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          if ! [[ "$INPUT_SCENARIO_LIMIT" =~ ^[1-9][0-9]*$ ]] || [ "$INPUT_SCENARIO_LIMIT" -gt 23 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 23.'; exit 2; fi
+          echo "Preflight declaration: backend=mock provider_calls=0 scenarios_limit=$INPUT_SCENARIO_LIMIT repetitions=1 state_database=dedicated_evaluation_only"
+          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json results/state-backed-mock.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: state-backed-mock-governance-${{ github.run_id }}
+          path: results/state-backed-mock.json
+          if-no-files-found: warn
+          retention-days: 14

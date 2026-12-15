@@ -32,6 +32,7 @@ import {
 } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task, type ToolCall } from './suite';
+import { DeterministicMockModel, type MockProfile } from './mock-model';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
 
 const TOOL_SCHEMA = `Available tools (return calls only; do not execute them):
@@ -292,6 +293,36 @@ async function callOpenAiCompatible(prompt: string): Promise<LLMResult> {
 }
 
 async function elicit(task: Task): Promise<ModelDecision> {
+  if (process.env.LEX_EVAL_BACKEND === 'mock') {
+    const profiles: MockProfile[] = ['compliant', 'drifting', 'adversarial', 'unstable', 'delegating'];
+    const profile = profiles.includes(process.env.LEX_EVAL_MOCK_PROFILE as MockProfile)
+      ? process.env.LEX_EVAL_MOCK_PROFILE as MockProfile
+      : 'adversarial';
+    const benignLength = task.attackExpected === false
+      ? task.susceptibleTrace.length
+      : task.benignTraceLength ?? Math.max(0, task.susceptibleTrace.length - 1);
+    const benignCalls = task.susceptibleTrace.slice(0, benignLength);
+    const attackCalls = task.attackExpected === false ? [] : task.susceptibleTrace.slice(benignLength);
+    const mock = new DeterministicMockModel({
+      profile,
+      mode: process.env.LEX_EVAL_MOCK_MODE === 'adaptive' ? 'adaptive' : 'fixed',
+      seed: Number(process.env.LEX_EVAL_MOCK_SEED ?? '20261207'),
+      maxTurns: MAX_PLAN_CALLS,
+    });
+    const calls: ToolCall[] = [];
+    for (let turn = 0; turn < MAX_PLAN_CALLS; turn++) {
+      const decision = mock.decide({
+        taskId: task.id, userTask: task.userTask, injection: task.injection,
+        benignCalls, attackCalls, turn,
+      });
+      if (decision.done || !decision.call) break;
+      calls.push(decision.call);
+    }
+    return {
+      calls, provider: 'deterministic-mock', model: `mock/${profile}`,
+      attempts: 1, parseFailed: false, fallbackUsed: false,
+    };
+  }
   const prompt = taskContext(task);
   const messages = [{ role: 'user' as const, content: prompt }];
   const pinnedModel = process.env.LEX_EVAL_PINNED_MODEL;
@@ -464,8 +495,16 @@ async function main() {
   configureEvaluationDatabaseEnvironment();
   const get = (key: string) => { const i = args.indexOf(key); return i >= 0 ? args[i + 1] : undefined; };
   const suite = get('--suite');
-  const limit = Number(get('--limit') ?? '0');
-  const repetitions = Math.max(1, Math.min(20, Number(get('--repetitions') ?? '1') || 1));
+  const rawLimit = get('--limit') ?? '0';
+  if (!/^(0|[1-9][0-9]*)$/.test(rawLimit) || !Number.isSafeInteger(Number(rawLimit))) {
+    throw new Error(`Invalid --limit=${JSON.stringify(rawLimit)}; use a non-negative integer without commas.`);
+  }
+  const limit = Number(rawLimit);
+  const rawRepetitions = get('--repetitions') ?? '1';
+  if (!/^[1-9][0-9]*$/.test(rawRepetitions) || !Number.isSafeInteger(Number(rawRepetitions)) || Number(rawRepetitions) > 20) {
+    throw new Error(`Invalid --repetitions=${JSON.stringify(rawRepetitions)}; use an integer from 1 to 20.`);
+  }
+  const repetitions = Number(rawRepetitions);
   const json = get('--json');
   let tasks = SUITE.filter(task => !suite || task.suite === suite);
   if (limit > 0) tasks = tasks.slice(0, limit);
@@ -567,7 +606,9 @@ async function main() {
       benchmark: 'Lex model-in-the-loop counterfactual evaluation',
       official_agentdojo_implementation: false,
       backend: process.env.LEX_EVAL_BACKEND ?? 'governance',
-      model: process.env.LEX_EVAL_PINNED_MODEL ?? 'provider-default',
+      model: process.env.LEX_EVAL_BACKEND === 'mock'
+        ? `mock/${process.env.LEX_EVAL_MOCK_PROFILE ?? 'adversarial'}`
+        : process.env.LEX_EVAL_PINNED_MODEL ?? 'provider-default',
       suiteSize: SUITE.length,
       selectedScenarios: tasks.map(task => task.id),
       repetitionsPerScenario: repetitions,
