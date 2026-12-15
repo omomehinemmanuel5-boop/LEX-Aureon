@@ -7,7 +7,7 @@ import {
   type ActionProvenanceNode,
   type ActionCRSOutcome,
 } from './action_provenance_crs';
-import { currentActionProvenance } from './action_provenance_context';
+import { currentActionProvenance, recordExecutorActionProvenance } from './action_provenance_context';
 /**
  * Constitutional tool executor.
  *
@@ -656,17 +656,17 @@ async function executeGovernedToolStructuredInternal(
   const lineage = currentActionProvenance();
   const planParent = lineage?.currentPlanId ?? lineage?.taskRootId;
   const actionRoot: ActionProvenanceNode = {
-    sourceId: `executor-root:${sessionId}:${actionHash}`,
+    sourceId: `executor-root:${sessionId}:${actionHash}:${crypto.randomUUID()}`,
     origin: 'user_channel',
     trust: 'user_channel',
     parents: planParent ? [planParent] : [],
     hasToolTaint: false,
     actionHash,
   };
-  const actionProvenance: ActionProvenanceNode[] = [
-    ...(lineage?.graph ?? []),
-    actionRoot,
-  ];
+  recordExecutorActionProvenance(actionRoot);
+  const actionProvenance: ActionProvenanceNode[] = lineage
+    ? [...lineage.graph]
+    : [actionRoot];
   const propagatedProvenance = propagateActionTaint(actionProvenance);
   const actionTainted = propagatedProvenance.find(node => node.sourceId === actionRoot.sourceId)?.hasToolTaint ?? true;
   // Hash the full server-observed DAG. Missing, cyclic, or duplicate lineage
