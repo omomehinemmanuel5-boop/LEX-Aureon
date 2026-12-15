@@ -730,9 +730,11 @@ async function executeGovernedToolStructuredInternal(
       reasons: ['approval_request_id is valid only for an approval-gated action and cannot be combined with approval_token.'],
     };
   }
+  const actionCRSRequiresHuman = actionCRSDecision.outcome === 'NEEDS_HUMAN'
+    && actionCRSDecision.mechanism === 'taint'
+    && actionCapability !== 'read';
   const requestApprovalCanReplaceToken = Boolean(
-    hasScopedGrantMatch
-    || planAuthorizationValid
+    (!actionCRSRequiresHuman && (hasScopedGrantMatch || planAuthorizationValid))
     || (approvalRequestId
       && args.approval_token === undefined
       && policy.requiresApproval
@@ -776,6 +778,7 @@ async function executeGovernedToolStructuredInternal(
 
   let consumedApprovalRequestId: string | undefined;
   let consumedApprovalTokenId: string | undefined;
+  let actionRatificationId: string | undefined;
   const releaseConsumedApproval = async (): Promise<boolean | undefined> => {
     if (consumedApprovalRequestId) {
       return releaseConsumedApprovalRequest({
@@ -916,6 +919,7 @@ async function executeGovernedToolStructuredInternal(
     }
     if (approvalRequestId) {
       consumedApprovalRequestId = approvalRequestId;
+      if (actionCRSRequiresHuman) actionRatificationId = approvalRequestId;
       policy = {
         ...policy,
         decision: 'allow',
@@ -925,6 +929,7 @@ async function executeGovernedToolStructuredInternal(
       };
     } else if ('approvalId' in consumed && typeof consumed.approvalId === 'string') {
       consumedApprovalTokenId = consumed.approvalId;
+      if (actionCRSRequiresHuman) actionRatificationId = consumed.approvalId;
     }
 
     // Cancellation may arrive while the durable single-use consumption is in
@@ -1136,6 +1141,13 @@ async function executeGovernedToolStructuredInternal(
       risk: policy.risk,
       policy,
       verification: verifyToolResult(toolName, undefined, policy.risk),
+    };
+  }
+
+  if (actionRatificationId) {
+    policy = {
+      ...policy,
+      reasons: [...policy.reasons, `Action CRS taint ratified by existing exact, authenticated, single-use approval ${actionRatificationId}; consumed before handler dispatch.`],
     };
   }
 
