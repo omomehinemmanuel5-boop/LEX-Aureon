@@ -160,6 +160,23 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       args: reservation.executionArgs,
       sessionId, ownerId, tenantId,
     })).toBe(true);
+    expect(await verifyPlanExecutionContext(reservation.context, {
+      toolName: 'write_file',
+      args: reservation.executionArgs,
+      sessionId, ownerId, tenantId: 'different-tenant',
+    })).toBe(false);
+    expect(await verifyPlanExecutionContext(reservation.context, {
+      toolName: 'write_file',
+      args: reservation.executionArgs,
+      sessionId: 'different-session', ownerId, tenantId,
+    })).toBe(false);
+    expect(await verifyPlanExecutionContext(reservation.context, {
+      toolName: 'write_file',
+      args: reservation.executionArgs,
+      sessionId, ownerId: 'different-owner', tenantId,
+    })).toBe(false);
+    expect(await getPlan(draft.planId, ownerId, 'different-tenant', sessionId)).toBeUndefined();
+    expect(await getPlan(draft.planId, ownerId, tenantId, 'different-session')).toBeUndefined();
 
     const completedTrajectory = reconcileTrajectoryOutcome(claimed!, {
       actionId: reservation.actionId,
