@@ -66,6 +66,8 @@ describe('agent-loop executor provenance handoff', () => {
   });
 
   it('stops before dispatching a tool call beyond the per-run provenance bound', async () => {
+    h.execute.mockClear();
+    h.callLLM.mockClear();
     h.execute.mockImplementation(async () => ({
       result: 'bounded tool result', approved: true, decision: 'ALLOW', receiptId: 'r-bound',
     }));
