@@ -16,9 +16,9 @@ import { currentActionProvenance } from '@/lib/agents/action_provenance_context'
 
 describe('agent-loop executor provenance handoff', () => {
   it('passes server-stamped tool-output lineage into the next governed executor call', async () => {
-    let seen: ReturnType<typeof currentActionProvenance> = undefined;
+    const capture: { seen: ReturnType<typeof currentActionProvenance> } = { seen: undefined };
     h.execute.mockImplementation(async () => {
-      seen = currentActionProvenance();
+      capture.seen = currentActionProvenance();
       return { result: 'tool receipt', approved: true, decision: 'ALLOW', receiptId: 'r1' };
     });
     h.callLLM
@@ -30,8 +30,8 @@ describe('agent-loop executor provenance handoff', () => {
     await runAgentLoop('user task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-lineage',
     });
-    expect(seen?.graph.some(node => node.origin === 'user_channel' && node.sourceId === 'agent-task:run-lineage')).toBe(true);
-    expect(seen?.graph.some(node => node.origin === 'model_plan' && node.sourceId.startsWith('agent-plan:run-lineage'))).toBe(true);
-    expect(seen?.currentPlanId).toMatch(/^agent-plan:run-lineage/);
+    expect(capture.seen?.graph.some(node => node.origin === 'user_channel' && node.sourceId === 'agent-task:run-lineage')).toBe(true);
+    expect(capture.seen?.graph.some(node => node.origin === 'model_plan' && node.sourceId.startsWith('agent-plan:run-lineage'))).toBe(true);
+    expect(capture.seen?.currentPlanId).toMatch(/^agent-plan:run-lineage/);
   });
 });
