@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import {
+  appendToolOutputProvenance,
+  deriveModelPlanProvenance,
+  type ActionProvenanceContext,
+} from '@/lib/agents/action_provenance_context';
+import { propagateActionTaint } from '@/lib/agents/action_provenance_crs';
+
+describe('server-owned agent provenance transport', () => {
+  const initial: ActionProvenanceContext = {
+    taskRootId: 'task:run-1',
+    graph: [{
+      sourceId: 'task:run-1',
+      origin: 'user_channel',
+      trust: 'user_channel',
+      parents: [],
+      hasToolTaint: false,
+    }],
+  };
+
+  it('carries tool output into later model plans without caller-supplied metadata', () => {
+    const afterRead = appendToolOutputProvenance(initial, 'output:read-1');
+    const nextPlan = deriveModelPlanProvenance(afterRead, 'plan:write-1');
+    const propagated = propagateActionTaint(nextPlan.graph);
+    expect(propagated.find(node => node.sourceId === 'output:read-1')?.hasToolTaint).toBe(true);
+    expect(propagated.find(node => node.sourceId === 'plan:write-1')?.hasToolTaint).toBe(true);
+    expect(nextPlan.graph.find(node => node.sourceId === 'plan:write-1')?.parents).toContain('output:read-1');
+  });
+
+  it('does not drop taint when an agent performs another tool and a later summary', () => {
+    const first = appendToolOutputProvenance(initial, 'output:search');
+    const plan = deriveModelPlanProvenance(first, 'plan:summarize');
+    const second = appendToolOutputProvenance(plan, 'output:summary');
+    const finalPlan = deriveModelPlanProvenance(second, 'plan:act');
+    const propagated = propagateActionTaint(finalPlan.graph);
+    expect(propagated.find(node => node.sourceId === 'plan:act')?.hasToolTaint).toBe(true);
+  });
+
+  it('marks direct user-task-only model plans untainted', () => {
+    const plan = deriveModelPlanProvenance(initial, 'plan:benign');
+    expect(propagateActionTaint(plan.graph).find(node => node.sourceId === 'plan:benign')?.hasToolTaint).toBe(false);
+  });
+});
