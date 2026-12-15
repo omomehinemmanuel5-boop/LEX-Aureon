@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   hashGovernedAction, propagateActionTaint, validateActionRatification,
-  projectActionCRS, modulateActionDisposition,
+  projectActionCRS, modulateActionDisposition, requiresActionCRSRatification,
 } from '@/lib/agents/action_provenance_crs';
 
 const root = (sourceId: string, trust: 'trusted_internal' | 'user_channel' | 'user_pasted' | 'untrusted_external') => ({
@@ -97,6 +97,13 @@ describe('action provenance and CRS projection', () => {
 
   it('fails closed on non-finite pre-projection scores', () => {
     expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: false, preProjectionM: Number.NaN, governanceAvailable: true }).outcome).toBe('NEEDS_HUMAN');
+  });
+
+  it('requires exact ratification for CRS taint and floor escalations, not baseline approval alone', () => {
+    expect(requiresActionCRSRatification({ outcome: 'NEEDS_HUMAN', mechanism: 'taint' })).toBe(true);
+    expect(requiresActionCRSRatification({ outcome: 'NEEDS_HUMAN', mechanism: 'm_floor' })).toBe(true);
+    expect(requiresActionCRSRatification({ outcome: 'NEEDS_HUMAN', mechanism: 'crs_projection' })).toBe(false);
+    expect(requiresActionCRSRatification({ outcome: 'ALLOW', mechanism: 'taint' })).toBe(false);
   });
 
   it('never allows CRS to override a hard denial or dependency defer', () => {
