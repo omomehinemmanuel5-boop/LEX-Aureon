@@ -20,7 +20,7 @@ const {
 vi.mock('../lib/agents/credential_broker', () => ({ getGitHubCredentialForApprovedAction }));
 vi.mock('../lib/agents/canonical_governance_state', () => ({ readCanonicalGovernanceState, canonicalExecutionAllowed }));
 vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall, interceptToolCallDeferred: interceptToolCall, commitDeferredInterceptorDecision: async (d: { approved: boolean }) => d }));
-vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash }));
+vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash }));\nvi.mock('../lib/agents/governance_commit', () => ({ writeGovernanceReceipt }));
 
 import { write_file, write_file_with_evidence, create_branch, open_pr, TOOL_DEFINITIONS } from '../lib/lex_crs_agent/tools';
 import { patch_file, PATCH_FILE_DEFINITION } from '../lib/lex_crs_agent/tools/patch_file';
@@ -38,7 +38,7 @@ describe('validated GitHub branch and PR tools', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    getGitHubCredentialForApprovedAction.mockResolvedValue('test-github-token');
+    getGitHubCredentialForApprovedAction.mockResolvedValue('test-github-token');\n    writeGovernanceReceipt.mockResolvedValue(undefined);
     readCanonicalGovernanceState.mockResolvedValue({
       available: true,
       state: {
