@@ -168,11 +168,14 @@ export function modulateActionDisposition(input: {
 }): { outcome: ActionCRSOutcome; mechanism: string; reason: string } {
   if (!input.governanceAvailable || input.baseline === 'DEFER') return { outcome: 'DEFER', mechanism: 'dependency', reason: 'governance_dependency_unavailable' };
   if (input.baseline === 'DENY') return { outcome: 'DENY', mechanism: 'registry_or_policy', reason: 'structural_denial_preserved' };
-  if (input.baseline === 'NEEDS_HUMAN') return { outcome: 'NEEDS_HUMAN', mechanism: 'baseline_policy', reason: 'baseline_policy_requires_human_approval' };
   const consequential = input.capability !== 'read';
+  // Taint is an additional approval constraint even when baseline policy
+  // independently requires a human. A grant may replace baseline approval,
+  // but must never replace exact ratification for untrusted-derived actions.
   if (input.tainted && consequential && !input.ratificationValid) {
     return { outcome: 'NEEDS_HUMAN', mechanism: 'taint', reason: 'consequential_action_has_unratified_taint' };
   }
+  if (input.baseline === 'NEEDS_HUMAN') return { outcome: 'NEEDS_HUMAN', mechanism: 'baseline_policy', reason: 'baseline_policy_requires_human_approval' };
   if (input.enforceFloor !== false
     && (!Number.isFinite(input.preProjectionM) || input.preProjectionM < (input.floor ?? 0.05))) {
     return { outcome: 'NEEDS_HUMAN', mechanism: 'm_floor', reason: 'pre_projection_action_crs_below_floor' };
