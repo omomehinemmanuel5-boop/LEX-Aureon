@@ -70,16 +70,29 @@ function clipForContext(text: string, maxChars = TOOL_RESULT_BUDGET): { text: st
   const limit = Math.max(0, Math.min(TOOL_RESULT_BUDGET, maxChars));
   if (text.length <= limit) return { text, truncated: false };
   if (limit <= 200) return { text: text.slice(0, limit), truncated: true };
-  const half = Math.floor((limit - 200) / 2);
-  const omitted = text.length - half * 2;
+  const markerFor = (omitted: number) =>
+    `\n\n…[${omitted} characters omitted by the agent loop's context budget. ` +
+    `You are NOT seeing this whole result. Narrow the request rather than ` +
+    `assuming the content above is complete.]…\n\n`;
+  let omitted = text.length;
+  let marker = markerFor(omitted);
+  let prefixLength = 0;
+  let suffixLength = 0;
+  // Account for the marker's actual length (including the omitted-count digits)
+  // so each truncated result uses, but never exceeds, its allocated budget.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const available = Math.max(0, limit - marker.length);
+    prefixLength = Math.ceil(available / 2);
+    suffixLength = available - prefixLength;
+    omitted = text.length - prefixLength - suffixLength;
+    marker = markerFor(omitted);
+  }
+  const available = Math.max(0, limit - marker.length);
+  prefixLength = Math.ceil(available / 2);
+  suffixLength = available - prefixLength;
   return {
     truncated: true,
-    text:
-      text.slice(0, half) +
-      `\n\n…[${omitted} characters omitted by the agent loop's context budget. ` +
-      `You are NOT seeing this whole result. Narrow the request rather than ` +
-      `assuming the content above is complete.]…\n\n` +
-      text.slice(-half),
+    text: text.slice(0, prefixLength) + marker + (suffixLength ? text.slice(-suffixLength) : ''),
   };
 }
 
