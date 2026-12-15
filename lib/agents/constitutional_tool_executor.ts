@@ -659,7 +659,7 @@ async function executeGovernedToolStructuredInternal(
   const actionRoot: ActionProvenanceNode = {
     // Stable semantic identity: runtime UUIDs belong in receipt IDs, not the
     // provenance fingerprint. The plan/task parent separates repeated actions.
-    sourceId: `executor-root:${planParent ?? 'direct-request'}:${actionHash}`,
+    sourceId: `executor-root:${planParent ?? 'direct-request'}:${lineage?.graph.length ?? 0}:${actionHash}`,
     origin: 'user_channel',
     trust: 'user_channel',
     parents: planParent ? [planParent] : [],
