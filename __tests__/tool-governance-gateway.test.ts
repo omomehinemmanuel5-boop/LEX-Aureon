@@ -323,6 +323,13 @@ describe('central tool governance gateway', () => {
       path: 'lib/agents/../README.md',
       branch: 'fix/path-test',
     }).allowed).toBe(false);
+    expect(evaluateGovernancePathIntegrity('delete_directory', {
+      path: 'lib/agents',
+    }).allowed).toBe(false);
+    expect(evaluateGovernancePathIntegrity('delete_directory', {
+      path: 'lib',
+      branch: 'fix/remove-lib',
+    }).allowed).toBe(true);
   });
 
   it('redacts credential-shaped keys recursively', () => {
