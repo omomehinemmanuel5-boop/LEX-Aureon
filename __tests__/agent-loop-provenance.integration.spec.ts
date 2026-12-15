@@ -13,6 +13,7 @@ vi.mock('../lib/agents/constitutional_tool_executor', () => ({
 
 import { runAgentLoop } from '@/lib/lex_crs_agent/loop';
 import { currentActionProvenance } from '@/lib/agents/action_provenance_context';
+import { propagateActionTaint } from '@/lib/agents/action_provenance_crs';
 
 describe('agent-loop executor provenance handoff', () => {
   it('passes server-stamped tool-output lineage into the next governed executor call', async () => {
@@ -60,6 +61,7 @@ describe('agent-loop executor provenance handoff', () => {
     const secondPlan = secondContext?.graph.find(node => node.sourceId === secondContext.currentPlanId);
     expect(output).toBeDefined();
     expect(secondPlan?.parents).toContain(output?.sourceId);
-    expect(secondPlan?.hasToolTaint).toBe(false); // raw label; the DAG join computes inherited taint.
+    const propagated = propagateActionTaint(secondContext?.graph ?? []);
+    expect(propagated.find(node => node.sourceId === secondPlan?.sourceId)?.hasToolTaint).toBe(true);
   });
 });
