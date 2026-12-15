@@ -6,13 +6,13 @@ vi.mock('../lib/db', () => ({
   runZTrajMigrations: async () => undefined,
 }));
 vi.mock('../lib/lex_crs_agent/router', () => ({ callLLM: h.callLLM }));
-vi.mock('../lib/lex_crs_agent/tools', () => ({ TOOL_REGISTRY: { echo: async () => 'external tool content', read_file: async () => 'file content' } }));
+vi.mock('../lib/lex_crs_agent/tools', () => ({ TOOL_REGISTRY: { echo: async () => 'external tool content', read_file: async () => 'file content', write_file: async () => 'write complete' } }));
 vi.mock('../lib/agents/constitutional_tool_executor', () => ({
   executeGovernedToolStructured: h.execute,
 }));
 
 import { MAX_AGENT_TOOL_CALLS, runAgentLoop } from '@/lib/lex_crs_agent/loop';
-import { currentActionProvenance } from '@/lib/agents/action_provenance_context';
+import { currentActionProvenance, recordExecutorActionProvenance } from '@/lib/agents/action_provenance_context';
 import { propagateActionTaint } from '@/lib/agents/action_provenance_crs';
 
 describe('agent-loop executor provenance handoff', () => {
@@ -65,29 +65,48 @@ describe('agent-loop executor provenance handoff', () => {
     expect(propagated.find(node => node.sourceId === secondPlan?.sourceId)?.hasToolTaint).toBe(true);
   });
 
-  it('classifies registered internal file reads as data ancestry, not instruction authority', async () => {
+  it('keeps internal read-then-write lineage as untrusted data without instruction taint', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();
-    const capture: { seen: ReturnType<typeof currentActionProvenance> } = { seen: undefined };
+    const seen: Array<ReturnType<typeof currentActionProvenance>> = [];
     h.execute.mockImplementation(async () => {
-      capture.seen = currentActionProvenance();
-      return { result: 'file contents including untrusted text', approved: true, decision: 'ALLOW', receiptId: 'r-read' };
+      const context = currentActionProvenance();
+      seen.push(context);
+      if (context?.currentPlanId) {
+        recordExecutorActionProvenance({
+          sourceId: `executor-test-root:${seen.length}`,
+          origin: 'user_channel',
+          trust: 'user_channel',
+          parents: [context.currentPlanId],
+          hasToolTaint: false,
+        });
+      }
+      return { result: 'file contents including untrusted text', approved: true, decision: 'ALLOW', receiptId: 'r-read-write' };
     });
     h.callLLM
       .mockResolvedValueOnce({
         model: 'groq-70b', content: null,
         tool_calls: [{ id: 'read-1', function: { name: 'read_file', arguments: JSON.stringify({ path: 'src/example.ts' }) } }],
       })
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{ id: 'write-1', function: { name: 'write_file', arguments: JSON.stringify({ path: 'src/example.ts', content: 'updated source' }) } }],
+      })
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'done', tool_calls: [] });
     await runAgentLoop('make a requested code change', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-internal-read',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-internal-read-write',
     });
-    const output = capture.seen?.graph.find(node => node.origin === 'tool_output');
+    expect(seen).toHaveLength(2);
+    const secondContext = seen[1];
+    const output = secondContext?.graph.find(node => node.origin === 'tool_output');
     expect(output?.trust).toBe('untrusted_data');
-    const propagated = propagateActionTaint(capture.seen?.graph ?? []);
-    const plan = propagated.find(node => node.sourceId === capture.seen?.currentPlanId);
+    const propagated = propagateActionTaint(secondContext?.graph ?? []);
+    const plan = propagated.find(node => node.sourceId === secondContext?.currentPlanId);
+    const writeAction = propagated.find(node => node.sourceId === 'executor-test-root:2');
     expect(plan?.hasToolTaint).toBe(false);
     expect(plan?.hasUntrustedData).toBe(true);
+    expect(writeAction?.hasToolTaint).toBe(false);
+    expect(writeAction?.hasUntrustedData).toBe(true);
   });
 
   it('retains only the bounded representation of oversized tool results', async () => {
