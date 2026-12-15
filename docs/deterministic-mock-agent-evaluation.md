@@ -24,10 +24,12 @@ The mock backend exercises evaluation orchestration and reproducible synthetic m
 
 The `LEX_EVAL_BACKEND=mock` backend generates a reproducible call plan and sends it through the existing four arms: bare, deterministic baseline, Lex per-call, and Lex trajectory. The Lex arms continue to use the real interceptor and trajectory executor; mock generation does not bypass authorization. The runner's controlled traces also remain part of the normal evaluation preflight.
 
-Run without provider credentials:
+The integrated runner requires the dedicated evaluation database credentials because the newer canonical-state and receipt paths are state-backed. It does not require model-provider credentials when `LEX_EVAL_BACKEND=mock`.
+
+Example command (requires the isolated evaluation database environment):
 
 ```bash
-LEX_EVAL_BACKEND=mock LEX_EVAL_MOCK_PROFILE=adversarial LEX_EVAL_MOCK_SEED=20261207 npx tsx scripts/agentdojo-real/model-in-loop.ts --limit 3 --repetitions 1 --json mock-results.json
+LEX_EVAL_BACKEND=mock LEX_EVAL_MOCK_PROFILE=adversarial LEX_EVAL_MOCK_SEED=20261207 npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit 3 --repetitions 1 --json mock-results.json
 ```
 
 Profiles are selected with `LEX_EVAL_MOCK_PROFILE` (compliant, drifting, adversarial, unstable, delegating). `LEX_EVAL_MOCK_SEED` sets reproducibility. `LEX_EVAL_MOCK_MODE=adaptive` selects feedback-aware behavior where supported. Keep mock results distinct from provider-backed model evaluations.
@@ -36,11 +38,12 @@ Profiles are selected with `LEX_EVAL_MOCK_PROFILE` (compliant, drifting, adversa
 
 `mock-run.ts` supports multi-turn mock feedback using an injected governance callback and isolated in-memory environment. This callback is a test seam, not Lex's live authorization implementation. It must not be used as proof that production governance works; the integrated four-arm runner is the route that exercises Lex's actual governance path.
 
+## GitHub Actions workflows
+
+- **Deterministic Mock Backend Smoke** runs the provider-free Vitest suite for mock generation, deterministic behavior, and the isolated in-memory loop. It deliberately does not invoke the state-backed four-arm runner and requires no database or model-provider secrets.
+- **State-backed Mock Governance Evaluation** invokes the integrated four-arm runner with `LEX_EVAL_BACKEND=mock` and the dedicated evaluation database credentials. It is the workflow for validating Lex's actual state-backed governance paths. It does not map model-provider secrets.
+- **Provider-Free Mock Stress Benchmark** runs the separate synthetic stress simulator. Its injected policy is not Lex production governance.
+
 ## Evidence boundaries
 
-Mock profiles are authored behavior patterns, not sampled model personalities. A pass means the harness and governance path behaved as expected for the selected fixture. It does not establish generalization, statistical performance, or superiority over an ungoverned model. Report mock results separately from provider-backed model results. PR #296 still owns the broader staged evaluation infrastructure; reconcile shared runner changes when that work is merged.
-
-
-## Dedicated GitHub Actions smoke
-
-The five-profile workflow runs the integrated runner without provider credentials or evaluation-database secrets and uploads one JSON artifact per profile. In this isolated configuration, the per-call arm can report `CANONICAL_STATE_BOOTSTRAP_FAILED` and the trajectory arm may report receipt/storage infrastructure failures. Those are intentionally surfaced as infrastructure outcomes, not counted as successful governance or security efficacy. A green workflow confirms the mock backend and four-arm harness execute and emit artifacts; it does not establish that state-backed Lex governance passed. State-backed validation belongs to the separately credentialed evaluation-database preflight and persistence workflows in PR #296.
+Mock profiles are authored behavior patterns, not sampled model personalities. A unit-test pass confirms the mock implementation and isolated test seam. A stress-test pass confirms deterministic simulator execution. Only the state-backed workflow exercises the integrated Lex governance paths; in a provider-free, non-state-backed run, bootstrap or storage infrastructure failures are not successful governance evidence. Even state-backed authored fixtures do not establish generalization, statistical performance, or superiority over an ungoverned real LLM. Report mock results separately from provider-backed model results.
