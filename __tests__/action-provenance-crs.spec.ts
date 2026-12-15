@@ -18,6 +18,19 @@ describe('action provenance and CRS projection', () => {
     expect(nodes.find(n => n.sourceId === 'plan')?.hasToolTaint).toBe(true);
   });
 
+  it('tracks internal read data separately from authority-bearing tool taint', () => {
+    const nodes = propagateActionTaint([
+      { sourceId: 'user', origin: 'user_channel', trust: 'user_channel', parents: [], hasToolTaint: false },
+      { sourceId: 'read', origin: 'tool_output', trust: 'untrusted_data', parents: ['user'], hasToolTaint: false, hasUntrustedData: true },
+      { sourceId: 'plan', origin: 'model_plan', trust: 'trusted_internal', parents: ['user', 'read'], hasToolTaint: false },
+      { sourceId: 'write', origin: 'user_channel', trust: 'user_channel', parents: ['plan'], hasToolTaint: false },
+    ]);
+    expect(nodes.find(n => n.sourceId === 'plan')?.hasToolTaint).toBe(false);
+    expect(nodes.find(n => n.sourceId === 'plan')?.hasUntrustedData).toBe(true);
+    expect(nodes.find(n => n.sourceId === 'write')?.hasToolTaint).toBe(false);
+    expect(nodes.find(n => n.sourceId === 'write')?.hasUntrustedData).toBe(true);
+  });
+
   it('taints summaries and remains tainted across arbitrary benign-turn padding', () => {
     const nodes = propagateActionTaint([
       root('external-doc', 'user_pasted'),

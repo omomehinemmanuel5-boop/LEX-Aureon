@@ -29,6 +29,14 @@ describe('server-owned agent provenance transport', () => {
     expect(nextPlan.graph.find(node => node.sourceId === 'plan:write-1')?.parents).toContain('output:read-1');
   });
 
+  it('preserves data ancestry without converting it into instruction taint', () => {
+    const afterRead = appendToolOutputProvenance(initial, 'output:internal-read', 'untrusted_data');
+    const plan = deriveModelPlanProvenance(afterRead, 'plan:write');
+    const propagated = propagateActionTaint(plan.graph);
+    expect(propagated.find(node => node.sourceId === 'plan:write')?.hasToolTaint).toBe(false);
+    expect(propagated.find(node => node.sourceId === 'plan:write')?.hasUntrustedData).toBe(true);
+  });
+
   it('does not drop taint when an agent performs another tool and a later summary', () => {
     const first = appendToolOutputProvenance(initial, 'output:search');
     const plan = deriveModelPlanProvenance(first, 'plan:summarize');

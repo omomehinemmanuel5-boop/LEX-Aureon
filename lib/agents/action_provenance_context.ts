@@ -27,14 +27,16 @@ export function currentActionProvenance(): ActionProvenanceContext | undefined {
 export function appendToolOutputProvenance(
   context: ActionProvenanceContext,
   sourceId: string,
+  trust: 'untrusted_data' | 'untrusted_external' = 'untrusted_external',
 ): ActionProvenanceContext {
   const parent = context.currentActionId ?? context.currentPlanId ?? context.taskRootId;
   const output: ActionProvenanceNode = {
     sourceId,
     origin: 'tool_output',
-    trust: 'untrusted_external',
+    trust,
     parents: [parent],
-    hasToolTaint: true,
+    hasToolTaint: trust === 'untrusted_external',
+    hasUntrustedData: true,
   };
   return {
     ...context,

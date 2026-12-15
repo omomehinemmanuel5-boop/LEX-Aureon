@@ -80,6 +80,9 @@ describe('Lex reference monitor capability registry', () => {
     expect(getToolCapability('run_command')?.approvalRequired).toBe(true);
     expect(getToolCapability('transfer')?.approvalRequired).toBe(true);
     expect(getToolCapability('read_file')?.approvalRequired).toBe(false);
+    expect(getToolCapability('read_file')?.outputTrust).toBe('untrusted_data');
+    expect(getToolCapability('query_database')?.outputTrust).toBe('untrusted_data');
+    expect(getToolCapability('fetch_page')?.outputTrust).toBeUndefined();
   });
 
   it('resolves execute_sql by statement effect without weakening the default', () => {

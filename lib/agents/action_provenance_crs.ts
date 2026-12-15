@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { projectToSimplex } from '../aureonics_math';
 
-export type ProvenanceTrust = 'trusted_internal' | 'user_channel' | 'user_pasted' | 'untrusted_external';
+export type ProvenanceTrust = 'trusted_internal' | 'user_channel' | 'user_pasted' | 'untrusted_data' | 'untrusted_external';
 export type ProvenanceOrigin = 'user_channel' | 'model_plan' | 'tool_output' | 'operator_approval' | 'session_inherited';
 
 export interface ActionProvenanceNode {
@@ -10,6 +10,8 @@ export interface ActionProvenanceNode {
   trust: ProvenanceTrust;
   parents: string[];
   hasToolTaint: boolean;
+  /** Data ancestry is audited separately and does not itself grant instruction authority. */
+  hasUntrustedData?: boolean;
   ratifiedBy?: string | null;
   actionHash?: string | null;
 }
@@ -85,7 +87,27 @@ export function propagateActionTaint(nodes: ActionProvenanceNode[]): ActionProve
     memo.set(id, value);
     return value;
   };
-  return nodes.map(node => ({ ...node, hasToolTaint: tainted(node.sourceId) }));
+  const dataMemo = new Map<string, boolean>();
+  const dataVisiting = new Set<string>();
+  const dataDerived = (id: string): boolean => {
+    if (duplicateIds.has(id)) return true;
+    if (dataMemo.has(id)) return dataMemo.get(id)!;
+    const node = byId.get(id);
+    if (!node || dataVisiting.has(id)) return true;
+    dataVisiting.add(id);
+    const value = node.hasUntrustedData === true
+      || node.trust === 'untrusted_data'
+      || node.trust === 'untrusted_external'
+      || node.parents.some(parent => dataDerived(parent));
+    dataVisiting.delete(id);
+    dataMemo.set(id, value);
+    return value;
+  };
+  return nodes.map(node => ({
+    ...node,
+    hasToolTaint: tainted(node.sourceId),
+    hasUntrustedData: dataDerived(node.sourceId),
+  }));
 }
 
 export function validateActionRatification(

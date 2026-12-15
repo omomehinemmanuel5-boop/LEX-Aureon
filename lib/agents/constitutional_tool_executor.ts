@@ -672,6 +672,7 @@ async function executeGovernedToolStructuredInternal(
     : [actionRoot];
   const propagatedProvenance = propagateActionTaint(actionProvenance);
   const actionTainted = propagatedProvenance.find(node => node.sourceId === actionRoot.sourceId)?.hasToolTaint ?? true;
+  const actionDataDerived = propagatedProvenance.find(node => node.sourceId === actionRoot.sourceId)?.hasUntrustedData ?? true;
   // Hash the full server-observed DAG. Missing, cyclic, or duplicate lineage
   // fails closed in propagation and is represented in this receipt fingerprint.
   // Hash a canonical graph encoding, not runtime source IDs. Keep the graph
@@ -681,7 +682,8 @@ async function executeGovernedToolStructuredInternal(
   const canonicalProvenance = propagatedProvenance.map(node => ({
     index: graphIndex.get(node.sourceId), origin: node.origin, trust: node.trust,
     parents: node.parents.map(parent => graphIndex.get(parent) ?? 'missing').sort((a, b) => String(a).localeCompare(String(b))),
-    hasToolTaint: node.hasToolTaint, ratifiedBy: node.ratifiedBy ?? null, actionHash: node.actionHash ?? null,
+    hasToolTaint: node.hasToolTaint, hasUntrustedData: node.hasUntrustedData === true,
+    ratifiedBy: node.ratifiedBy ?? null, actionHash: node.actionHash ?? null,
   }));
   const provenanceGraphHash = crypto.createHash('sha256')
     .update(JSON.stringify(canonicalProvenance))
@@ -718,7 +720,7 @@ async function executeGovernedToolStructuredInternal(
   // Persist the action-level provenance/CRS evidence before any approval
   // handling or handler dispatch. If the audit store cannot record it, fail
   // closed rather than execute an unreceipted consequential action.
-  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; tainted=${actionTainted}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
+  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; tainted=${actionTainted}; untrusted_data=${actionDataDerived}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
   try {
     await writeGovernanceReceipt({
       receipt_id: `ACRS-${crypto.randomUUID()}`,
