@@ -1,7 +1,7 @@
 # CRS Action Provenance Gate — Implementation Plan
 
 ## Status
-Live internal agent-loop lineage is transported through server-owned AsyncLocalStorage into the constitutional executor. Tool outputs are stamped untrusted and inherited by later model-plan nodes; the executor appends the action root, propagates taint, and emits the full observed DAG hash plus action CRS evidence. Direct MCP calls remain bounded to their authenticated request root because Lex does not own an upstream external planner's hidden context. This is an end-to-end Lex agent-loop integration, not universal planner control or formal noninterference.
+Live internal agent-loop lineage is transported through server-owned AsyncLocalStorage into the constitutional executor. Tool outputs are stamped untrusted and inherited by later model-plan nodes; the executor appends the action root, propagates taint, and emits the full observed DAG hash plus action CRS evidence. Direct MCP calls remain bounded to their authenticated request root because Lex does not own an upstream external planner's hidden context. This is an end-to-end Lex agent-loop integration, not universal planner control or formal noninterference. The loop also enforces a hard ceiling of 32 tool calls per run, bounding the live provenance graph to at most 97 nodes (task root plus plan/action/output nodes per call); excess calls stop before dispatch.
 
 ## Boundary and principles
 The MCP/executor boundary observes proposed actions, but Lex does not own every upstream planner. It can enforce provenance and policy on the action it receives, not prove what the planner considered internally.
