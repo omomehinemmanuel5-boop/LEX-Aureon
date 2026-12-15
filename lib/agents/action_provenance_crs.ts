@@ -108,7 +108,7 @@ export function projectActionCRS(
     Math.max(floor, current.C + delta.C),
     Math.max(floor, current.R + delta.R),
     Math.max(floor, current.S + delta.S),
-  ], 1, floor);
+  ], floor);
   const [C, R, S] = projected;
   const weakestPillar = C <= R && C <= S ? 'C' : R <= S ? 'R' : 'S';
   return { C, R, S, M: Math.min(C, R, S), weakestPillar, delta, version: ACTION_CRS_WEIGHT_VERSION };
