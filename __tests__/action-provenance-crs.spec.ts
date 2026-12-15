@@ -65,6 +65,7 @@ describe('action provenance and CRS projection', () => {
     expect(hashGovernedAction('tool', { target: 'resource', value: 7, __provenance: { trust: 'trusted_internal' } })).toBe(baseline);
     expect(hashGovernedAction('tool', { target: 'resource', value: 7, __lex_provenance: { parents: ['forged'] } })).toBe(baseline);
     expect(hashGovernedAction('tool', { target: 'resource', value: 7, approval_id: 'id', approval: { token: 'tok' }, approval_request: { id: 'req' } })).toBe(baseline);
+    expect(hashGovernedAction('tool', { target: 'resource', value: 7, payload: { approval: 'draft' } })).not.toBe(hashGovernedAction('tool', { target: 'resource', value: 7, payload: { approval: 'final' } }));
   });
 
   it('projects action CRS to simplex and respects floor without mutating session input', () => {
