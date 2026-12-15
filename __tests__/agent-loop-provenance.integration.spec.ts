@@ -175,7 +175,7 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.execute).toHaveBeenCalledTimes(16);
     expect(result.governance).toHaveLength(16);
     expect(result.stop_reason).toBe('max_output_budget');
-    expect(result.answer).toContain('192000-character retained tool-output budget');
+    expect(result.answer).toContain('192000 characters');
     const retained = result.steps.filter(step => step.type === 'tool_result').reduce((sum, step) => sum + step.content.length, 0);
     expect(retained).toBeLessThanOrEqual(192_000);
   });

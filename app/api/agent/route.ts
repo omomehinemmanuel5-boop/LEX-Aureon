@@ -84,7 +84,7 @@ export async function POST(req: Request) {
   try { body = await req.json(); }
   catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }); }
 
-  const { task, model, stream = false, profile = 'standard', execution_profile = 'interactive' } = body as { task?: string; model?: string; stream?: boolean; profile?: string; execution_profile?: string };
+  const { task, model, stream = false, profile = 'standard', execution_profile = 'coding' } = body as { task?: string; model?: string; stream?: boolean; profile?: string; execution_profile?: string };
   if (!task?.trim()) return NextResponse.json({ error: 'task required' }, { status: 400 });
   const executionProfiles: AgentExecutionProfile[] = ['interactive', 'coding', 'deep_autonomous', 'research'];
   if (!executionProfiles.includes(execution_profile as AgentExecutionProfile)) {
