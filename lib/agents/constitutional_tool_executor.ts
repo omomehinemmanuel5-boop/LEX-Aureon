@@ -480,7 +480,7 @@ async function executeGovernedToolStructuredInternal(
         reason,
       });
       if (receiptWarning) denied.warning = `${denied.warning} ${receiptWarning}`;
-      const verification = verifyToolResult(toolName, undefined, capability.capability);
+      const verification = verifyToolResult(toolName, undefined, capability.capability === 'read' ? 'read' : capability.capability === 'destructive' ? 'destructive' : 'write');
       return {
         result: report(toolName, denied, undefined, false, undefined, verification),
         approved: false,
