@@ -699,6 +699,9 @@ async function executeGovernedToolStructuredInternal(
     ratificationValid: false,
     preProjectionM: actionProjection.preProjectionM,
     floor: KERNEL_CRITICAL,
+    // An explicitly registered bootstrap capability may initialize an
+    // UNINITIALIZED session; do not let the absent trajectory block recovery.
+    enforceFloor: !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true),
     governanceAvailable: canonicalRead.available,
   });
   // Persist the action-level provenance/CRS evidence before any approval
