@@ -54,10 +54,16 @@ export function hashGovernedAction(toolName: string, args: Record<string, unknow
 }
 
 export function propagateActionTaint(nodes: ActionProvenanceNode[]): ActionProvenanceNode[] {
-  const byId = new Map(nodes.map(node => [node.sourceId, node]));
+  const byId = new Map<string, ActionProvenanceNode>();
+  const duplicateIds = new Set<string>();
+  for (const node of nodes) {
+    if (byId.has(node.sourceId)) duplicateIds.add(node.sourceId);
+    else byId.set(node.sourceId, node);
+  }
   const memo = new Map<string, boolean>();
   const visiting = new Set<string>();
   const tainted = (id: string): boolean => {
+    if (duplicateIds.has(id)) return true; // ambiguous source identity fails closed
     if (memo.has(id)) return memo.get(id)!;
     const node = byId.get(id);
     if (!node || visiting.has(id)) return true; // missing/cyclic lineage fails closed
