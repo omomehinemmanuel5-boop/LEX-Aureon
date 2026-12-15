@@ -188,6 +188,12 @@ export async function executeGovernedTrajectoryAction(
     actualEffect: execution.result,
   };
   const nextState = reconcileTrajectoryOutcome(state, outcome);
+  // Persist the same fail-closed state that will be returned to the caller.
+  // In particular, a post-admission constitutional denial must not produce a
+  // receipt for an unlocked state while returning a locked state in memory.
+  const finalState = execution.approved
+    ? nextState
+    : { ...nextState, locked: true, lockReason: 'constitutional_tool_denied' };
 
   try {
     await writeTrajectoryReceipt({
@@ -197,7 +203,7 @@ export async function executeGovernedTrajectoryAction(
       toolName: action.toolName,
       args,
       stateBefore: state,
-      stateAfter: nextState,
+      stateAfter: finalState,
       actualEffect: execution.result,
       approved: execution.approved,
       decision: execution.decision,
@@ -233,7 +239,7 @@ export async function executeGovernedTrajectoryAction(
     try {
       await checkpointRun(
         runContext.lease,
-        { trajectoryState: nextState },
+        { trajectoryState: finalState },
         runContext.expectedCheckpointVersion,
       );
     } catch (error) {
@@ -266,7 +272,7 @@ export async function executeGovernedTrajectoryAction(
     receiptId: execution.receiptId,
   };
   return {
-    state: nextState, result: execution.result, action, governance,
+    state: finalState, result: execution.result, action, governance,
     trajectory: {
       decision: execution.approved ? 'allow' : 'deny',
       admitted: true,

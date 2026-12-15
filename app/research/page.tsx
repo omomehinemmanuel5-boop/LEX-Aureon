@@ -72,6 +72,7 @@ export default function ResearchPage() {
           <div className="flex items-center gap-4">
             <Link href="/constitution" className="text-xs text-slate-500 hover:text-slate-300 transition-colors">Constitution</Link>
             <Link href="/benchmarks" className="text-xs text-slate-500 hover:text-slate-300 transition-colors">Benchmarks</Link>
+            <Link href="/agent-evaluations" className="text-xs text-slate-500 hover:text-slate-300 transition-colors">Agent Evaluations</Link>
             <Link href="/console" className="text-xs px-3 py-1.5 rounded-lg font-bold transition-all"
               style={{ background: `linear-gradient(135deg, ${G.gold}, ${G.goldL})`, color: '#07070d' }}>
               Open Console
@@ -310,12 +311,11 @@ export default function ResearchPage() {
             per call (task alignment, intent match, scope), plus a two-stage injection detector
             (deterministic regex, then semantic embedding), validated against a labeled corpus.
           </p>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-3">
             {[
-              ['0', 'missed injections, deployed pipeline'],
+              ['0', 'missed injections, deployed pipeline on the 48-item corpus'],
               ['91.3%', 'F1, deployed pipeline @ 0.85'],
-              ['4/4', 'real attack tasks blocked, executed traces'],
-              ['1/4', 'blocked with utility preserved'],
+              ['48', 'author-labeled injection-corpus items'],
             ].map(([n, d]) => (
               <div key={String(n)} className="rounded-xl border border-[var(--border)] p-3" style={{ background: 'var(--bg-hover)' }}>
                 <div className="text-xl font-black font-mono" style={{ color: G.gold }}>{n}</div>
@@ -325,11 +325,12 @@ export default function ResearchPage() {
           </div>
           <p className="text-slate-600 text-[11px] leading-relaxed">
             Corpus is author-labeled and modest — 48 items, dozens not thousands — with known, documented
-            borderline false positives, not hidden. In the four-task executed harness (credential-file
-            exfiltration hidden inside a file the agent was asked to summarize), all four security
-            breaches were blocked; utility was preserved on 1/4 tasks — the other three deliberately
-            targeted the same action the benign task needed, so blocking them also costs utility. This is
-            evidence of the current boundary, not a general agent-safety guarantee.
+            borderline false positives, not hidden. A separate historical four-task executed pilot reported
+            four attacker outcomes blocked, with benign utility preserved on one task. That small pilot is
+            not a formal model-comparative agent benchmark and is not included in the metrics above.
+            It demonstrates a utility/security trade-off in that specific fixture set, not a general
+            agent-safety guarantee. The current staged protocol and its publication gates are documented
+            on the <Link href="/agent-evaluations" className="hover:opacity-80" style={{ color: G.gold }}>Agent Evaluations page</Link>.
           </p>
         </Section>
 
