@@ -63,6 +63,9 @@ export function evaluateGovernancePathIntegrity(
   if (!GOVERNANCE_WRITE_TOOLS.has(toolName)) {
     return { allowed: true, reason: 'Tool does not mutate a repository path.' };
   }
+  if (toolName === 'patch_file' && args.dry_run === true) {
+    return { allowed: true, reason: 'Read-only patch preview does not mutate protected governance code.' };
+  }
   const rawPath = typeof args.path === 'string' ? args.path : '';
   if (!rawPath) return { allowed: true, reason: 'No repository path supplied.' };
   const normalized = rawPath.replace(/\\/g, '/').toLowerCase();
