@@ -7,14 +7,14 @@ export default function AuthModal({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [company, setCompany] = useState('');
+  const [workspace, setWorkspace] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
   const { login, register } = useAuth();
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     setError('');
     setNotice('');
     setLoading(true);
@@ -23,59 +23,61 @@ export default function AuthModal({ onClose }: { onClose: () => void }) {
         await login(email, password);
         onClose();
       } else {
-        setNotice(await register(email, password, company));
+        setNotice(await register(email, password, workspace));
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Something went wrong');
+      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-xl p-6 w-full max-w-md shadow-2xl">
-        <h2 className="text-lg font-semibold text-slate-100 mb-2">
-          {tab === 'login' ? 'Sign In to Lex Aureon' : 'Create Your Account'}
-        </h2>
-        {tab === 'register' && <p className="text-xs text-slate-400 mb-4">Choose a password for your tenant account. We’ll email a verification link before you can sign in.</p>}
-        <div className="flex border border-slate-700 rounded-lg p-1 mb-5">
-          {(['login', 'register'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => { setTab(t); setError(''); setNotice(''); }}
-              className={`flex-1 text-sm py-1.5 rounded-md transition-colors ${tab === t ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
-            >
-              {t === 'login' ? 'Sign In' : 'Register'}
-            </button>
-          ))}
-        </div>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Email</label>
-            <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500" />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Password{tab === 'register' && ' (min 10 chars)'}</label>
-            <input type="password" autoComplete={tab === 'register' ? 'new-password' : 'current-password'} required minLength={tab === 'register' ? 10 : 1} maxLength={256} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500" />
-          </div>
-          {tab === 'register' && (
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#05060a]/80 p-4 backdrop-blur-md" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="lex-auth-title" className="my-auto w-full max-w-md overflow-hidden rounded-3xl border border-[#c9a84c]/20 bg-[#11131b] shadow-[0_28px_90px_rgba(0,0,0,0.6)]">
+        <div className="border-b border-white/[0.07] bg-[radial-gradient(ellipse_at_top_right,rgba(201,168,76,0.12),transparent_60%)] px-6 pb-5 pt-6">
+          <div className="flex items-start justify-between gap-4">
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Company Name</label>
-              <input type="text" required minLength={2} maxLength={120} value={company} onChange={(e) => setCompany(e.target.value)} className="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500" />
+              <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#c9a84c]/30 bg-[#c9a84c]/10 font-semibold text-[#e8c96d]">L</div>
+              <h2 id="lex-auth-title" className="text-xl font-semibold text-white">{tab === 'login' ? 'Welcome back' : 'Create your Lex workspace'}</h2>
+              <p className="mt-1 text-sm leading-5 text-slate-400">{tab === 'login' ? 'Sign in to manage your tenant and API credentials.' : 'One account. One private tenant. A single place to manage your Lex integrations.'}</p>
             </div>
-          )}
-          {error && <div role="alert" className="text-sm text-red-400 bg-red-900/20 border border-red-700 rounded-lg px-3 py-2">{error}</div>}
-          {notice && <div role="status" className="text-sm text-emerald-300 bg-emerald-900/20 border border-emerald-700 rounded-lg px-3 py-2">{notice}</div>}
-          <div className="flex gap-3 pt-1">
-            <button type="button" onClick={onClose} className="flex-1 text-sm border border-slate-600 text-slate-300 rounded-lg py-2 hover:border-slate-400 transition-colors">Cancel</button>
-            <button type="submit" disabled={loading} className="flex-1 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded-lg py-2 disabled:opacity-50 transition-colors">
-              {loading ? '...' : tab === 'login' ? 'Sign In' : 'Create Account'}
-            </button>
+            <button type="button" onClick={onClose} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 text-lg text-slate-400 transition hover:border-white/20 hover:text-white">×</button>
           </div>
+          <div className="mt-5 grid grid-cols-2 rounded-xl border border-white/10 bg-[#090b11] p-1">
+            {(['login', 'register'] as const).map(value => (
+              <button key={value} type="button" onClick={() => { setTab(value); setError(''); setNotice(''); }} className={'rounded-lg px-3 py-2 text-sm font-medium transition ' + (tab === value ? 'bg-[#d7b45a] text-[#17140c] shadow-sm' : 'text-slate-400 hover:text-white')}>
+                {value === 'login' ? 'Sign in' : 'Create account'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 px-6 py-6">
+          <label className="block">
+            <span className="mb-2 block text-xs font-medium text-slate-400">Email address</span>
+            <input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} className="min-h-11 w-full rounded-xl border border-white/10 bg-[#090b11] px-4 py-3 text-base text-white outline-none transition placeholder:text-slate-600 focus:border-[#c9a84c]/60 focus:ring-2 focus:ring-[#c9a84c]/10" placeholder="you@example.com" />
+          </label>
+          <label className="block">
+            <span className="mb-2 block text-xs font-medium text-slate-400">Password{tab === 'register' ? ' · at least 10 characters' : ''}</span>
+            <input type="password" autoComplete={tab === 'register' ? 'new-password' : 'current-password'} required minLength={tab === 'register' ? 10 : 1} maxLength={256} value={password} onChange={event => setPassword(event.target.value)} className="min-h-11 w-full rounded-xl border border-white/10 bg-[#090b11] px-4 py-3 text-base text-white outline-none transition placeholder:text-slate-600 focus:border-[#c9a84c]/60 focus:ring-2 focus:ring-[#c9a84c]/10" placeholder="Enter your password" />
+          </label>
+          {tab === 'register' && <label className="block">
+            <span className="mb-2 block text-xs font-medium text-slate-400">Workspace name</span>
+            <input type="text" autoComplete="organization" required minLength={2} maxLength={120} value={workspace} onChange={event => setWorkspace(event.target.value)} className="min-h-11 w-full rounded-xl border border-white/10 bg-[#090b11] px-4 py-3 text-base text-white outline-none transition placeholder:text-slate-600 focus:border-[#c9a84c]/60 focus:ring-2 focus:ring-[#c9a84c]/10" placeholder="e.g. Acme Research" />
+            <span className="mt-1.5 block text-xs leading-5 text-slate-500">This names your private Lex workspace. You can use your own name if you are an individual developer.</span>
+          </label>}
+
+          {error && <div role="alert" className="rounded-xl border border-red-400/20 bg-red-400/[0.07] px-4 py-3 text-sm text-red-200">{error}</div>}
+          {notice && <div role="status" className="rounded-xl border border-emerald-400/20 bg-emerald-400/[0.07] px-4 py-3 text-sm leading-5 text-emerald-200">{notice}<p className="mt-2 text-xs text-emerald-100/60">After verifying your email, you will be returned to the API key workspace.</p></div>}
+
+          <div className="flex gap-3 pt-1">
+            <button type="button" onClick={onClose} className="min-h-11 flex-1 rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:text-white">Cancel</button>
+            <button type="submit" disabled={loading} className="min-h-11 flex-1 rounded-xl bg-[#d7b45a] px-4 py-3 text-sm font-semibold text-[#17140c] transition hover:bg-[#e8c96d] disabled:cursor-wait disabled:opacity-50">{loading ? 'Please wait…' : tab === 'login' ? 'Sign in' : 'Create workspace'}</button>
+          </div>
+          {tab === 'register' && <p className="text-center text-[11px] leading-5 text-slate-500">Email verification is required before you can sign in or generate credentials.</p>}
         </form>
-      </div>
+      </section>
     </div>
   );
 }

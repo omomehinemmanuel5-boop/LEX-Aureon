@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.MCP_OPERATOR_SECRET = 'trajectory-test-operator';
 
-const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute } = vi.hoisted(() => ({
+const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, getPlanForSession } = vi.hoisted(() => ({
   executeGovernedTool: vi.fn(),
   executeGovernedToolStructured: vi.fn(),
   executeGovernedTrajectoryAction: vi.fn(),
@@ -12,6 +12,27 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
     refresh: (...args: unknown[]) => readCanonicalGovernanceState(...args),
   })),
   dbExecute: vi.fn(),
+  getPlanForSession: vi.fn(async () => undefined),
+}));
+
+
+vi.mock('@/lib/agents/plan_approval', () => ({
+  createPlanDraft: vi.fn(async () => { throw new Error('Plan draft path is not exercised by this test.'); }),
+  verifyGitHubPlanPreconditions: vi.fn(async () => { throw new Error('Plan preflight path is not exercised by this test.'); }),
+  getPlan: vi.fn(async () => undefined),
+  markPlanAwaitingApproval: vi.fn(async () => {}),
+  beginPlanActivation: vi.fn(async () => {}),
+  createPlanActivationContext: vi.fn(() => ({ kind: 'plan_activation' })),
+  activatePlan: vi.fn(async () => { throw new Error('Plan activation path is not exercised by this test.'); }),
+  getPlanStatus: vi.fn(async () => ({ status: 'not_found' })),
+  getPlanForSession,
+  reservePlanStep: vi.fn(async () => { throw new Error('Plan reservation path is not exercised by this test.'); }),
+  finalizePlanStep: vi.fn(async () => false),
+  suspendPlan: vi.fn(async () => {}),
+  suspendPlanForManifestMismatch: vi.fn(async () => {}),
+  expirePlanActivation: vi.fn(async () => {}),
+  verifyPlanPostcondition: vi.fn(async () => false),
+  reconcilePlan: vi.fn(async () => ({ status: 'not_found' })),
 }));
 
 vi.mock('next/server', () => ({
@@ -113,6 +134,7 @@ vi.mock('@/lib/agents/trajectory_executor', async (importOriginal) => {
 // invoke the real toolFn it's given.
 import { declare_trajectory_plan, simulate_agent_plan } from '../lib/lex_crs_agent/tools';
 import { getTrajectoryState, clearTrajectoryState, setTrajectoryState } from '../lib/agents/trajectory_session_store';
+import { createTrajectoryState } from '../lib/agents/trajectory_governance';
 import { POST } from '../app/api/mcp/route';
 
 describe('simulation risk summary', () => {
@@ -177,6 +199,33 @@ describe('trajectory-aware MCP dispatch', () => {
       governance: { result: 'TRAJECTORY_RESULT', approved: true, decision: 'APPROVED', receiptId: 'test-receipt' },
       trajectory: { decision: 'allow', reason: 'trajectory_authorized', planId: state.plan.planId, sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep + 1, driftScore: state.driftScore, executionStatus: 'completed' },
     }));
+  });
+
+
+  it('uses the exact manifest-bound action id when routing an active durable plan step', async () => {
+    const plan = {
+      planId: 'plan-manifest-bound-action-id',
+      goal: 'Test exact action identity',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read' as const,
+      actions: [{
+        actionId: 'plan:manifest:write:0',
+        toolName: 'read_file',
+        declaredIntent: 'Read the approved file for inspection',
+        risk: 'read' as const,
+      }],
+    };
+    const state = createTrajectoryState(plan);
+    await setTrajectoryState(sessionId, state);
+    getPlanForSession.mockResolvedValueOnce({
+      status: 'ACTIVE',
+      trajectoryPlanId: plan.planId,
+    } as never);
+
+    await call('read_file', { path: 'README.md', session_id: sessionId });
+
+    expect(executeGovernedTrajectoryAction).toHaveBeenCalledTimes(1);
+    expect(executeGovernedTrajectoryAction.mock.calls[0]?.[1].actionId).toBe(plan.actions[0].actionId);
   });
 
   it('with no declared plan, dispatches through bare executeGovernedTool as before', async () => {
@@ -317,6 +366,51 @@ describe('trajectory-aware MCP dispatch', () => {
     expect(state).toBeDefined();
     expect(state!.currentStep).toBe(1);
     expect(state!.plan.actions).toHaveLength(2);
+  });
+
+  it('retires an expired trajectory before routing the next ordinary request', async () => {
+    await declare_trajectory_plan({
+      goal: 'Expired plan retirement',
+      authorized_scope: ['read_file'],
+      risk_ceiling: 'read',
+      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' }],
+      session_id: sessionId,
+    });
+    const expired = await getTrajectoryState(sessionId);
+    expect(expired).toBeDefined();
+    await setTrajectoryState(sessionId, { ...expired!, expiresAt: Date.now() - 1, inFlight: false });
+
+    await call('read_file', { path: 'README.md', session_id: sessionId });
+
+    expect(await getTrajectoryState(sessionId)).toBeUndefined();
+    expect(executeGovernedTrajectoryAction).not.toHaveBeenCalled();
+    expect(executeGovernedTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists an unknown external side-effect state as locked instead of clearing it', async () => {
+    await declare_trajectory_plan({
+      goal: 'Unknown write reconciliation',
+      authorized_scope: ['read_file'],
+      risk_ceiling: 'read',
+      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' }],
+      session_id: sessionId,
+    });
+
+    executeGovernedTrajectoryAction.mockImplementationOnce(async (state, action) => ({
+      state: { ...state, locked: true, inFlight: false, lockReason: 'external_side_effect_outcome_unknown' },
+      result: 'EXECUTION_STATUS=unknown; reconcile before retry',
+      action,
+      governance: { result: 'unknown', approved: true, decision: 'EXECUTION_STATUS_UNKNOWN', receiptId: null },
+      trajectory: { decision: 'paused', reason: 'external_side_effect_outcome_unknown', planId: state.plan.planId, sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep, driftScore: state.driftScore, executionStatus: 'unknown' },
+    }));
+
+    await call('read_file', { path: 'README.md', session_id: sessionId });
+
+    expect(await getTrajectoryState(sessionId)).toMatchObject({
+      currentStep: 0, completed: [], locked: true, inFlight: false,
+      lockReason: 'external_side_effect_outcome_unknown',
+    });
+    expect(executeGovernedTool).not.toHaveBeenCalled();
   });
 
   it('allows safe diagnostics through a locked plan without consuming or clearing it', async () => {

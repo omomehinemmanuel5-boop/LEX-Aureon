@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock('../lib/db', () => ({ getClient: () => ({ execute }) }));
 
-import { decideApprovalRequestByLink, getApprovalRequestForLink } from '../lib/approval_link';
+import { getApprovalRequestForLink } from '../lib/approval_link';
 
 const requestId = 'a'.repeat(22);
 const row = {
@@ -18,7 +18,7 @@ const row = {
   expires_at: 1_800_000_900_000,
 };
 
-describe('tenant-scoped bearer approval links', () => {
+describe('request lookup for authenticated owner approval', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     execute.mockResolvedValue({ rows: [row], rowsAffected: 1 });
@@ -35,32 +35,11 @@ describe('tenant-scoped bearer approval links', () => {
 
   it('rejects malformed identifiers without querying storage', async () => {
     expect(await getApprovalRequestForLink('../not-a-request')).toBeNull();
-    expect(await decideApprovalRequestByLink({ requestId: 'bad', decision: 'approved' })).toBe(false);
     expect(execute).not.toHaveBeenCalled();
   });
 
   it('marks expired pending requests as expired without authorizing them', async () => {
     const result = await getApprovalRequestForLink(requestId, row.expires_at);
     expect(result?.status).toBe('expired');
-  });
-
-  it('decides only tenant-bound, pending, unexpired requests in one conditional update', async () => {
-    expect(await decideApprovalRequestByLink({
-      requestId,
-      decision: 'approved',
-      nowMs: 1_800_000_100_000,
-    })).toBe(true);
-    const update = execute.mock.calls.find(([query]) =>
-      typeof query !== 'string' && query.sql.startsWith('UPDATE approval_requests'))?.[0] as { sql: string; args: unknown[] };
-    expect(update.sql).toContain('tenant_id IS NOT NULL');
-    expect(update.sql).toContain("status = 'pending'");
-    expect(update.sql).toContain('expires_at > ?');
-    expect(update.sql).toContain("decided_by = 'approval_link'");
-    expect(update.args).toEqual(['approved', 1_800_000_100_000, requestId, 1_800_000_100_000]);
-  });
-
-  it('fails closed when the conditional update affects no row', async () => {
-    execute.mockResolvedValue({ rows: [], rowsAffected: 0 });
-    expect(await decideApprovalRequestByLink({ requestId, decision: 'denied' })).toBe(false);
   });
 });

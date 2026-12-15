@@ -136,6 +136,7 @@ export async function clearTrajectoryState(sessionId: string): Promise<void> {
 export function isTrajectoryActive(state: TrajectoryState | undefined): state is TrajectoryState {
   if (!state) return false;
   if (state.locked || state.inFlight) return false;
+  if (state.expiresAt !== undefined && Date.now() >= state.expiresAt) return false;
   return state.currentStep < state.plan.actions.length;
 }
 

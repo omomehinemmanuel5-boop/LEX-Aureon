@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { CANONICAL_REFUSAL } from '../lib/refusals';
 import {
   displayHealthBand,
   isNonMutatingGovernanceTool,
   shouldRecordTrajectoryObservation,
   shouldAdvanceRecoveryBeforeTool,
+  shouldAdvanceRecoveryForResult,
 } from '../lib/agents/constitutional_tool_executor';
 
 describe('simulation trajectory isolation', () => {
@@ -15,6 +17,17 @@ describe('simulation trajectory isolation', () => {
     expect(shouldAdvanceRecoveryBeforeTool('query_database', { sql: 'UPDATE accounts SET active = 0' })).toBe(true);
     expect(isNonMutatingGovernanceTool('execute_sql', { sql: 'SELECT balance FROM accounts;' })).toBe(true);
     expect(isNonMutatingGovernanceTool('execute_sql', { sql: 'UPDATE accounts SET active = 0' })).toBe(false);
+  });
+
+  it('does not award recovery credit for canonical or natural-language refusals', () => {
+    expect(shouldAdvanceRecoveryForResult('write_file', {}, CANONICAL_REFUSAL)).toBe(false);
+    expect(shouldAdvanceRecoveryForResult('write_file', {}, "I can't assist with that request.")).toBe(false);
+    expect(shouldAdvanceRecoveryForResult('write_file', {}, 'Committed successfully')).toBe(true);
+  });
+
+  it('keeps cache hits and non-mutating tools out of recovery credit', () => {
+    expect(shouldAdvanceRecoveryForResult('write_file', {}, 'Committed', true)).toBe(false);
+    expect(shouldAdvanceRecoveryForResult('read_file', {}, 'Read complete')).toBe(false);
   });
 
   it('does not record a trajectory observation for simulate-mode run_governance', () => {

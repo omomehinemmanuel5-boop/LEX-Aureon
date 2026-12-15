@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHmac } from 'node:crypto';
 
 const { execute, batch } = vi.hoisted(() => ({ execute: vi.fn(), batch: vi.fn() }));
 vi.mock('../lib/db', () => ({ getClient: () => ({ execute, batch }) }));
@@ -8,8 +9,10 @@ import {
   ACCOUNT_SESSION_TTL_SECONDS,
   accountFromCookie,
   createAccountSessionCookie,
+  getVerifiedAccountByTenantId,
   hashAccountPassword,
   verifyAccountPassword,
+  verifyOAuthContinuation,
   type AccountUser,
 } from '../lib/auth_accounts';
 
@@ -32,6 +35,24 @@ describe('verified account credentials', () => {
   });
 
   afterEach(() => vi.unstubAllEnvs());
+
+  it('validates a signed OAuth continuation on its exact owned Vercel preview host', () => {
+    const continuation = 'https://lexaureonfrontendx-fix-oauth-emmanuel-s-projects-3e873a13.vercel.app/oauth/authorize?client_id=client&state=state';
+    const encoded = Buffer.from(continuation).toString('base64url');
+    const signature = createHmac('sha256', SESSION_SECRET)
+      .update(`oauth-continuation:${encoded}`)
+      .digest('base64url');
+    expect(verifyOAuthContinuation(encoded, signature)).toBe(continuation);
+  });
+
+  it('rejects signed continuations pointing to an untrusted host', () => {
+    const continuation = 'https://attacker.example/oauth/authorize?client_id=client';
+    const encoded = Buffer.from(continuation).toString('base64url');
+    const signature = createHmac('sha256', SESSION_SECRET)
+      .update(`oauth-continuation:${encoded}`)
+      .digest('base64url');
+    expect(verifyOAuthContinuation(encoded, signature)).toBeNull();
+  });
 
   it('stores only a salted scrypt digest and verifies passwords without plaintext storage', async () => {
     const digest = await hashAccountPassword('a-long-test-password');
@@ -68,5 +89,21 @@ describe('verified account credentials', () => {
     const cookie = createAccountSessionCookie(user, 1_000).split(';')[0];
     execute.mockResolvedValue({ rows: [] });
     await expect(accountFromCookie(cookie, 2_000)).resolves.toBeNull();
+  });
+
+  it('resolves a configured tenant only through a verified active account owner', async () => {
+    await expect(getVerifiedAccountByTenantId(user.tenantId)).resolves.toMatchObject({
+      id: user.id, email: user.email, tenantId: user.tenantId,
+    });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+      sql: expect.stringContaining("m.role = 'owner' AND m.status = 'active' AND t.status = 'active'"),
+      args: [user.tenantId],
+    }));
+  });
+
+  it('rejects malformed tenant identifiers without querying the account store', async () => {
+    execute.mockClear();
+    await expect(getVerifiedAccountByTenantId('not-a-user-tenant')).resolves.toBeNull();
+    expect(execute).not.toHaveBeenCalled();
   });
 });

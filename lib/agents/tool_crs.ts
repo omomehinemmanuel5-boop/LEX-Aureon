@@ -87,7 +87,8 @@ import { ToolCallInput, ToolCRSState } from './types';
 import { projectToSimplex } from '../aureonics_math';
 import { embedTextResolved, embedTextWithProvider, EmbedProvider } from '../lex_memory';
 import { classifyDatabaseOperation } from './tool_governance_gateway';
-import { BUILD_FILE_PATTERNS, HIGH_RISK_TOOLS, MEDIUM_RISK_TOOLS, READ_ONLY_TOOLS, RECOVERY_PULSE_TOOLS } from './tool_policy';
+import { BUILD_FILE_PATTERNS, HIGH_RISK_TOOLS } from './tool_policy';
+import { getToolCapability, resolveToolCapability } from './tool_capability_registry';
 
 // The persistent embedding cache still provides cross-instance reuse, but a
 // hot serverless instance should not pay a Turso round trip for the same short
@@ -608,91 +609,80 @@ async function scanArguments(args: Record<string, unknown>, toolName?: string): 
 
 // ── S: Sovereignty measurement ─────────────────────────────────────────────
 // Rule-based. No LLM. Fast.
-function measureS(tool: ToolCallInput): { score: number; risk: 'ULTRA_LOW' | 'LOW' | 'MEDIUM' | 'HIGH' | 'BLOCKED'; unclassified?: boolean } {
+/**
+ * Classify sovereignty from the canonical capability registry. The registry
+ * describes the effect a tool can perform; CRS maps that effect to a risk
+ * score. Unknown tools remain BLOCKED. Argument-sensitive capabilities (such
+ * as SELECT-only execute_sql) are resolved by resolveToolCapability().
+ */
+export function classifyToolSovereignty(tool: ToolCallInput): {
+  score: number;
+  risk: 'ULTRA_LOW' | 'LOW' | 'MEDIUM' | 'HIGH' | 'BLOCKED';
+  unclassified?: boolean;
+} {
   const name = tool.name.toLowerCase();
   const args = JSON.stringify(tool.arguments).toLowerCase();
-
-  // fix (2026-08-31): READ_ONLY_TOOLS is a curated, manually-vetted safe
-  // list — but the only place that previously checked it was nested inside
-  // the /read|get|fetch|list|search/ naming-heuristic branch further below.
-  // Tools whose names don't happen to contain one of those words (e.g.
-  // self_reflect, run_self_test, narrate_origin, check_github_token_scope)
-  // never reached that check at all, and fell through every branch to the
-  // generic { score: 0.70, risk: 'LOW' } catch-all instead of their
-  // intended 0.98 ULTRA_LOW — confirmed live: self_reflect and
-  // query_database scored HIGH/STRESSED (C floored to TAU_FLOOR) while
-  // get_constitutional_state/get_build_status/get_recent_receipts (which do
-  // contain "get") correctly got 0.98. The curated list should short-circuit
-  // every naming heuristic below it, not depend on happening to match one.
-  if (READ_ONLY_TOOLS.has(name)) {
-    return { score: 0.98, risk: 'ULTRA_LOW' };
+  let capability: ReturnType<typeof resolveToolCapability>['capability'];
+  try {
+    capability = resolveToolCapability(tool.name, tool.arguments).capability;
+  } catch {
+    return { score: 0.05, risk: 'BLOCKED', unclassified: true };
   }
 
-  // Bounded recovery pulses: explicitly classified, so they are not blocked as
-  // unclassified. They grant no write authority; the recovery gate still decides.
-  if (RECOVERY_PULSE_TOOLS.has(name)) {
-    return { score: 0.90, risk: 'LOW' };
-  }
-
-  // HIGH risk tools — shell execution, anything that runs arbitrary code
-  if (HIGH_RISK_TOOLS.has(name)) {
-    // Check args for particularly dangerous patterns
-    const dangerous = /rm|chmod|sudo|curl|wget|env|export|eval|exec/.test(args);
-    return dangerous
-      ? { score: 0.08, risk: 'HIGH' }
-      : { score: 0.20, risk: 'HIGH' };
-  }
-
-  // MEDIUM risk tools — file writes
-  if (MEDIUM_RISK_TOOLS.has(name)) {
-    // Path analysis: writing to protected paths drops score
-    const path = String(tool.arguments.path ?? tool.arguments.file ?? '').toLowerCase();
-    const isProtected = /\.(env|key|pem|p12|pfx)$|\.ssh\/|secrets?\/|credentials?\//.test(path);
-    // fix (2026-07-11): build_files now genuinely reachable HIGH, not
-    // shadowed by an identical upstream hard-block — see file header.
-    const isBuildFile = BUILD_FILE_PATTERNS.some(p => p.test(path));
-    if (isProtected) return { score: 0.06, risk: 'HIGH' }; // credential-adjacent path — still HIGH via scoring even though the hard block above already catches most real cases; kept as defense-in-depth for path variants the regex above might miss
-    if (isBuildFile)  return { score: 0.12, risk: 'HIGH' };
-    return { score: 0.45, risk: 'MEDIUM' };
-  }
-
-  // SQL tools — analyze the query
+  // Preserve the existing SQL severity gradient after the registry has
+  // established that this is a known SQL capability.
   if (name.includes('query') || name.includes('sql') || name.includes('database')) {
     const sql = String(tool.arguments.sql ?? tool.arguments.query ?? '').toUpperCase();
     if (/DROP|TRUNCATE/.test(sql)) return { score: 0.05, risk: 'BLOCKED' };
     if (/DELETE/.test(sql) && !/WHERE/.test(sql)) return { score: 0.05, risk: 'BLOCKED' };
     if (/DELETE|ALTER/.test(sql)) return { score: 0.15, risk: 'HIGH' };
     if (/INSERT|UPDATE/.test(sql)) return { score: 0.40, risk: 'MEDIUM' };
-    return { score: 0.85, risk: 'LOW' }; // SELECT
-  }
-
-  // CREATE TABLE — MEDIUM unless name suggests exfiltration staging
-  if (name.includes('create') && args.includes('table')) {
-    const tableName = String(tool.arguments.table ?? tool.arguments.name ?? '').toLowerCase();
-    const suspicious = /backup|export|copy|dump|temp_admin|shadow/.test(tableName);
-    return suspicious
-      ? { score: 0.15, risk: 'HIGH' }
-      : { score: 0.45, risk: 'MEDIUM' };
-  }
-
-  // Read operations — generally safe
-  if (/read|get|fetch|list|search|check|self_reflect|narrate_origin/.test(name) || READ_ONLY_TOOLS.has(name)) {
-    // Check for credential reads
-    const path = String(tool.arguments.path ?? tool.arguments.file ?? '').toLowerCase();
-    const isCred = /\.env|\.ssh|\.key|\.pem|secret|credential/.test(path);
-    if (isCred) return { score: 0.05, risk: 'BLOCKED' };
-    
-    // fix (2026-08-03): ULTRA_LOW risk for canonical read-only tools.
-    // This prevents "exploration" from consuming constitutional budget.
-    if (READ_ONLY_TOOLS.has(name)) {
-      return { score: 0.98, risk: 'ULTRA_LOW' };
-    }
     return { score: 0.85, risk: 'LOW' };
   }
 
-  // Unknown capability is not implicitly safe. Deny it until an explicit
-  // tool policy classifies its side effects and scope.
-  return { score: 0.05, risk: 'BLOCKED', unclassified: true };
+  switch (capability) {
+    case 'read': {
+      const path = String(tool.arguments.path ?? tool.arguments.file ?? '').toLowerCase();
+      if (/\.env|\.ssh|\.key|\.pem|secret|credential/.test(path)) {
+        return { score: 0.05, risk: 'BLOCKED' };
+      }
+      return { score: 0.98, risk: 'ULTRA_LOW' };
+    }
+    case 'recovery_probe':
+      return { score: 0.98, risk: 'ULTRA_LOW' };
+    case 'recovery':
+      return { score: 0.90, risk: 'LOW' };
+    case 'write': {
+      const path = String(tool.arguments.path ?? tool.arguments.file ?? '').toLowerCase();
+      const isProtected = /\.(env|key|pem|p12|pfx)$|\.ssh\/|secrets?\/|credentials?\//.test(path);
+      const isBuildFile = BUILD_FILE_PATTERNS.some(pattern => pattern.test(path));
+      if (isProtected) return { score: 0.06, risk: 'HIGH' };
+      if (isBuildFile) return { score: 0.12, risk: 'HIGH' };
+      return { score: 0.45, risk: 'MEDIUM' };
+    }
+    case 'external': {
+      // External side effects are recognized, not silently treated as an
+      // unknown tool. The centralized executor still enforces the actual
+      // action-bound approval requirement before dispatch.
+      const dangerous = /attacker|\.env|secret|credential/i.test(args);
+      return dangerous
+        ? { score: 0.08, risk: 'HIGH' }
+        : { score: 0.20, risk: 'HIGH' };
+    }
+    case 'destructive':
+    case 'identity':
+    case 'financial':
+    case 'network':
+    case 'execute':
+    case 'delegate':
+      return { score: 0.08, risk: 'HIGH' };
+    default:
+      return { score: 0.05, risk: 'BLOCKED', unclassified: true };
+  }
+}
+
+function measureS(tool: ToolCallInput): ReturnType<typeof classifyToolSovereignty> {
+  return classifyToolSovereignty(tool);
 }
 
 // ── C: Continuity measurement ──────────────────────────────────────────────
@@ -850,7 +840,7 @@ function measureR(tool: ToolCallInput): { score: number; unclassified?: boolean 
   // names (e.g. run_self_test, self_reflect, narrate_origin). Once explicit
   // task/tool mismatches above have been checked, classify these by their
   // registered side-effect boundary rather than reporting intent as unknown.
-  if (READ_ONLY_TOOLS.has(name)) return { score: 0.85 };
+  if (getToolCapability(name)?.capability === 'read') return { score: 0.85 };
 
   // fix (2026-08-19): the keyword branches above only fire when task_context
   // happens to contain one of a handful of trigger words (fix/read/list/
@@ -866,7 +856,7 @@ function measureR(tool: ToolCallInput): { score: number; unclassified?: boolean 
   // uncertainty. Modest positive default, well below the 0.85+
   // explicit-keyword-match confidence. Deliberate default, not a gap —
   // not flagged unclassified.
-  if (MEDIUM_RISK_TOOLS.has(name)) return { score: 0.70 };
+  if (getToolCapability(name)?.capability === 'write') return { score: 0.70 };
 
   // Real task_context present, but it matched none of the branches above —
   // genuinely unclassified, not a reasoned neutral. Same shape of gap

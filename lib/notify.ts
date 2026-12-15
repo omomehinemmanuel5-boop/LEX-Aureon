@@ -9,16 +9,14 @@
  * something only the account owner can obtain (a free-tier signup, e.g.
  * Resend.com or SendGrid, takes a few minutes and gives an API key instantly).
  *
- * Rather than fake an email that silently never sends, this function is an
- * explicit, logged no-op until RESEND_API_KEY (or another provider) is
- * configured. The issued key is ALWAYS also stored directly on the lead row
- * (see app/api/leads/route.ts), visible via the authenticated admin view, so
- * nothing is lost if email isn't wired up yet — it just requires the account
- * owner to manually copy/forward the key until this is connected.
+ * Rather than fake an email that silently never sends, this function returns
+ * an explicit delivery result when RESEND_API_KEY is unavailable or the
+ * provider rejects the message. The caller must retain the one-time plaintext
+ * key in memory and provide a secure fallback delivery path. The API-key
+ * record stores credential verification material, not the plaintext secret.
  *
- * TO ACTUALLY SEND EMAIL: sign up for a free Resend account, add
- * RESEND_API_KEY to Vercel env vars, and uncomment the fetch call below. No
- * other code changes needed — this is the one integration point.
+ * TO SEND EMAIL: configure RESEND_API_KEY in the deployment environment.
+ * The caller remains responsible for handling a failed delivery result.
  */
 
 import { logger } from './logger';
@@ -102,10 +100,10 @@ export async function sendKeyDeliveryEmail(params: KeyDeliveryEmail): Promise<{ 
   const resendKey = env.RESEND_API_KEY;
 
   if (!resendKey) {
-    logger.info('notify.key_delivery', 'email provider not configured — key stored on lead row only, needs manual delivery', {
+    logger.info('notify.key_delivery', 'email provider not configured — caller must complete secure manual delivery', {
       to: params.to, plan: params.plan,
     });
-    return { sent: false, reason: 'No email provider configured (RESEND_API_KEY unset) — key saved to leads table for manual delivery.' };
+    return { sent: false, reason: 'No email provider configured (RESEND_API_KEY unset) — the caller must securely deliver the one-time key.' };
   }
 
   try {
@@ -116,17 +114,17 @@ export async function sendKeyDeliveryEmail(params: KeyDeliveryEmail): Promise<{ 
         from: 'Lex Aureon <noreply@lexaureon.com>',
         to: params.to,
         subject: 'Your Lex Aureon Sovereign API Key',
-        text: `Your payment has been verified on-chain. Your Sovereign API key:\n\n${params.apiKey}\n\nPlan: ${params.plan} (${params.runsLimit} runs)\n\nStore this key safely — it won't be shown again. See https://www.lexaureon.com/api-docs for usage.`,
+        text: `Your payment has been manually verified. Your Sovereign API key:\n\n${params.apiKey}\n\nPlan: ${params.plan} (${params.runsLimit} runs)\n\nStore this key safely — it won't be shown again. See https://www.lexaureon.com/api-docs for usage.`,
       }),
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       logger.error('notify.key_delivery', 'Resend API error', { status: res.status, body: text.slice(0, 200) });
-      return { sent: false, reason: `Email provider error (HTTP ${res.status}) — key still saved to leads table.` };
+      return { sent: false, reason: `Email provider error (HTTP ${res.status}) — caller must securely deliver the one-time key.` };
     }
     return { sent: true, reason: 'Sent via Resend.' };
   } catch (e) {
     logger.error('notify.key_delivery', 'email send failed', { error: String(e).slice(0, 200) });
-    return { sent: false, reason: 'Email send failed — key still saved to leads table.' };
+    return { sent: false, reason: 'Email send failed — caller must securely deliver the one-time key.' };
   }
 }

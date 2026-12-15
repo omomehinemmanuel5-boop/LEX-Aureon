@@ -38,6 +38,7 @@ describe('trajectory governance', () => {
 
   it('advances only after outcome reconciliation', () => {
     const next = reconcileTrajectoryOutcome(createTrajectoryState(plan), {
+      dispatched: true,
       actionId: 'a1', success: true, actualEffect: 'README inspected',
     });
     expect(next.currentStep).toBe(1);
@@ -47,8 +48,21 @@ describe('trajectory governance', () => {
 
   it('locks on an unexpected outcome', () => {
     const next = reconcileTrajectoryOutcome(createTrajectoryState(plan), {
+      dispatched: true,
       actionId: 'unexpected', success: true, actualEffect: 'unexpected mutation',
     });
     expect(next.locked).toBe(true);
   });
+  it('releases a pre-dispatch denial without consuming the cursor or changing drift', () => {
+    const claimed = { ...createTrajectoryState(plan), inFlight: true, driftScore: 0.25 };
+    const next = reconcileTrajectoryOutcome(claimed, {
+      actionId: 'a1', dispatched: false, success: false, actualEffect: 'authorization denied before dispatch',
+    });
+    expect(next.currentStep).toBe(0);
+    expect(next.completed).toEqual([]);
+    expect(next.driftScore).toBe(0.25);
+    expect(next.locked).toBe(false);
+    expect(next.inFlight).toBe(false);
+  });
+
 });

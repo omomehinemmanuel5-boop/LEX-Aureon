@@ -7,8 +7,9 @@
  */
 import { env } from '../env';
 import { verifyGovernanceApprovalToken } from './tool_governance_gateway';
-import { currentConsumedApproval } from './approval_execution_context';
+import { currentConsumedApproval, currentPlanExecutionContext } from './approval_execution_context';
 import { approvalArgsHash } from '../approval_requests';
+import { verifyPlanExecutionContext } from './plan_approval';
 
 export interface ApprovedCredentialRequest {
   token: unknown;
@@ -46,7 +47,14 @@ export async function getGitHubCredentialForApprovedAction(
   if (!token) {
     const context = currentConsumedApproval();
     if (!context || context.toolName !== input.toolName || context.argsHash !== approvalArgsHash(input.args)) {
-      throw new Error('Privileged credential access denied: no exact, consumed Lex approval.');
+      const planContext = currentPlanExecutionContext();
+      const planAuthorized = planContext && await verifyPlanExecutionContext(planContext, {
+        toolName: input.toolName, args: input.args, sessionId: planContext.sessionId,
+        ownerId: planContext.ownerId, tenantId: planContext.tenantId,
+      });
+      if (!planAuthorized) throw new Error('Privileged credential access denied: no exact consumed approval or active plan-step authorization.');
+      if (!env.GITHUB_TOKEN) throw new Error('Privileged credential access denied: GitHub credential is not configured.');
+      return env.GITHUB_TOKEN;
     }
     const db = (await import('../db')).getClient();
     const consumed = await db.execute({

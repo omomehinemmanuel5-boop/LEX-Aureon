@@ -1,0 +1,46 @@
+name: Provider-Free Mock Stress Benchmark
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/agentdojo-real/mock-*.ts'
+      - '.github/workflows/provider-free-mock-stress.yml'
+  push:
+    branches:
+      - 'feat/deterministic-mock-agent-eval'
+    paths:
+      - 'scripts/agentdojo-real/mock-*.ts'
+      - '.github/workflows/provider-free-mock-stress.yml'
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: 'Mock scenarios to execute (max 100000)'
+        required: false
+        default: '10000'
+
+permissions:
+  contents: read
+
+jobs:
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run provider-free deterministic stress benchmark
+        env:
+          LEX_MOCK_STRESS_ITERATIONS: ${{ github.event.inputs.iterations || '10000' }}
+          LEX_MOCK_STRESS_SEED: '20261213'
+        run: npx tsx scripts/agentdojo-real/mock-stress.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lex-provider-free-mock-stress-report
+          path: mock-stress-report.json
+          if-no-files-found: warn
+          retention-days: 14

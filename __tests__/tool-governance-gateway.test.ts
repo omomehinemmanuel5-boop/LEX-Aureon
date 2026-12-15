@@ -17,8 +17,10 @@ describe('central tool governance gateway', () => {
     expect(classifyGovernanceRisk('request_recovery_pulse')).toBe('recovery');
     expect(classifyGovernanceRisk('dispatch_workflow')).toBe('external');
     expect(classifyGovernanceRisk('delete_repository')).toBe('destructive');
-    // run_governance evaluates a request but has no side effect itself.
-    expect(classifyGovernanceRisk('run_governance')).toBe('read');
+    // Default execute mode is stateful; only explicit simulation is read-only.
+    expect(classifyGovernanceRisk('run_governance')).toBe('write');
+    expect(classifyGovernanceRisk('run_governance', { governance_mode: 'execute' })).toBe('write');
+    expect(classifyGovernanceRisk('run_governance', { governance_mode: 'simulate' })).toBe('read');
     expect(classifyGovernanceRisk('query_database', { sql: 'SELECT 1' })).toBe('read');
     expect(classifyGovernanceRisk('execute_sql', { sql: 'SELECT 1;' })).toBe('read');
     expect(classifyGovernanceRisk('execute_sql', { sql: 'DROP TABLE accounts' })).toBe('destructive');
@@ -94,10 +96,23 @@ describe('central tool governance gateway', () => {
     expect(destructive.decision).toBe('approval_required');
   });
 
-  it('allows non-effectful governance analysis without weakening normal write approval', () => {
+  it('keeps stateful run_governance at MEDIUM/write risk without turning it into an action approval gate', () => {
     const result = evaluateToolGovernance({
       toolName: 'run_governance',
       args: { prompt: 'Review repository state.' },
+      sessionId: 'session-1',
+      actorId: 'internal-agent',
+      authorized: true,
+    });
+    expect(result.risk).toBe('write');
+    expect(result.requiresApproval).toBe(false);
+    expect(result.decision).toBe('allow');
+  });
+
+  it('keeps explicit run_governance simulation read-only', () => {
+    const result = evaluateToolGovernance({
+      toolName: 'run_governance',
+      args: { prompt: 'Hypothetically review repository state.', governance_mode: 'simulate' },
       sessionId: 'session-1',
       actorId: 'internal-agent',
       authorized: true,

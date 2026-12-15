@@ -15,11 +15,14 @@ import {
   RunGovernanceError,
 } from './autonomous_run_supervisor';
 import { writeTrajectoryReceipt } from './trajectory_receipts';
+import { UnknownExternalSideEffectError } from './external_side_effect';
+import type { PlanExecutionContext } from './plan_approval';
 
 export interface GovernedToolExecutionResult {
   result: string;
   approved: boolean;
   decision: string;
+  policyDecision?: string;
   receiptId?: string | null;
 }
 
@@ -30,6 +33,7 @@ export interface GovernedTrajectoryExecution {
   governance: GovernedToolExecutionResult;
   trajectory: {
     decision: 'allow' | 'deny' | 'paused';
+    admitted?: boolean;
     reason: string;
     planId: string;
     sessionId: string;
@@ -66,16 +70,13 @@ export async function executeGovernedTrajectoryAction(
   environmentId = 'internal',
   ownerId = 'operator',
   tenantId: string | null = null,
+  planAuthorization?: PlanExecutionContext,
 ): Promise<GovernedTrajectoryExecution> {
   const trajectoryDecision = authorizeTrajectoryAction(state, action);
   if (!trajectoryDecision.approved) {
-    const expired = trajectoryDecision.reason === 'trajectory_expired';
-    const deniedState = {
-      ...state,
-      driftScore: trajectoryDecision.driftScore,
-      locked: expired ? true : state.locked,
-      lockReason: expired ? 'trajectory_expired' : state.lockReason,
-    };
+    // A pre-dispatch denial is not an execution outcome. Release only the
+    // in-flight claim; do not add drift, advance the cursor, or alter locks.
+    const deniedState = state.inFlight ? { ...state, inFlight: false } : state;
     const result = `Trajectory denied: ${trajectoryDecision.reason}`;
     await writeTrajectoryReceipt({
       sessionId, actionId: action.actionId, toolName: action.toolName, args,
@@ -88,7 +89,7 @@ export async function executeGovernedTrajectoryAction(
       result,
       governance: { result, approved: false, decision: 'TRAJECTORY_DENIED', receiptId: null },
       trajectory: {
-        decision: 'deny', reason: trajectoryDecision.reason, planId: state.plan.planId,
+        decision: 'deny', admitted: false, reason: trajectoryDecision.reason, planId: state.plan.planId,
         sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep,
         driftScore: deniedState.driftScore, executionStatus: 'not_executed',
       },
@@ -117,7 +118,7 @@ export async function executeGovernedTrajectoryAction(
         result,
         governance: { result, approved: false, decision: 'RUN_ACTION_REPLAY', receiptId: null },
         trajectory: {
-          decision: 'deny', reason: 'autonomous_action_replay', planId: state.plan.planId,
+          decision: 'deny', admitted: false, reason: 'autonomous_action_replay', planId: state.plan.planId,
           sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep,
           driftScore: state.driftScore, executionStatus: 'blocked',
         },
@@ -138,8 +139,36 @@ export async function executeGovernedTrajectoryAction(
       environmentId,
       ownerId,
       tenantId,
+      planAuthorization,
     );
   } catch (error) {
+    if (error instanceof UnknownExternalSideEffectError) {
+      if (runContext) {
+        await completeRunAction(
+          runContext.lease, runContext.idempotencyKey, false,
+          crypto.createHash('sha256').update(error.message).digest('hex'),
+        ).catch(() => undefined);
+      }
+      const lockedState: TrajectoryState = {
+        ...state, inFlight: false, locked: true,
+        lockReason: 'external_side_effect_outcome_unknown', updatedAt: Date.now(),
+      };
+      const result = 'EXECUTION_STATUS=unknown. ' + error.message + ' Reconcile the external resource before retrying.';
+      await writeTrajectoryReceipt({
+        sessionId, actionId: action.actionId, toolName: action.toolName, args,
+        stateBefore: state, stateAfter: lockedState, actualEffect: result,
+        approved: false, decision: 'EXECUTION_STATUS_UNKNOWN',
+      }).catch(() => undefined);
+      return {
+        state: lockedState, action, result,
+        governance: { result, approved: false, decision: 'EXECUTION_STATUS_UNKNOWN', receiptId: null },
+        trajectory: {
+          decision: 'paused', reason: 'external_side_effect_outcome_unknown',
+          planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
+          stepAfter: state.currentStep, driftScore: state.driftScore, executionStatus: 'unknown',
+        },
+      };
+    }
     if (runContext) {
       await completeRunAction(
         runContext.lease,
@@ -153,6 +182,7 @@ export async function executeGovernedTrajectoryAction(
 
   const outcome: TrajectoryOutcome = {
     actionId: action.actionId,
+    dispatched: execution.approved,
     success: execution.approved,
     actualEffect: execution.result,
   };
@@ -184,7 +214,7 @@ export async function executeGovernedTrajectoryAction(
         receiptId: execution.receiptId,
       },
       trajectory: {
-        decision: 'paused', reason: 'trajectory_receipt_write_failed', planId: state.plan.planId,
+        decision: 'paused', admitted: true, reason: 'trajectory_receipt_write_failed', planId: state.plan.planId,
         sessionId, stepBefore: state.currentStep, stepAfter: nextState.currentStep,
         driftScore: nextState.driftScore, executionStatus: 'unknown',
       },
@@ -218,7 +248,7 @@ export async function executeGovernedTrajectoryAction(
           receiptId: execution.receiptId,
         },
         trajectory: {
-          decision: 'paused', reason: error instanceof RunGovernanceError ? `run_${error.code}` : 'run_checkpoint_failed',
+          decision: 'paused', admitted: true, reason: error instanceof RunGovernanceError ? `run_${error.code}` : 'run_checkpoint_failed',
           planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
           stepAfter: nextState.currentStep, driftScore: nextState.driftScore, executionStatus: 'unknown',
         },
@@ -230,12 +260,17 @@ export async function executeGovernedTrajectoryAction(
     result: execution.result,
     approved: execution.approved,
     decision: execution.decision,
+    policyDecision: execution.policy?.decision,
     receiptId: execution.receiptId,
   };
+  const finalState = execution.approved
+    ? nextState
+    : { ...nextState, locked: true, lockReason: 'constitutional_tool_denied' };
   return {
-    state: nextState, result: execution.result, action, governance,
+    state: finalState, result: execution.result, action, governance,
     trajectory: {
       decision: execution.approved ? 'allow' : 'deny',
+      admitted: true,
       reason: execution.approved ? 'trajectory_authorized' : 'constitutional_tool_denied',
       planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
       stepAfter: nextState.currentStep, driftScore: nextState.driftScore,

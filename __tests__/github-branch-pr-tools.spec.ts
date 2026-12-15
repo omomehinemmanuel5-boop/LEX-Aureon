@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 
 const {
   getGitHubCredentialForApprovedAction,
@@ -21,7 +22,7 @@ vi.mock('../lib/agents/canonical_governance_state', () => ({ readCanonicalGovern
 vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall, interceptToolCallDeferred: interceptToolCall, commitDeferredInterceptorDecision: async (d: { approved: boolean }) => d }));
 vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash }));
 
-import { write_file, create_branch, open_pr, TOOL_DEFINITIONS } from '../lib/lex_crs_agent/tools';
+import { write_file, write_file_with_evidence, create_branch, open_pr, TOOL_DEFINITIONS } from '../lib/lex_crs_agent/tools';
 import { patch_file, PATCH_FILE_DEFINITION } from '../lib/lex_crs_agent/tools/patch_file';
 import { validateTargetBranch } from '../lib/lex_crs_agent/tools/github_branch_validation';
 import { getToolCapability } from '../lib/agents/tool_capability_registry';
@@ -60,7 +61,7 @@ describe('validated GitHub branch and PR tools', () => {
     fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (method === 'PUT') return jsonResponse({ commit: { sha: 'commit-branch-test' } });
+      if (method === 'PUT') return jsonResponse({ commit: { sha: 'a'.repeat(40) }, content: { sha: 'b'.repeat(40) } });
       if (url.includes('/git/ref/heads/fix/exists')) return jsonResponse({ ref: 'refs/heads/fix/exists' });
       if (url.includes('/git/ref/heads/main')) return jsonResponse({ object: { sha: 'main-head-sha' } });
       if (url.endsWith('/git/refs') && method === 'POST') return jsonResponse({ ref: 'refs/heads/fix/new-branch' }, 201);
@@ -97,6 +98,129 @@ describe('validated GitHub branch and PR tools', () => {
     expect(validateTargetBranch('fix/has space')).toContain('spaces');
     expect(validateTargetBranch('fix/with' + String.fromCharCode(10) + 'newline')).toContain('control');
     expect(validateTargetBranch('fix/' + 'x'.repeat(97))).toContain('100 characters');
+  });
+
+  it('returns unknown instead of inviting a blind retry when the GitHub write request loses its response', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('', { status: 404 }));
+    fetchMock.mockImplementationOnce(async () => { throw new Error('connection reset after request'); });
+
+    const result = await write_file_with_evidence({
+      path: 'docs/uncertain-write.md',
+      content: 'uncertain',
+      message: 'test uncertain write',
+      branch: 'fix/uncertain-write',
+      expected_absent: true,
+    });
+
+    expect(result.status).toBe('unknown');
+    expect(result.displayText).toContain('reconciliation');
+  });
+
+  it('exposes full commit and blob SHAs through the typed governed write adapter', async () => {
+    const result = await write_file_with_evidence({
+      path: 'docs/typed-evidence.md',
+      content: 'typed evidence',
+      message: 'test typed write evidence',
+      branch: 'fix/typed-evidence',
+      expected_absent: true,
+    });
+
+    expect(result.status).toBe('committed');
+    expect(result.commitSha).toBe('a'.repeat(40));
+    expect(result.blobSha).toBe('b'.repeat(40));
+    expect(result.resultSha256).toBe(createHash('sha256').update('typed evidence', 'utf8').digest('hex'));
+    const putCall = fetchMock.mock.calls.find(call => (call[1] as RequestInit | undefined)?.method === 'PUT');
+    expect(JSON.parse(String((putCall?.[1] as RequestInit).body)).message).toBe('[Lex CRS Agent] test typed write evidence');
+    expect(result.path).toBe('docs/typed-evidence.md');
+  });
+
+  it('requires a confirmed 404 before creating a path expected to be absent', async () => {
+    fetchMock.mockImplementationOnce(async () => jsonResponse({ sha: 'c'.repeat(40) }));
+    const result = await write_file_with_evidence({
+      path: 'docs/create-existing.md',
+      content: 'must not overwrite',
+      message: 'reject existing path',
+      branch: 'fix/create-existing',
+      expected_absent: true,
+    });
+    expect(result.status).toBe('rejected');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
+  it.each([401, 403, 429, 500, 503])('fails closed on non-404 preflight status %i when no expected state is supplied', async status => {
+    fetchMock.mockImplementationOnce(async () => new Response('', { status }));
+    const result = await write_file_with_evidence({
+      path: 'docs/preflight-error.md',
+      content: 'must not write',
+      message: 'fail closed',
+      branch: 'fix/preflight-error',
+    });
+    expect(result.status).toBe('rejected');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
+  it('rejects incomplete or contradictory expected-state preconditions', async () => {
+    const invalidCases = [
+      { expected_sha: '' },
+      { expected_sha: 'c'.repeat(40), expected_absent: true },
+      { expected_absent: false },
+    ];
+    for (const precondition of invalidCases) {
+      fetchMock.mockClear();
+      const result = await write_file_with_evidence({
+        path: 'docs/invalid-precondition.md',
+        content: 'must not write',
+        message: 'reject invalid precondition',
+        branch: 'fix/invalid-precondition',
+        ...precondition,
+      });
+      expect(result.status).toBe('rejected');
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it('rejects a replacement when the expected existing path is missing', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('', { status: 404 }));
+    const result = await write_file_with_evidence({
+      path: 'docs/missing-replacement.md',
+      content: 'must not create',
+      message: 'reject missing replacement',
+      branch: 'fix/missing-replacement',
+      expected_sha: 'c'.repeat(40),
+    });
+    expect(result.status).toBe('rejected');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
+  it('rejects a replacement when the live blob SHA differs from the approved precondition', async () => {
+    fetchMock.mockImplementationOnce(async () => jsonResponse({ sha: 'c'.repeat(40) }));
+    const result = await write_file_with_evidence({
+      path: 'docs/precondition-mismatch.md',
+      content: 'replacement',
+      message: 'replace with stale SHA',
+      branch: 'fix/precondition-mismatch',
+      expected_sha: 'd'.repeat(40),
+    });
+    expect(result.status).toBe('rejected');
+    expect(fetchMock.mock.calls).toHaveLength(1);
+    expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
+  it('uses the exact verified live blob SHA for a replacement', async () => {
+    fetchMock.mockImplementationOnce(async () => jsonResponse({ sha: 'c'.repeat(40) }));
+    const result = await write_file_with_evidence({
+      path: 'docs/precondition-match.md',
+      content: 'replacement',
+      message: 'replace with exact SHA',
+      branch: 'fix/precondition-match',
+      expected_sha: 'c'.repeat(40),
+    });
+    expect(result.status).toBe('committed');
+    const putCall = fetchMock.mock.calls.find(call => (call[1] as RequestInit | undefined)?.method === 'PUT');
+    expect(JSON.parse(String((putCall?.[1] as RequestInit).body))).toMatchObject({ sha: 'c'.repeat(40) });
   });
 
   it('writes to the requested branch using the contents API branch field and branch-specific SHA lookup', async () => {

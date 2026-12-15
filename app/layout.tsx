@@ -5,6 +5,7 @@ import './globals.css';
 import { ToastProvider } from '@/components/Toast';
 import { ThemeProvider } from '@/lib/theme';
 import ConfigBanner from '@/components/ConfigBanner';
+import { AuthProvider } from '@/app/context/AuthContext';
 import { siteUrlForMetadata } from '@/lib/env';
 
 const SITE_URL = siteUrlForMetadata();
@@ -58,8 +59,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="antialiased min-h-screen flex flex-col overflow-x-hidden">
         <ThemeProvider>
           <ToastProvider>
-            <ConfigBanner />
-            {children}
+            <AuthProvider>
+              <ConfigBanner />
+              {children}
+            </AuthProvider>
           </ToastProvider>
         </ThemeProvider>
         <Analytics />

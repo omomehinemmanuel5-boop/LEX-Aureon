@@ -100,7 +100,22 @@
         args: [],
       },
       {
+        sql: `CREATE TABLE IF NOT EXISTS private_test_key_binding_audit (
+          event_id TEXT PRIMARY KEY,
+          key_id TEXT NOT NULL,
+          old_tenant_id TEXT NOT NULL,
+          new_tenant_id TEXT NOT NULL,
+          actor TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )`,
+        args: [],
+      },
+      {
         sql: 'CREATE INDEX IF NOT EXISTS idx_tenant_members_actor ON tenant_members(actor_id)',
+        args: [],
+      },
+      {
+        sql: 'CREATE INDEX IF NOT EXISTS idx_private_test_binding_audit_key ON private_test_key_binding_audit(key_id, created_at)',
         args: [],
       },
       {
