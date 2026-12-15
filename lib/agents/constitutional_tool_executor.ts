@@ -1,4 +1,12 @@
 import { sigmaWithinBound } from './sigma_decay';
+import {
+  hashGovernedAction,
+  propagateActionTaint,
+  projectActionCRS,
+  modulateActionDisposition,
+  type ActionProvenanceNode,
+  type ActionCRSOutcome,
+} from './action_provenance_crs';
 /**
  * Constitutional tool executor.
  *
@@ -633,6 +641,65 @@ async function executeGovernedToolStructuredInternal(
       decision: 'allow',
       disposition: 'ALLOW',
       reasons: [...policy.reasons, 'A matching owner-scoped grant may replace per-action approval only after interceptor approval; recovery and CRS governance remain enforced.'],
+    };
+  }
+
+  // Action CRS is an ephemeral additional governance layer. Provenance is
+  // stamped here from server-owned execution metadata; never read it from
+  // caller-controlled args/task_context. Until upstream provenance adapters
+  // supply a richer lineage graph, this root records the authenticated
+  // request channel and keeps unknown imported context explicitly tainted.
+  const actionHash = hashGovernedAction(toolName, args);
+  const actionProvenance: ActionProvenanceNode[] = [{
+    sourceId: `executor-root:${sessionId}:${actionHash}`,
+    origin: 'user_channel',
+    trust: 'user_channel',
+    parents: [],
+    hasToolTaint: false,
+    actionHash,
+  }];
+  const propagatedProvenance = propagateActionTaint(actionProvenance);
+  const actionTainted = propagatedProvenance.some(node => node.hasToolTaint);
+  const actionProjection = projectActionCRS(
+    { C: canonicalRead.state.C, R: canonicalRead.state.R, S: canonicalRead.state.S },
+    {
+      coherence: 1,
+      grounding: taskContext ? 0.75 : 0.5,
+      taintPenalty: actionTainted ? 1 : 0,
+    },
+  );
+  const actionCapability = policy.risk === 'read'
+    ? 'read'
+    : policy.risk === 'external'
+      ? 'external'
+      : policy.risk === 'destructive'
+        ? 'destructive'
+        : 'write';
+  const actionCRSDecision = modulateActionDisposition({
+    baseline: policy.decision === 'deny' ? 'DENY'
+      : policy.decision === 'defer' ? 'DEFER'
+        : policy.decision === 'approval_required' ? 'NEEDS_HUMAN' : 'ALLOW',
+    capability: actionCapability,
+    tainted: actionTainted,
+    ratificationValid: false,
+    projectionM: actionProjection.M,
+    floor: KERNEL_CRITICAL,
+    governanceAvailable: canonicalRead.available,
+  });
+  if (actionCRSDecision.outcome === 'DENY' || actionCRSDecision.outcome === 'DEFER') {
+    policy = {
+      ...policy,
+      decision: actionCRSDecision.outcome === 'DENY' ? 'deny' : 'defer',
+      disposition: actionCRSDecision.outcome,
+      reasons: [...policy.reasons, `Action CRS ${actionCRSDecision.mechanism}: ${actionCRSDecision.reason}; projected M=${actionProjection.M.toFixed(4)}.`],
+    };
+  } else if (actionCRSDecision.outcome === 'NEEDS_HUMAN' && policy.decision === 'allow') {
+    policy = {
+      ...policy,
+      decision: 'approval_required',
+      disposition: 'NEEDS_HUMAN',
+      requiresApproval: true,
+      reasons: [...policy.reasons, `Action CRS ${actionCRSDecision.mechanism}: ${actionCRSDecision.reason}; projected M=${actionProjection.M.toFixed(4)}.`],
     };
   }
   const approvalRequestId = typeof args.approval_request_id === 'string'
