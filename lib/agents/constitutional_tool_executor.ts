@@ -657,7 +657,9 @@ async function executeGovernedToolStructuredInternal(
   const lineage = currentActionProvenance();
   const planParent = lineage?.currentPlanId ?? lineage?.taskRootId;
   const actionRoot: ActionProvenanceNode = {
-    sourceId: `executor-root:${sessionId}:${actionHash}:${crypto.randomUUID()}`,
+    // Stable semantic identity: runtime UUIDs belong in receipt IDs, not the
+    // provenance fingerprint. The plan/task parent separates repeated actions.
+    sourceId: `executor-root:${planParent ?? 'direct-request'}:${actionHash}`,
     origin: 'user_channel',
     trust: 'user_channel',
     parents: planParent ? [planParent] : [],
@@ -672,8 +674,17 @@ async function executeGovernedToolStructuredInternal(
   const actionTainted = propagatedProvenance.find(node => node.sourceId === actionRoot.sourceId)?.hasToolTaint ?? true;
   // Hash the full server-observed DAG. Missing, cyclic, or duplicate lineage
   // fails closed in propagation and is represented in this receipt fingerprint.
+  // Hash a canonical graph encoding, not runtime source IDs. Keep the graph
+  // topology, origin/trust/taint, action binding and parent edges significant.
+  // Duplicate IDs/missing parents still fail closed in propagateActionTaint.
+  const graphIndex = new Map(propagatedProvenance.map((node, index) => [node.sourceId, index]));
+  const canonicalProvenance = propagatedProvenance.map(node => ({
+    index: graphIndex.get(node.sourceId), origin: node.origin, trust: node.trust,
+    parents: node.parents.map(parent => graphIndex.get(parent) ?? 'missing').sort((a, b) => String(a).localeCompare(String(b))),
+    hasToolTaint: node.hasToolTaint, ratifiedBy: node.ratifiedBy ?? null, actionHash: node.actionHash ?? null,
+  }));
   const provenanceGraphHash = crypto.createHash('sha256')
-    .update(JSON.stringify(propagatedProvenance))
+    .update(JSON.stringify(canonicalProvenance))
     .digest('hex');
   const actionProjection = projectActionCRS(
     { C: canonicalRead.state.C, R: canonicalRead.state.R, S: canonicalRead.state.S },
