@@ -33,6 +33,8 @@ export interface TrajectoryOutcome {
   /** False means authorization denied before the downstream handler was invoked. */
   dispatched: boolean;
   success: boolean;
+  /** A dispatched action may still have an unverified external outcome. */
+  executionStatus?: 'completed' | 'failed' | 'unknown';
   actualEffect: string;
   beforeHash?: string;
   afterHash?: string;
@@ -141,6 +143,19 @@ export function reconcileTrajectoryOutcome(
     // A pre-dispatch denial releases only the claim. It must not consume a step,
     // add drift, alter completed actions, or change an existing lock.
     return state.inFlight ? { ...state, inFlight: false } : state;
+  }
+
+  if (outcome.executionStatus === 'unknown') {
+    // Authorization and dispatch do not prove that the external resource
+    // changed. Preserve the cursor and completed set until resource-specific
+    // reconciliation proves the exact result; never invite a blind retry.
+    return {
+      ...state,
+      inFlight: false,
+      locked: true,
+      lockReason: state.lockReason ?? 'execution_outcome_unknown',
+      updatedAt: Date.now(),
+    };
   }
 
   const expected = state.plan.actions[state.currentStep];
