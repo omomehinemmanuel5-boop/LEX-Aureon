@@ -48,6 +48,8 @@ jobs:
       - run: npm ci
       - name: Initialize isolated evaluation database
         env:
+          # Used only to reject an evaluation URL that aliases the canonical DB; no auth token is mapped.
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
         run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
