@@ -286,7 +286,7 @@ export async function executeGovernedTrajectoryAction(
           : executionStatus === 'failed' ? 'action_failed_after_dispatch' : 'trajectory_authorized',
       planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
       stepAfter: nextState.currentStep, driftScore: nextState.driftScore,
-      executionStatus: !execution.approved ? 'blocked' : executionStatus,
+      executionStatus: !execution.approved || executionStatus === 'failed' ? 'blocked' : executionStatus,
     },
   };
 }
