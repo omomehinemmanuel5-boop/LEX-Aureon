@@ -43,17 +43,23 @@ export const ACTION_CRS_WEIGHT_VERSION = 'action-crs-v2-prefloor-floor-pressure'
 export const ACTION_CRS_WEIGHTS = Object.freeze({ alphaC: 0.12, alphaR: 0.12, alphaS: 0.20 });
 
 export function hashGovernedAction(toolName: string, args: Record<string, unknown>): string {
-  const canonical = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(canonical);
+  const reservedMetadata = new Set([
+    'approval_token', 'approval_id', 'approval_request_id',
+    'approval', 'approval_request', '__provenance', '__lex_provenance',
+  ]);
+  const canonical = (value: unknown, stripReservedMetadata = false): unknown => {
+    if (Array.isArray(value)) return value.map(item => canonical(item));
     if (value && typeof value === 'object') {
       return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-        .filter(([key]) => !['approval_token', 'approval_id', 'approval_request_id', 'approval', 'approval_request', '__provenance', '__lex_provenance'].includes(key))
+        .filter(([key]) => !stripReservedMetadata || !reservedMetadata.has(key))
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([key, item]) => [key, canonical(item)]));
     }
     return value;
   };
-  return crypto.createHash('sha256').update(JSON.stringify({ toolName, args: canonical(args) })).digest('hex');
+  // Reserved executor metadata exists only at the action-argument envelope.
+  // Nested keys are application data and must remain hash-significant.
+  return crypto.createHash('sha256').update(JSON.stringify({ toolName, args: canonical(args, true) })).digest('hex');
 }
 
 export function propagateActionTaint(nodes: ActionProvenanceNode[]): ActionProvenanceNode[] {
