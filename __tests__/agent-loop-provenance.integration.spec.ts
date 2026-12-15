@@ -34,4 +34,32 @@ describe('agent-loop executor provenance handoff', () => {
     expect(capture.seen?.graph.some(node => node.origin === 'model_plan' && node.sourceId.startsWith('agent-plan:run-lineage'))).toBe(true);
     expect(capture.seen?.currentPlanId).toMatch(/^agent-plan:run-lineage/);
   });
+
+  it('carries the first tool output into the next model plan across a multi-tool loop', async () => {
+    const seen: Array<ReturnType<typeof currentActionProvenance>> = [];
+    h.execute.mockImplementation(async () => {
+      seen.push(currentActionProvenance());
+      return { result: 'tool receipt', approved: true, decision: 'ALLOW', receiptId: 'r-multi' };
+    });
+    const toolCall = (id: string, query: string) => ({
+      id,
+      function: { name: 'echo', arguments: JSON.stringify({ query }) },
+    });
+    h.callLLM
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('call-1', 'first')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('call-2', 'second')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'done', tool_calls: [] });
+
+    await runAgentLoop('user task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-multi-lineage',
+    });
+
+    expect(seen).toHaveLength(2);
+    const secondContext = seen[1];
+    const output = secondContext?.graph.find(node => node.origin === 'tool_output');
+    const secondPlan = secondContext?.graph.find(node => node.sourceId === secondContext.currentPlanId);
+    expect(output).toBeDefined();
+    expect(secondPlan?.parents).toContain(output?.sourceId);
+    expect(secondPlan?.hasToolTaint).toBe(false); // raw label; the DAG join computes inherited taint.
+  });
 });
