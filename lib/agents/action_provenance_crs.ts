@@ -97,7 +97,7 @@ export function projectActionCRS(
   current: { C: number; R: number; S: number },
   signals: { coherence: number; grounding: number; taintPenalty: number },
   weights = ACTION_CRS_WEIGHTS,
-  floor = 0.05,
+  floor: number = 0.05,
 ): ActionCRSProjection {
   const delta = {
     C: weights.alphaC * (2 * clamp01(signals.coherence) - 1),
