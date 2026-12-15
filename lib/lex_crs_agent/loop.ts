@@ -279,7 +279,8 @@ async function runAgentLoopBody(
       const clipped = clipForContext(result);
       const resultStep: AgentStep = {
         type: 'tool_result',
-        content: result,
+        // Keep only the bounded representation in retained run history.
+        content: clipped.text,
         tool: toolName,
         ...(clipped.truncated ? { truncated: true } : {}),
       };

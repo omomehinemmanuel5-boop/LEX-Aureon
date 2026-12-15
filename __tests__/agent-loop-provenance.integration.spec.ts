@@ -65,6 +65,28 @@ describe('agent-loop executor provenance handoff', () => {
     expect(propagated.find(node => node.sourceId === secondPlan?.sourceId)?.hasToolTaint).toBe(true);
   });
 
+  it('retains only the bounded representation of oversized tool results', async () => {
+    h.execute.mockClear();
+    h.callLLM.mockClear();
+    h.execute.mockResolvedValue({
+      result: 'x'.repeat(20_000), approved: true, decision: 'ALLOW', receiptId: 'r-large',
+    });
+    h.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{ id: 'large-result', function: { name: 'echo', arguments: JSON.stringify({ query: 'large' }) } }],
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'done', tool_calls: [] });
+
+    const result = await runAgentLoop('bounded result task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-result-cap',
+    });
+    const toolResult = result.steps.find(step => step.type === 'tool_result');
+    expect(toolResult?.truncated).toBe(true);
+    expect(toolResult?.content.length).toBeLessThanOrEqual(12_000);
+    expect(toolResult?.content).toContain('characters omitted');
+  });
+
   it('stops before dispatching a tool call beyond the per-run provenance bound', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();
