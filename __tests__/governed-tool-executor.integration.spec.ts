@@ -3,6 +3,7 @@ import { createGovernanceApprovalToken } from '../lib/agents/tool_governance_gat
 import { approvalArgsHash } from '../lib/approval_requests';
 import { recoverySnapshotFingerprint } from '../lib/agents/recovery_canary_evidence';
 import { readCanonicalGovernanceState } from '../lib/agents/canonical_governance_state';
+import { withActionProvenance } from '../lib/agents/action_provenance_context';
 
 const { interceptToolCall, dbExecute } = vi.hoisted(() => ({
   interceptToolCall: vi.fn(),
@@ -88,6 +89,46 @@ describe('governed tool execution integration boundary', () => {
       return { rows: [], rowsAffected: 1 };
     });
     vi.stubEnv('LEX_APPROVAL_SIGNING_SECRET', 'integration-approval-secret');
+  });
+
+  it('persists CRS taint escalation evidence and blocks a consequential handler without exact approval', async () => {
+    const sessionId = 'crs-taint-write-session';
+    addPassingCanary(sessionId, { C: 1, R: 1, S: 1, nStable: 3, sigmaViol: 0, updatedAt: DEFAULT_UPDATED_AT });
+    const write = vi.fn(async () => 'WRITE_SHOULD_NOT_RUN');
+    const taskRootId = 'task:crs-taint-write';
+    const outputId = 'output:untrusted-tool-result';
+    const planId = 'plan:crs-tainted-write';
+    const context = {
+      taskRootId,
+      currentPlanId: planId,
+      graph: [
+        { sourceId: taskRootId, origin: 'user_channel' as const, trust: 'user_channel' as const, parents: [], hasToolTaint: false },
+        { sourceId: outputId, origin: 'tool_output' as const, trust: 'untrusted_external' as const, parents: [taskRootId], hasToolTaint: true },
+        { sourceId: planId, origin: 'model_plan' as const, trust: 'trusted_internal' as const, parents: [taskRootId, outputId], hasToolTaint: false },
+      ],
+    };
+
+    const result = await withActionProvenance(context, () => executeGovernedToolStructured(
+      'write_file',
+      { path: 'tainted.txt', content: 'untrusted-derived instruction' },
+      write,
+      sessionId,
+    ));
+
+    expect(write).not.toHaveBeenCalled();
+    expect(result.approved).toBe(false);
+    expect(result.disposition).toBe('NEEDS_HUMAN');
+    expect(result.policy?.requiresApproval).toBe(true);
+    const actionReceipt = dbExecute.mock.calls.find(([query]) => {
+      if (typeof query === 'string') return false;
+      const record = query as { sql?: string; args?: unknown[] };
+      return record.sql?.includes('INSERT INTO tool_receipts')
+        && record.args?.[5] === 'ACTION_CRS_NEEDS_HUMAN';
+    });
+    expect(actionReceipt).toBeDefined();
+    const receiptArgs = (actionReceipt?.[0] as { args?: unknown[] }).args;
+    expect(String(receiptArgs?.[11])).toContain('tainted=true');
+    expect(String(receiptArgs?.[11])).toContain('mechanism=taint');
   });
 
   it('derives capability-aware intent when task context is omitted', async () => {
