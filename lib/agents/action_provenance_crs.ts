@@ -44,7 +44,7 @@ export function hashGovernedAction(toolName: string, args: Record<string, unknow
     if (Array.isArray(value)) return value.map(canonical);
     if (value && typeof value === 'object') {
       return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-        .filter(([key]) => !['approval_token', 'approval_request_id', '__provenance'].includes(key))
+        .filter(([key]) => !['approval_token', 'approval_id', 'approval_request_id', 'approval', 'approval_request', '__provenance', '__lex_provenance'].includes(key))
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([key, item]) => [key, canonical(item)]));
     }
