@@ -11,7 +11,7 @@ vi.mock('../lib/agents/constitutional_tool_executor', () => ({
   executeGovernedToolStructured: h.execute,
 }));
 
-import { runAgentLoop } from '@/lib/lex_crs_agent/loop';
+import { MAX_AGENT_TOOL_CALLS, runAgentLoop } from '@/lib/lex_crs_agent/loop';
 import { currentActionProvenance } from '@/lib/agents/action_provenance_context';
 import { propagateActionTaint } from '@/lib/agents/action_provenance_crs';
 
@@ -63,5 +63,25 @@ describe('agent-loop executor provenance handoff', () => {
     expect(secondPlan?.parents).toContain(output?.sourceId);
     const propagated = propagateActionTaint(secondContext?.graph ?? []);
     expect(propagated.find(node => node.sourceId === secondPlan?.sourceId)?.hasToolTaint).toBe(true);
+  });
+
+  it('stops before dispatching a tool call beyond the per-run provenance bound', async () => {
+    h.execute.mockImplementation(async () => ({
+      result: 'bounded tool result', approved: true, decision: 'ALLOW', receiptId: 'r-bound',
+    }));
+    const toolCalls = Array.from({ length: MAX_AGENT_TOOL_CALLS + 1 }, (_, index) => ({
+      id: `call-${index + 1}`,
+      function: { name: 'echo', arguments: JSON.stringify({ query: `unique-${index + 1}` }) },
+    }));
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
+
+    const result = await runAgentLoop('bounded task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-tool-cap',
+    });
+
+    expect(h.execute).toHaveBeenCalledTimes(MAX_AGENT_TOOL_CALLS);
+    expect(result.governance).toHaveLength(MAX_AGENT_TOOL_CALLS);
+    expect(result.stop_reason).toBe('max_tool_calls');
+    expect(result.answer).toContain('no further tool was dispatched');
   });
 });

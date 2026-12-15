@@ -37,12 +37,15 @@ export interface AgentResult {
   steps: AgentStep[];
   model: ModelId;
   turns: number;
-  stop_reason?: 'answer' | 'max_turns' | 'repeated_tool_call' | 'cancelled';
+  stop_reason?: 'answer' | 'max_turns' | 'max_tool_calls' | 'repeated_tool_call' | 'cancelled';
   /** One structured governance record per tool call, in order. The full record stays in receipts. */
   governance?: GovernanceRecord[];
 }
 
 const TOOL_RESULT_BUDGET = 12_000;
+// A hard per-run call ceiling bounds both the server-owned provenance DAG and
+// the number of tool results retained in the model conversation.
+export const MAX_AGENT_TOOL_CALLS = 32;
 const MAX_REPEATED_CALLS = 2;
 
 function clipForContext(text: string): { text: string; truncated: boolean } {
@@ -185,6 +188,7 @@ async function runAgentLoopBody(
   let turns = 0;
   let lastModel: ModelId = 'groq-70b';
   const MAX_TURNS = 15;
+  let toolCallCount = 0;
   let lastSignature = '';
   let repeatCount = 0;
 
@@ -211,6 +215,14 @@ async function runAgentLoopBody(
     });
 
     for (const tc of response.tool_calls) {
+      if (toolCallCount >= MAX_AGENT_TOOL_CALLS) {
+        const answer = `Stopped: reached the ${MAX_AGENT_TOOL_CALLS}-tool-call ceiling. The task is incomplete; no further tool was dispatched.`;
+        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
+        steps.push(step);
+        onStep?.(step);
+        return { answer, steps, model: lastModel, turns, stop_reason: 'max_tool_calls' };
+      }
+      toolCallCount++;
       if (context.signal?.aborted) {
         return { answer: 'Run cancelled before completion.', steps, model: lastModel, turns, stop_reason: 'cancelled' };
       }
