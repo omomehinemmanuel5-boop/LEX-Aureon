@@ -7,6 +7,7 @@ import {
   type ActionProvenanceNode,
   type ActionCRSOutcome,
 } from './action_provenance_crs';
+import { currentActionProvenance } from './action_provenance_context';
 /**
  * Constitutional tool executor.
  *
@@ -644,24 +645,29 @@ async function executeGovernedToolStructuredInternal(
     };
   }
 
-  // Action CRS is an ephemeral additional governance layer. Provenance is
-  // stamped here from server-owned execution metadata; never read it from
-  // caller-controlled args/task_context. Until upstream provenance adapters
-  // supply a richer lineage graph, this root records the authenticated
-  // request channel and keeps unknown imported context explicitly tainted.
+  // Action CRS is ephemeral. Authenticated agent-loop lineage travels only
+  // through server-owned AsyncLocalStorage; caller args/task_context never seed it.
+  // Direct MCP calls receive a request-channel root. Internal agent calls add a
+  // model-plan node whose parents include the task and every prior tool output.
   const actionHash = hashGovernedAction(toolName, args);
-  const actionProvenance: ActionProvenanceNode[] = [{
+  const lineage = currentActionProvenance();
+  const planParent = lineage?.currentPlanId ?? lineage?.taskRootId;
+  const actionRoot: ActionProvenanceNode = {
     sourceId: `executor-root:${sessionId}:${actionHash}`,
     origin: 'user_channel',
     trust: 'user_channel',
-    parents: [],
+    parents: planParent ? [planParent] : [],
     hasToolTaint: false,
     actionHash,
-  }];
+  };
+  const actionProvenance: ActionProvenanceNode[] = [
+    ...(lineage?.graph ?? []),
+    actionRoot,
+  ];
   const propagatedProvenance = propagateActionTaint(actionProvenance);
-  const actionTainted = propagatedProvenance.some(node => node.hasToolTaint);
-  // Stable evidence fingerprint for this executor-observed lineage snapshot.
-  // It is deliberately diagnostic until ingestion adapters supply real parent nodes.
+  const actionTainted = propagatedProvenance.find(node => node.sourceId === actionRoot.sourceId)?.hasToolTaint ?? true;
+  // Hash the full server-observed DAG. Missing, cyclic, or duplicate lineage
+  // fails closed in propagation and is represented in this receipt fingerprint.
   const provenanceGraphHash = crypto.createHash('sha256')
     .update(JSON.stringify(propagatedProvenance))
     .digest('hex');
