@@ -358,10 +358,12 @@ export interface GovernedToolExecution {
   risk?: string;
   policy?: GovernancePolicyDecision;
   verification?: PostActionVerification;
-  disposition?: GovernanceDisposition;
+  disposition: GovernanceDisposition;
 }
 
-export async function executeGovernedToolStructured(
+type GovernedToolExecutionInternal = Omit<GovernedToolExecution, 'disposition'>;
+
+async function executeGovernedToolStructuredInternal(
   toolName: string,
   args: Record<string, unknown>,
   toolFn: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>,
@@ -373,7 +375,7 @@ export async function executeGovernedToolStructured(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
-): Promise<GovernedToolExecution> {
+): Promise<GovernedToolExecutionInternal> {
   // Internal grant metadata is injected only by the authenticated MCP route after a read-only match.
   // Strip it before hashing arguments, classification, or invoking any tool adapter.
   const scopedGrantId = typeof args.__scoped_grant_id === 'string' ? args.__scoped_grant_id : undefined;
@@ -623,12 +625,13 @@ export async function executeGovernedToolStructured(
     approvalToken: args.approval_token,
   });
   if (planAuthorizationValid && policy.decision === 'approval_required') {
-    policy = { ...policy, decision: 'allow', reasons: [...policy.reasons, 'The exact bounded plan authorization satisfies only the human approval requirement; constitutional and recovery gates remain active.'] };
+    policy = { ...policy, decision: 'allow', disposition: 'ALLOW', reasons: [...policy.reasons, 'The exact bounded plan authorization satisfies only the human approval requirement; constitutional and recovery gates remain active.'] };
   }
   if (hasScopedGrantMatch && policy.decision === 'approval_required') {
     policy = {
       ...policy,
       decision: 'allow',
+      disposition: 'ALLOW',
       reasons: [...policy.reasons, 'A matching owner-scoped grant may replace per-action approval only after interceptor approval; recovery and CRS governance remain enforced.'],
     };
   }
@@ -639,6 +642,7 @@ export async function executeGovernedToolStructured(
     policy = {
       ...policy,
       decision: 'deny',
+      disposition: 'DENY',
       reasons: ['approval_request_id is valid only for an approval-gated action and cannot be combined with approval_token.'],
     };
   }
@@ -829,6 +833,7 @@ export async function executeGovernedToolStructured(
       policy = {
         ...policy,
         decision: 'allow',
+        disposition: 'ALLOW',
         approvalId: approvalRequestId,
         reasons: [...policy.reasons, 'Operator approval request was consumed exactly once for this exact action.'],
       };
@@ -1180,6 +1185,41 @@ export async function executeGovernedToolStructured(
     verification,
     disposition: policy.disposition,
   };
+}
+
+function normalizedGovernanceDisposition(result: GovernedToolExecutionInternal): GovernanceDisposition {
+  if (result.policy) return result.policy.disposition;
+  if (result.approved) return 'ALLOW';
+  if (result.decision === 'SCOPED_GRANT_FALLBACK_APPROVAL'
+    || result.decision === 'APPROVAL_REQUIRED') return 'NEEDS_HUMAN';
+  if (result.decision === 'DENIED_LOCKED'
+    || result.decision === 'EXECUTION_CANCELLED_BEFORE_START') return 'DEFER';
+  return 'DENY';
+}
+
+/**
+ * Single normalized decision boundary for every executor exit path. The
+ * underlying authorization result, recovery gate, and handler result remain
+ * separate evidence; this disposition is their stable caller-facing outcome.
+ */
+export async function executeGovernedToolStructured(
+  toolName: string,
+  args: Record<string, unknown>,
+  toolFn: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>,
+  sessionId: string,
+  taskContext?: string,
+  actorId = 'internal-agent',
+  signal?: AbortSignal,
+  environmentId = 'internal',
+  ownerId = 'operator',
+  tenantId: string | null = null,
+  planAuthorization?: PlanExecutionContext | PlanActivationContext,
+): Promise<GovernedToolExecution> {
+  const result = await executeGovernedToolStructuredInternal(
+    toolName, args, toolFn, sessionId, taskContext, actorId, signal,
+    environmentId, ownerId, tenantId, planAuthorization,
+  );
+  return { ...result, disposition: normalizedGovernanceDisposition(result) };
 }
 
 /** Backward-compatible string API for existing callers. */
