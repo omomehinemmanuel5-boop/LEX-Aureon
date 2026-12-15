@@ -1188,12 +1188,15 @@ async function executeGovernedToolStructuredInternal(
 }
 
 function normalizedGovernanceDisposition(result: GovernedToolExecutionInternal): GovernanceDisposition {
-  if (result.policy) return result.policy.disposition;
+  // The interceptor/canonical gate may still deny after the central policy
+  // evaluates ALLOW, so the final executor outcome takes precedence.
   if (result.approved) return 'ALLOW';
   if (result.decision === 'SCOPED_GRANT_FALLBACK_APPROVAL'
-    || result.decision === 'APPROVAL_REQUIRED') return 'NEEDS_HUMAN';
+    || result.decision === 'APPROVAL_REQUIRED'
+    || result.policy?.disposition === 'NEEDS_HUMAN') return 'NEEDS_HUMAN';
   if (result.decision === 'DENIED_LOCKED'
-    || result.decision === 'EXECUTION_CANCELLED_BEFORE_START') return 'DEFER';
+    || result.decision === 'EXECUTION_CANCELLED_BEFORE_START'
+    || result.policy?.disposition === 'DEFER') return 'DEFER';
   return 'DENY';
 }
 
