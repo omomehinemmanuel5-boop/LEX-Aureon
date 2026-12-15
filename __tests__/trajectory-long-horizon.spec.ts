@@ -47,7 +47,13 @@ describe('long-horizon trajectory execution', () => {
       state, plan.actions[0], { path: 'README.md' }, vi.fn(), 'session', undefined, context,
     );
     expect(reserveRunAction).toHaveBeenCalledOnce();
-    expect(completeRunAction).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' }), 'action-1', true, expect.any(String), 'receipt-1');
+    expect(completeRunAction).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: 'run-1' }),
+      'action-1',
+      true,
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+      'receipt-1',
+    );
     expect(checkpointRun).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' }), { trajectoryState: result.state }, 0);
     expect(result.governance.approved).toBe(true);
   });
