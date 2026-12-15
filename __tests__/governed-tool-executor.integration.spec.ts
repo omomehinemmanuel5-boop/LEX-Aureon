@@ -128,7 +128,8 @@ describe('governed tool execution integration boundary', () => {
     expect(actionReceipt).toBeDefined();
     const receiptArgs = (actionReceipt?.[0] as { args?: unknown[] }).args;
     expect(String(receiptArgs?.[11])).toContain('tainted=true');
-    expect(String(receiptArgs?.[11])).toContain('mechanism=taint');
+    expect(String(receiptArgs?.[11])).toContain('mechanism=baseline_policy');
+    expect(String(receiptArgs?.[11])).toContain('outcome=NEEDS_HUMAN');
   });
 
   it('derives capability-aware intent when task context is omitted', async () => {
