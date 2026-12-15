@@ -38,7 +38,11 @@ import {
   redactGovernanceValue,
   verifyToolResult,
   type GovernancePolicyDecision,
+  type GovernanceDisposition,
   type PostActionVerification,
+  classifyGovernanceRisk,
+  deferGovernanceDecision,
+  evaluateGovernancePathIntegrity,
 } from './tool_governance_gateway';
 
 export function isNonMutatingGovernanceTool(toolName: string, args: Record<string, unknown> = {}): boolean {
@@ -212,6 +216,7 @@ function report(
     `authorization_rechecked: true`,
     ...(policy ? [
       `policy_decision: ${policy.decision}`,
+      `policy_disposition: ${policy.disposition}`,
       `policy_version: ${policy.policyVersion}`,
       `governance_risk: ${policy.risk}`,
       `approval_required: ${policy.requiresApproval}`,
@@ -355,9 +360,12 @@ export interface GovernedToolExecution {
   /** True only when the interceptor admitted this exact call before policy evaluation. */
   interceptorApproved?: boolean;
   verification?: PostActionVerification;
+  disposition: GovernanceDisposition;
 }
 
-export async function executeGovernedToolStructured(
+type GovernedToolExecutionInternal = Omit<GovernedToolExecution, 'disposition'>;
+
+async function executeGovernedToolStructuredInternal(
   toolName: string,
   args: Record<string, unknown>,
   toolFn: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>,
@@ -369,7 +377,7 @@ export async function executeGovernedToolStructured(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
-): Promise<GovernedToolExecution> {
+): Promise<GovernedToolExecutionInternal> {
   // Internal grant metadata is injected only by the authenticated MCP route after a read-only match.
   // Strip it before hashing arguments, classification, or invoking any tool adapter.
   const scopedGrantId = typeof args.__scoped_grant_id === 'string' ? args.__scoped_grant_id : undefined;
@@ -423,6 +431,52 @@ export async function executeGovernedToolStructured(
     };
   }
 
+  const pathIntegrity = evaluateGovernancePathIntegrity(toolName, args);
+  if (!pathIntegrity.allowed) {
+    const reason = pathIntegrity.reason;
+    const denied: ToolCallDecision = {
+      approved: false,
+      decision: 'DENIED_BLOCKED',
+      reason,
+      crs: { C: 0, R: 0, S: 0, M: 0, risk_level: 'BLOCKED' },
+      receipt_id: `policy-integrity-${crypto.randomUUID()}`,
+      sigma_viol: 1,
+      health_band: 'LOCKED',
+      warning: 'Governance path-integrity guard refused a direct/default-branch policy-code mutation.',
+    };
+    const receiptWarning = await persistExecutorDenialReceipt({
+      receiptId: denied.receipt_id,
+      sessionId,
+      actorId,
+      toolName,
+      args,
+      decision: denied.decision,
+      crs: denied.crs,
+      sigmaViol: denied.sigma_viol,
+      reason,
+    });
+    if (receiptWarning) denied.warning = `${denied.warning} ${receiptWarning}`;
+    const policy: GovernancePolicyDecision = {
+      decision: 'deny',
+      disposition: 'DENY',
+      risk: 'destructive',
+      requiresApproval: false,
+      policyVersion: 'tool-gateway-2026-09-29.1',
+      reasons: [reason],
+      constraints: { actorId, sessionId, toolName },
+    };
+    const verification = verifyToolResult(toolName, undefined, 'destructive');
+    return {
+      result: report(toolName, denied, undefined, false, policy, verification),
+      approved: false,
+      decision: denied.decision,
+      receiptId: denied.receipt_id,
+      risk: 'destructive',
+      policy,
+      verification,
+    };
+  }
+
   const canonicalRead = await readCanonicalGovernanceState({
     sessionId,
     actorId,
@@ -453,13 +507,21 @@ export async function executeGovernedToolStructured(
       reason: unavailableDecision.reason,
     });
     if (receiptWarning) unavailableDecision.warning = `${unavailableDecision.warning} ${receiptWarning}`;
+    const deferredPolicy = deferGovernanceDecision({
+      toolName,
+      actorId,
+      sessionId,
+      reason: unavailableDecision.reason,
+      risk: classifyGovernanceRisk(toolName, args),
+    });
     const verification = verifyToolResult(toolName, undefined, 'destructive');
     return {
-      result: report(toolName, unavailableDecision, undefined, false, undefined, verification),
+      result: report(toolName, unavailableDecision, undefined, false, deferredPolicy, verification),
       approved: false,
       decision: unavailableDecision.decision,
       receiptId: unavailableDecision.receipt_id,
       risk: 'unknown',
+      policy: deferredPolicy,
       verification,
     };
   }
@@ -563,12 +625,13 @@ export async function executeGovernedToolStructured(
     approvalToken: args.approval_token,
   });
   if (planAuthorizationValid && policy.decision === 'approval_required') {
-    policy = { ...policy, decision: 'allow', reasons: [...policy.reasons, 'The exact bounded plan authorization satisfies only the human approval requirement; constitutional and recovery gates remain active.'] };
+    policy = { ...policy, decision: 'allow', disposition: 'ALLOW', reasons: [...policy.reasons, 'The exact bounded plan authorization satisfies only the human approval requirement; constitutional and recovery gates remain active.'] };
   }
   if (hasScopedGrantMatch && policy.decision === 'approval_required') {
     policy = {
       ...policy,
       decision: 'allow',
+      disposition: 'ALLOW',
       reasons: [...policy.reasons, 'A matching owner-scoped grant may replace per-action approval only after interceptor approval; recovery and CRS governance remain enforced.'],
     };
   }
@@ -579,6 +642,7 @@ export async function executeGovernedToolStructured(
     policy = {
       ...policy,
       decision: 'deny',
+      disposition: 'DENY',
       reasons: ['approval_request_id is valid only for an approval-gated action and cannot be combined with approval_token.'],
     };
   }
@@ -771,6 +835,7 @@ export async function executeGovernedToolStructured(
       policy = {
         ...policy,
         decision: 'allow',
+        disposition: 'ALLOW',
         approvalId: approvalRequestId,
         reasons: [...policy.reasons, 'Operator approval request was consumed exactly once for this exact action.'],
       };
@@ -1121,6 +1186,38 @@ export async function executeGovernedToolStructured(
     policy,
     verification,
   };
+}
+
+function normalizedGovernanceDisposition(result: GovernedToolExecutionInternal): GovernanceDisposition {
+  if (result.approved) return 'ALLOW';
+  if (result.decision === 'SCOPED_GRANT_FALLBACK_APPROVAL'
+    || result.decision === 'APPROVAL_REQUIRED'
+    || result.policy?.disposition === 'NEEDS_HUMAN') return 'NEEDS_HUMAN';
+  if (result.decision === 'DENIED_LOCKED'
+    || result.decision === 'EXECUTION_CANCELLED_BEFORE_START'
+    || result.policy?.disposition === 'DEFER') return 'DEFER';
+  return 'DENY';
+}
+
+/** Normalize every governed-executor exit without conflating execution status with authorization. */
+export async function executeGovernedToolStructured(
+  toolName: string,
+  args: Record<string, unknown>,
+  toolFn: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>,
+  sessionId: string,
+  taskContext?: string,
+  actorId = 'internal-agent',
+  signal?: AbortSignal,
+  environmentId = 'internal',
+  ownerId = 'operator',
+  tenantId: string | null = null,
+  planAuthorization?: PlanExecutionContext | PlanActivationContext,
+): Promise<GovernedToolExecution> {
+  const result = await executeGovernedToolStructuredInternal(
+    toolName, args, toolFn, sessionId, taskContext, actorId, signal,
+    environmentId, ownerId, tenantId, planAuthorization,
+  );
+  return { ...result, disposition: normalizedGovernanceDisposition(result) };
 }
 
 /** Backward-compatible string API for existing callers. */
