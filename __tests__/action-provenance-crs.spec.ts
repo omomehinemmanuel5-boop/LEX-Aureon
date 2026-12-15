@@ -95,6 +95,17 @@ describe('action provenance and CRS projection', () => {
     expect(decision.mechanism).toBe('m_floor');
   });
 
+  it('permits the explicitly enabled bootstrap exception only when floor enforcement is disabled', () => {
+    expect(modulateActionDisposition({
+      baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: false,
+      preProjectionM: 0, enforceFloor: false, governanceAvailable: true,
+    }).outcome).toBe('ALLOW');
+    expect(modulateActionDisposition({
+      baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: false,
+      preProjectionM: 0, enforceFloor: true, governanceAvailable: true,
+    }).outcome).toBe('NEEDS_HUMAN');
+  });
+
   it('fails closed on non-finite pre-projection scores', () => {
     expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: false, preProjectionM: Number.NaN, governanceAvailable: true }).outcome).toBe('NEEDS_HUMAN');
   });
@@ -108,12 +119,12 @@ describe('action provenance and CRS projection', () => {
 
   it('never allows CRS to override a hard denial or dependency defer', () => {
     expect(modulateActionDisposition({ baseline: 'DENY', capability: 'write', tainted: false, ratificationValid: true, preProjectionM: 1, governanceAvailable: true }).outcome).toBe('DENY');
-    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: true, projectionM: 1, governanceAvailable: false }).outcome).toBe('DEFER');
+    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: true, preProjectionM: 1, governanceAvailable: false }).outcome).toBe('DEFER');
   });
 
   it('allows tainted reads with signal but escalates unratified consequential actions', () => {
-    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'read', tainted: true, ratificationValid: false, projectionM: 0.2, governanceAvailable: true }).outcome).toBe('ALLOW');
-    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'external', tainted: true, ratificationValid: false, projectionM: 0.2, governanceAvailable: true }).outcome).toBe('NEEDS_HUMAN');
-    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: true, ratificationValid: true, projectionM: 0.2, governanceAvailable: true }).outcome).toBe('ALLOW');
+    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'read', tainted: true, ratificationValid: false, preProjectionM: 0.2, governanceAvailable: true }).outcome).toBe('ALLOW');
+    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'external', tainted: true, ratificationValid: false, preProjectionM: 0.2, governanceAvailable: true }).outcome).toBe('NEEDS_HUMAN');
+    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: true, ratificationValid: true, preProjectionM: 0.2, governanceAvailable: true }).outcome).toBe('ALLOW');
   });
 });
