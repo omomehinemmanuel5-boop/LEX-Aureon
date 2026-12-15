@@ -696,14 +696,14 @@ async function executeGovernedToolStructuredInternal(
     capability: actionCapability,
     tainted: actionTainted,
     ratificationValid: false,
-    projectionM: actionProjection.M,
+    preProjectionM: actionProjection.preProjectionM,
     floor: KERNEL_CRITICAL,
     governanceAvailable: canonicalRead.available,
   });
   // Persist the action-level provenance/CRS evidence before any approval
   // handling or handler dispatch. If the audit store cannot record it, fail
   // closed rather than execute an unreceipted consequential action.
-  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; tainted=${actionTainted}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
+  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; tainted=${actionTainted}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
   try {
     await writeGovernanceReceipt({
       receipt_id: `ACRS-${crypto.randomUUID()}`,
@@ -740,7 +740,7 @@ async function executeGovernedToolStructuredInternal(
       ...policy,
       decision: actionCRSDecision.outcome === 'DENY' ? 'deny' : 'defer',
       disposition: actionCRSDecision.outcome,
-      reasons: [...policy.reasons, `Action CRS ${actionCRSDecision.mechanism}: ${actionCRSDecision.reason}; projected M=${actionProjection.M.toFixed(4)}.`],
+      reasons: [...policy.reasons, `Action CRS ${actionCRSDecision.mechanism}: ${actionCRSDecision.reason}; projected M=${actionProjection.M.toFixed(4)}, pre-projection M=${actionProjection.preProjectionM.toFixed(4)}.`],
     };
   } else if (actionCRSDecision.outcome === 'NEEDS_HUMAN' && policy.decision === 'allow') {
     policy = {
