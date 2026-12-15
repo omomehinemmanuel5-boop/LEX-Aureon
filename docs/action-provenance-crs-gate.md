@@ -1,7 +1,7 @@
 # CRS Action Provenance Gate — Implementation Plan
 
 ## Status
-Deterministic reference module plus an initial executor hook. This is not yet full ingestion-to-receipt provenance integration, and does not claim planner control or formal noninterference.
+Live internal agent-loop lineage is transported through server-owned AsyncLocalStorage into the constitutional executor. Tool outputs are stamped untrusted and inherited by later model-plan nodes; the executor appends the action root, propagates taint, and emits the full observed DAG hash plus action CRS evidence. Direct MCP calls remain bounded to their authenticated request root because Lex does not own an upstream external planner's hidden context. This is an end-to-end Lex agent-loop integration, not universal planner control or formal noninterference.
 
 ## Boundary and principles
 The MCP/executor boundary observes proposed actions, but Lex does not own every upstream planner. It can enforce provenance and policy on the action it receives, not prove what the planner considered internally.
@@ -9,10 +9,10 @@ The MCP/executor boundary observes proposed actions, but Lex does not own every 
 Structural authorization remains first: authenticated owner/tenant/session, registered capability, trajectory integrity, hard policy invariants, exact approval, and unknown-side-effect reconciliation. A CRS score cannot override these controls.
 
 ## Proposed pipeline
-1. Stamp provenance at trusted ingestion boundaries. Tool names alone are not trust labels: per-tool defaults and document/source metadata must distinguish trusted internal content from external or user-pasted content.
-2. Build a dependency DAG for instruction/tool-output/plan sources. Taint propagates by worst-case join across parents and derived content; it never clears by turn count or summarization.
-3. Preserve taint as provenance fact. Exact-action ratification is a scoped authorization exception, not deletion of source history. Bind principal, owner, tenant, session, action hash, expiry, and single-use consumption.
-4. The executor computes an ephemeral action projection from canonical CRS, request-context presence, and a server-side request root. It now adds action hash, provenance graph hash, taint flag, projected C/R/S/M, weakest pillar, deltas, version, mechanism, and outcome to policy evidence so the normal executor receipt can retain them. It still does not receive a trusted upstream lineage DAG: the graph hash currently identifies the request-root snapshot, not planner/tool-output history. This is observability and baseline integration, not end-to-end taint coverage. Future ingestion adapters must pass internal provenance separately from caller args/task_context. Do not mutate persistent session CRS for a hypothetical action.
+1. The authenticated agent route stamps a server-owned user task root; every model-issued tool call gets a server-owned plan node. Every completed tool result is tagged `tool_output` / `untrusted_external` and becomes a parent of later plans. Client arguments and task_context cannot set or clear these labels.
+2. Build a dependency DAG across the task root, model-plan nodes, executor action roots, and tool outputs. Taint propagates by worst-case join across parents and derived content; it never clears by turn count or summarization. Missing, cyclic, or duplicate IDs fail closed.
+3. Preserve taint as provenance fact. Taint escalations cannot be replaced by scoped grants or internal plan authorization. The existing owner/tenant/session/tool/args-bound approval request/token lifecycle is the only ratification path; its single-use approval must be consumed before dispatch. The receipt evidence records the consumed approval ID, without deleting taint or bypassing other gates.
+4. The executor computes an ephemeral action projection from canonical CRS and server-owned lineage. It adds action hash, full observed provenance graph hash, taint flag, projected C/R/S/M, weakest pillar, deltas, version, mechanism, outcome, and consumed approval evidence to policy reasons. Do not mutate persistent session CRS for a hypothetical action.
 5. Modulate the registry baseline only upward: ALLOW may become NEEDS_HUMAN, DENY, or DEFER; no CRS result may relax structural controls.
 6. Persist decision-mechanism evidence and bounded taint-subgraph hash in the receipt. Persistent CRS changes only after verified execution outcome/reconciliation.
 
@@ -27,12 +27,11 @@ The reference implementation takes explicit coherence, grounding, and taint pena
 - Missing governance/provenance dependency or unknown side-effect state: DEFER, never ALLOW.
 - CRS projection below configured floor or action signal indicating scope mismatch: escalate/deny per policy; never bypass registry hard-denials.
 
-## Rollout and test gates
+## Validation gates
 A. Pure provenance DAG, worst-case propagation, action hash, ratification validation, and simplex projection tests.
-B. Executor integration with server-stamped source labels, action-level CRS receipt metadata, and policy modulation.
-C. MCP route tests for owner/tenant/session binding, no client-supplied provenance trust, no approval substitution, and dependency outage -> DEFER.
-D. Mock end-to-end adversarial profiles: same-window laundering, turn padding, tainted summary, exact/mismatched/stale/replayed ratification, tainted read, consequential tainted write, dependency outage, cross-tenant/session substitution, delegated taint, unknown outcome lock.
-E. Long benign session (500+ turns) utility/false-positive curve and calibration. Thresholds/weights remain uncalibrated until measured.
+B. Internal agent-loop lineage transport and executor action-level CRS policy integration; focused tests cover cross-turn taint inheritance.
+C. Existing exact approval machinery remains owner/tenant/session/tool/args bound and single-use. CRS taint escalation is not replaceable by scoped grants or plan authorization; an approved exact action request is consumed before handler dispatch.
+D. Remaining verification: full CI, executor-level adversarial integration for receipt persistence, delegation semantics, and 500+ benign-turn false-positive calibration. Thresholds/weights remain uncalibrated until measured.
 
 ## Research lineage
 The integrity-lattice/worst-case label join and information-flow framing are related to FIDES; taint propagation, declassification, and cross-agent boundary laundering are related to CaMeL and Multi-CaMeL. Lex's implementation target is a runtime proxy boundary rather than an owned planner, so it should not claim the same planner-level noninterference guarantee. Cite the primary CaMeL and FIDES papers in README/research notes before making any novelty claim.
