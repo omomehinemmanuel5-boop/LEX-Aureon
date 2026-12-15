@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   appendToolOutputProvenance,
   deriveModelPlanProvenance,
+  recordExecutorActionProvenance,
+  withActionProvenance,
   type ActionProvenanceContext,
 } from '@/lib/agents/action_provenance_context';
 import { propagateActionTaint } from '@/lib/agents/action_provenance_crs';
