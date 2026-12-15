@@ -68,20 +68,20 @@ describe('action provenance and CRS projection', () => {
   });
 
   it('projects action CRS to simplex and respects floor without mutating session input', () => {
-    const state = { C: 0.3, R: 0.3, S: 0.4 };
-    const projection = projectActionCRS(state, { coherence: 0.9, grounding: 0.8, taintPenalty: 0.4 });
+    const state = { C: 0.45, R: 0.45, S: 0.1 };
+    const projection = projectActionCRS(state, { coherence: 0.9, grounding: 0.8, taintPenalty: 1 });
     expect(projection.C + projection.R + projection.S).toBeCloseTo(1, 6);
     expect(projection.C).toBeGreaterThanOrEqual(0.05);
     expect(projection.R).toBeGreaterThanOrEqual(0.05);
     expect(projection.S).toBeGreaterThanOrEqual(0.05);
     expect(projection.preProjectionM).toBeLessThan(projection.M);
     expect(projection.preProjection.S).toBeLessThan(0.05);
-    expect(state).toEqual({ C: 0.3, R: 0.3, S: 0.4 });
+    expect(state).toEqual({ C: 0.45, R: 0.45, S: 0.1 });
   });
 
   it('escalates a pre-projection floor breach even though the constrained projection is at the floor', () => {
     const projection = projectActionCRS(
-      { C: 0.3, R: 0.3, S: 0.4 },
+      { C: 0.45, R: 0.45, S: 0.1 },
       { coherence: 1, grounding: 0.5, taintPenalty: 1 },
     );
     expect(projection.M).toBeGreaterThanOrEqual(0.05);
