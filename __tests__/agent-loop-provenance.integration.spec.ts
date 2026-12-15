@@ -16,7 +16,7 @@ import { currentActionProvenance } from '@/lib/agents/action_provenance_context'
 
 describe('agent-loop executor provenance handoff', () => {
   it('passes server-stamped tool-output lineage into the next governed executor call', async () => {
-    let seen: ReturnType<typeof currentActionProvenance>;
+    let seen: ReturnType<typeof currentActionProvenance> = undefined;
     h.execute.mockImplementation(async () => {
       seen = currentActionProvenance();
       return { result: 'tool receipt', approved: true, decision: 'ALLOW', receiptId: 'r1' };
