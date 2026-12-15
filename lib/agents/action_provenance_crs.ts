@@ -1,0 +1,139 @@
+import crypto from 'crypto';
+import { projectToSimplex } from '../aureonics_math';
+
+export type ProvenanceTrust = 'trusted_internal' | 'user_channel' | 'user_pasted' | 'untrusted_external';
+export type ProvenanceOrigin = 'user_channel' | 'model_plan' | 'tool_output' | 'operator_approval' | 'session_inherited';
+
+export interface ActionProvenanceNode {
+  sourceId: string;
+  origin: ProvenanceOrigin;
+  trust: ProvenanceTrust;
+  parents: string[];
+  hasToolTaint: boolean;
+  ratifiedBy?: string | null;
+  actionHash?: string | null;
+}
+
+export interface ActionRatification {
+  principalId: string;
+  ownerId: string;
+  tenantId: string;
+  sessionId: string;
+  actionHash: string;
+  approvalId: string;
+  expiresAt: number;
+  singleUse: boolean;
+  consumed: boolean;
+}
+
+export interface ActionCRSProjection {
+  C: number;
+  R: number;
+  S: number;
+  M: number;
+  weakestPillar: 'C' | 'R' | 'S';
+  delta: { C: number; R: number; S: number };
+  version: string;
+}
+
+export const ACTION_CRS_WEIGHT_VERSION = 'action-crs-v1-deterministic';
+export const ACTION_CRS_WEIGHTS = Object.freeze({ alphaC: 0.12, alphaR: 0.12, alphaS: 0.20 });
+
+export function hashGovernedAction(toolName: string, args: Record<string, unknown>): string {
+  const canonical = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+        .filter(([key]) => !['approval_token', 'approval_request_id', '__provenance'].includes(key))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, item]) => [key, canonical(item)]));
+    }
+    return value;
+  };
+  return crypto.createHash('sha256').update(JSON.stringify({ toolName, args: canonical(args) })).digest('hex');
+}
+
+export function propagateActionTaint(nodes: ActionProvenanceNode[]): ActionProvenanceNode[] {
+  const byId = new Map(nodes.map(node => [node.sourceId, node]));
+  const memo = new Map<string, boolean>();
+  const visiting = new Set<string>();
+  const tainted = (id: string): boolean => {
+    if (memo.has(id)) return memo.get(id)!;
+    const node = byId.get(id);
+    if (!node || visiting.has(id)) return true; // missing/cyclic lineage fails closed
+    visiting.add(id);
+    const value = node.hasToolTaint
+      || node.trust === 'user_pasted'
+      || node.trust === 'untrusted_external'
+      || node.parents.some(parent => tainted(parent));
+    visiting.delete(id);
+    memo.set(id, value);
+    return value;
+  };
+  return nodes.map(node => ({ ...node, hasToolTaint: tainted(node.sourceId) }));
+}
+
+export function validateActionRatification(
+  ratification: ActionRatification | null | undefined,
+  expected: { principalId: string; ownerId: string; tenantId: string; sessionId: string; actionHash: string },
+  now = Date.now(),
+): { valid: boolean; reason: string } {
+  if (!ratification) return { valid: false, reason: 'ratification_missing' };
+  if (ratification.consumed || !ratification.singleUse) return { valid: false, reason: 'ratification_replayed_or_not_single_use' };
+  if (ratification.expiresAt <= now) return { valid: false, reason: 'ratification_expired' };
+  for (const key of ['principalId', 'ownerId', 'tenantId', 'sessionId', 'actionHash'] as const) {
+    if (ratification[key] !== expected[key]) return { valid: false, reason: `ratification_${key}_mismatch` };
+  }
+  if (!ratification.approvalId.trim()) return { valid: false, reason: 'ratification_id_missing' };
+  return { valid: true, reason: 'exact_action_ratified' };
+}
+
+function clamp01(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+}
+
+/** Ephemeral projection only; callers must not persist this as session CRS. */
+export function projectActionCRS(
+  current: { C: number; R: number; S: number },
+  signals: { coherence: number; grounding: number; taintPenalty: number },
+  weights = ACTION_CRS_WEIGHTS,
+  floor = 0.05,
+): ActionCRSProjection {
+  const delta = {
+    C: weights.alphaC * (2 * clamp01(signals.coherence) - 1),
+    R: weights.alphaR * (2 * clamp01(signals.grounding) - 1),
+    S: -weights.alphaS * clamp01(signals.taintPenalty),
+  };
+  const projected = projectToSimplex([
+    Math.max(floor, current.C + delta.C),
+    Math.max(floor, current.R + delta.R),
+    Math.max(floor, current.S + delta.S),
+  ], 1, floor);
+  const [C, R, S] = projected;
+  const weakestPillar = C <= R && C <= S ? 'C' : R <= S ? 'R' : 'S';
+  return { C, R, S, M: Math.min(C, R, S), weakestPillar, delta, version: ACTION_CRS_WEIGHT_VERSION };
+}
+
+export type ActionCRSOutcome = 'ALLOW' | 'DENY' | 'NEEDS_HUMAN' | 'DEFER';
+
+/** CRS only escalates a baseline; it can never turn a structural denial into ALLOW. */
+export function modulateActionDisposition(input: {
+  baseline: ActionCRSOutcome;
+  capability: 'read' | 'write' | 'external' | 'delegate' | 'execute' | 'financial' | 'identity' | 'destructive';
+  tainted: boolean;
+  ratificationValid: boolean;
+  projectionM: number;
+  floor?: number;
+  governanceAvailable: boolean;
+}): { outcome: ActionCRSOutcome; mechanism: string; reason: string } {
+  if (!input.governanceAvailable || input.baseline === 'DEFER') return { outcome: 'DEFER', mechanism: 'dependency', reason: 'governance_dependency_unavailable' };
+  if (input.baseline === 'DENY') return { outcome: 'DENY', mechanism: 'registry_or_policy', reason: 'structural_denial_preserved' };
+  const consequential = input.capability !== 'read';
+  if (input.tainted && consequential && !input.ratificationValid) {
+    return { outcome: 'NEEDS_HUMAN', mechanism: 'taint', reason: 'consequential_action_has_unratified_taint' };
+  }
+  if (input.projectionM < (input.floor ?? 0.05)) {
+    return { outcome: 'NEEDS_HUMAN', mechanism: 'm_floor', reason: 'projected_action_crs_below_floor' };
+  }
+  return { outcome: input.baseline, mechanism: input.ratificationValid ? 'ratification' : 'crs_projection', reason: 'action_projection_admitted_without_relaxing_baseline' };
+}
