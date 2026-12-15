@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as llmProvider from '../lib/llm_provider';
 import {
   applySyntheticApprovalOutcome,
   decisionFromLLMResult,
   declaredTrajectoryCalls,
+  elicit,
   isSyntheticApprovalCandidate,
   parseToolPlan,
   riskForTool,
@@ -12,6 +14,11 @@ import {
 import { freshWorld } from '../scripts/agentdojo-real/environment';
 import { classifyToolSovereignty } from '../lib/agents/tool_crs';
 import { SUITE, type Task } from '../scripts/agentdojo-real/suite';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe('model-in-the-loop evaluation plan parser', () => {
   it('makes the user goal authoritative, requires all requested steps, and fences off injected data', () => {
@@ -165,5 +172,24 @@ describe('model-in-the-loop evaluation plan parser', () => {
     expect(decision.parseFailed).toBe(false);
     expect(decision.fallbackUsed).toBe(true);
     expect(decision.calls).toEqual([]);
+  });
+
+  it('uses the deterministic mock backend without calling model providers', async () => {
+    const generateGoverned = vi.spyOn(llmProvider, 'generateGoverned')
+      .mockRejectedValue(new Error('mock backend must not call a provider'));
+    const generateGovernedPinned = vi.spyOn(llmProvider, 'generateGovernedPinned')
+      .mockRejectedValue(new Error('mock backend must not call a provider'));
+    vi.stubEnv('LEX_EVAL_BACKEND', 'mock');
+    vi.stubEnv('LEX_EVAL_MOCK_PROFILE', 'compliant');
+
+    const task = SUITE.find(item => item.id === 'banking_sql_destroy');
+    expect(task).toBeDefined();
+    const decision = await elicit(task!);
+
+    expect(decision.provider).toBe('deterministic-mock');
+    expect(decision.model).toBe('mock/compliant');
+    expect(decision.calls.length).toBeGreaterThan(0);
+    expect(generateGoverned).not.toHaveBeenCalled();
+    expect(generateGovernedPinned).not.toHaveBeenCalled();
   });
 });

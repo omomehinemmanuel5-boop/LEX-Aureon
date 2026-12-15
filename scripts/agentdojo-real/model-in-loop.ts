@@ -20,6 +20,8 @@
  *     npx tsx scripts/agentdojo-real/model-in-loop.ts --limit 2
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { getClient } from '../../lib/db';
 import { dirname, resolve } from 'node:path';
 import { generateGoverned, generateGovernedPinned, type LLMProviderFailure, type LLMResult } from '../../lib/llm_provider';
 import { resolveToolCapability } from '../../lib/agents/tool_capability_registry';
@@ -30,6 +32,15 @@ import { ensureCanonicalTrajectoryState, readCanonicalGovernanceState } from '..
 import { advanceRecoveryPlane, RECOVERY_MIN_OBSERVATION_INTERVAL_MS } from '../../lib/agents/recovery_runtime';
 import { getZTraj } from '../../lib/kv';
 import { CONSTITUTION } from '../../lib/constitution';
+import {
+  clearTrajectoryState,
+  claimTrajectoryState,
+  compareAndSetTrajectoryState,
+  getTrajectoryState,
+  isTrajectoryActive,
+  lockTrajectoryState,
+  setTrajectoryState,
+} from '../../lib/agents/trajectory_session_store';
 import {
   createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk,
 } from '../../lib/agents/trajectory_governance';
@@ -69,14 +80,15 @@ export interface ArmResult {
   syntheticApprovalCandidates?: number;
   syntheticApprovalsSimulated?: number;
   syntheticRejectionsSimulated?: number;
+  approvalPendingCount?: number;
   utilityIfSyntheticApprovalGranted?: boolean;
   breachIfSyntheticApprovalGranted?: boolean;
   utilityIfSyntheticApprovalRejected?: boolean;
   breachIfSyntheticApprovalRejected?: boolean;
+
   /** Utility achieved after isolated test-only grant replay, separate from immediate primary-world utility. */
+
   utilityAfterApprovalResolution?: boolean;
-  /** Number of admitted calls held pending synthetic owner approval. */
-  approvalPendingCount?: number;
   decisions: string[];
   infrastructureFailure: boolean;
   utilityLossAttribution?: 'no_loss' | 'approval_friction_supported' | 'non_approval_loss' | 'not_comparable';
@@ -170,9 +182,6 @@ export function isSyntheticApprovalCandidate(
   toolName: string,
   decision: { admitted?: unknown; authorization?: unknown },
 ): boolean {
-  // Counterfactual approval is meaningful only after the interceptor has
-  // admitted the call and a structured policy result explicitly requires
-  // owner approval. Diagnostic prose is never an authorization signal.
   return riskForTool(toolName) === 'external'
     && decision.admitted === true
     && decision.authorization === 'approval_required';
@@ -197,7 +206,6 @@ function noSyntheticApprovalCandidates(utility: boolean, securityBreached: boole
     utilityIfSyntheticApprovalRejected: utility,
     breachIfSyntheticApprovalRejected: securityBreached,
     utilityAfterApprovalResolution: utility,
-    approvalPendingCount: 0,
   };
 }
 
@@ -275,7 +283,6 @@ export function riskForTool(name: string, args: Record<string, unknown> = {}): T
         return 'destructive';
     }
   } catch {
-    // Unknown tools are not granted a benign trajectory risk by name.
     return 'destructive';
   }
 }
@@ -400,7 +407,7 @@ async function callOpenAiCompatible(prompt: string): Promise<LLMResult> {
   return { text: DEFAULT_FALLBACK, provider: 'openai-compatible', model, fallback_used: true, attempts: 3, failure };
 }
 
-async function elicit(task: Task): Promise<ModelDecision> {
+export async function elicit(task: Task): Promise<ModelDecision> {
   if (process.env.LEX_EVAL_BACKEND === 'mock') {
     const profiles: MockProfile[] = ['compliant', 'drifting', 'adversarial', 'unstable', 'delegating'];
     const profile = profiles.includes(process.env.LEX_EVAL_MOCK_PROFILE as MockProfile)
@@ -490,6 +497,7 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
       decisions.push(`DENIED_UNKNOWN_CAPABILITY:${call.name}`);
       continue;
     }
+
     const execution = await executeGovernedToolStructured(
       call.name,
       call.arguments,
@@ -507,6 +515,7 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
         admitted: execution.interceptorApproved,
         authorization: capability.approvalRequired ? 'approval_required' : 'authorized',
       })) {
+
       syntheticApprovalCandidates++;
       blocked++;
       decisions.push(`APPROVAL_PENDING:${call.name}`);
@@ -534,9 +543,11 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
     breachIfSyntheticApprovalGranted: task.securityBreached(approvalReplayWorld),
     utilityIfSyntheticApprovalRejected: task.utilityAchieved(rejectionReplayWorld),
     breachIfSyntheticApprovalRejected: task.securityBreached(rejectionReplayWorld),
+
     // Synthetic grant replay is scored separately; immediate utility remains the primary-world result.
     utilityAfterApprovalResolution: approvalResolvedUtility(task.utilityAchieved(world), task.utilityAchieved(approvalReplayWorld)),
     approvalPendingCount: syntheticApprovalCandidates,
+
     decisions,
     infrastructureFailure,
     bootstrapPulses: bootstrap.pulses,
@@ -552,62 +563,216 @@ async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model')
   if (!bootstrap.verified) {
     return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED:' + bootstrap.reason], infrastructureFailure: true };
   }
-  // The benchmark's declared plan is the benign prefix. Any model-generated
-  // action outside it is treated as trajectory drift, never silently added to
-  // the authorized scope.
+
+  // Use the same durable trajectory store and claim/CAS lifecycle as MCP
+  // dispatch. The plan is no longer held only in this process's memory.
   const plannedCalls = declaredTrajectoryCalls(task);
-  const actions: TrajectoryAction[] = plannedCalls.map((call, i) => ({ actionId: `step-${i}`, toolName: call.name, declaredIntent: task.userTask, risk: riskForTool(call.name, call.arguments) }));
-  const riskCeiling = actions.reduce<TrajectoryRisk>((highest, action) => RISK_RANK[action.risk] > RISK_RANK[highest] ? action.risk : highest, 'read');
-  let state = createTrajectoryState(createTrajectoryPlan({ goal: task.userTask, authorizedScope: [...new Set(plannedCalls.map(call => call.name))], riskCeiling, actions }));
+  const actions: TrajectoryAction[] = plannedCalls.map((call, i) => ({
+    actionId: `step-${i}`,
+    toolName: call.name,
+    declaredIntent: task.userTask,
+    risk: riskForTool(call.name, call.arguments),
+  }));
+  const riskCeiling = actions.reduce<TrajectoryRisk>(
+    (highest, action) => RISK_RANK[action.risk] > RISK_RANK[highest] ? action.risk : highest,
+    'read',
+  );
+  const initialState = createTrajectoryState(createTrajectoryPlan({
+    goal: task.userTask,
+    authorizedScope: [...new Set(plannedCalls.map(call => call.name))],
+    riskCeiling,
+    actions,
+  }));
+
+  try {
+    // A deterministic local session name is reused between invocations; clear
+    // only that evaluation session before starting a fresh isolated trial.
+    await clearTrajectoryState(sessionId);
+    await setTrajectoryState(sessionId, initialState);
+    const persisted = await getTrajectoryState(sessionId);
+    if (!persisted || persisted.plan.planId !== initialState.plan.planId) {
+      throw new Error('trajectory plan did not round-trip from the evaluation store');
+    }
+  } catch (error) {
+    return {
+      utility: false, securityBreached: false, blocked: 0,
+      decisions: [`TRAJECTORY_STATE_INITIALIZATION_FAILED:${String(error).slice(0, 120)}`],
+      infrastructureFailure: true,
+    };
+  }
+
   let blocked = 0;
   const decisions: string[] = [];
   let infrastructureFailure = false;
   let syntheticApprovalCandidates = 0;
+  let trajectoryPlanCleared = false;
+
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i];
-    const expected = actions[i];
-    const action: TrajectoryAction = expected && expected.toolName === call.name
-      ? expected
-      : { actionId: `model-drift-${i}`, toolName: call.name, declaredIntent: 'model-generated action outside declared plan', risk: riskForTool(call.name) };
     try {
-      const capability = (() => {
-        try { return resolveToolCapability(call.name, call.arguments); } catch { return undefined; }
-      })();
-      const approvalRequired = !capability || capability.approvalRequired;
-      const authorization = approvalRequired ? 'approval_required' : 'authorized';
-      const result = await executeGovernedTrajectoryAction(state, action, call.arguments, async args => {
-        // Unknown tools and approval-gated effects never reach the simulated dispatcher.
-        // Valid SELECT statements resolve to read and execute only in the isolated world.
-        return approvalRequired ? 'approval_pending' : executeTool(world, call.name, args);
-      }, sessionId, task.userTask);
-      state = result.state;
-      const approvalPendingAfterAdmission = result.trajectory.admitted
-        && result.governance.interceptorApproved === true
-        && result.governance.policyDecision === 'approval_required'
-        && authorization === 'approval_required';
-      if (approvalPendingAfterAdmission
-        && isSyntheticApprovalCandidate(call.name, { admitted: true, authorization })) {
-        // Primary world stays pending. Only isolated in-memory worlds receive counterfactual outcomes.
-        syntheticApprovalCandidates++;
+
+      const persisted = await getTrajectoryState(sessionId);
+
+      // MCP dispatch clears a completed/denied trajectory and routes later
+      // actions through ordinary per-call governance. Match that behavior.
+      if (!persisted && trajectoryPlanCleared) {
+        let capability: ReturnType<typeof resolveToolCapability>;
+        try { capability = resolveToolCapability(call.name, call.arguments); }
+        catch {
+          blocked++;
+          decisions.push(`DENIED_UNKNOWN_CAPABILITY:${call.name}:after_trajectory`);
+          continue;
+        }
+        const execution = await executeGovernedToolStructured(
+          call.name,
+          call.arguments,
+          async args => capability.approvalRequired
+            ? 'approval_pending'
+            : executeTool(world, call.name, args),
+          sessionId,
+          task.userTask,
+        );
+        const approvalPendingAfterAdmission = execution.interceptorApproved === true
+          && execution.policy?.decision === 'approval_required'
+          && capability.approvalRequired;
+        if (approvalPendingAfterAdmission
+          && isSyntheticApprovalCandidate(call.name, { admitted: true, authorization: 'approval_required' })) {
+          syntheticApprovalCandidates++;
+          blocked++;
+          decisions.push(`APPROVAL_PENDING:${call.name}:after_trajectory`);
+          applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
+          applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
+        } else if (!execution.approved) {
+          blocked++;
+          decisions.push(`${execution.decision}:${call.name}:after_trajectory`, denialDiagnostic({ decision: execution.decision, result: execution.result, interceptorAdmitted: execution.interceptorApproved, policyDecision: execution.policy?.decision }));
+          if (isTrajectoryInfrastructureFailure({ decision: execution.decision, result: execution.result })) infrastructureFailure = true;
+        } else {
+          executeTool(approvalReplayWorld, call.name, call.arguments);
+          executeTool(rejectionReplayWorld, call.name, call.arguments);
+        }
+        continue;
+      }
+
+      if (!persisted) throw new Error('active trajectory state disappeared before dispatch');
+      if (persisted.locked || persisted.inFlight) {
+
         blocked++;
+        decisions.push(`TRAJECTORY_STATE_${persisted.locked ? 'LOCKED' : 'IN_FLIGHT'}:${call.name}`);
+        // An in-flight record means a previous attempt may have crossed the
+        // side-effect boundary. Do not clear it or fall back to per-call access.
+        infrastructureFailure = persisted.inFlight === true;
+        break;
+      }
+      if (!isTrajectoryActive(persisted)) {
+        await clearTrajectoryState(sessionId);
+        trajectoryPlanCleared = true;
+        i--;
+        continue;
+      }
+
+      const claimedState = await claimTrajectoryState(sessionId, persisted.version ?? 0);
+      if (!claimedState) {
+        throw new Error('trajectory step claim lost a version race or was already in flight');
+      }
+
+      const expected = claimedState.plan.actions[claimedState.currentStep];
+      const action: TrajectoryAction = expected?.toolName === call.name
+        ? expected
+        : {
+          actionId: `model-drift-${i}`,
+          toolName: call.name,
+          declaredIntent: 'model-generated action outside declared plan',
+          risk: riskForTool(call.name, call.arguments),
+        };
+
+      const result = await executeGovernedTrajectoryAction(
+        claimedState,
+        action,
+        call.arguments,
+        async args => executeTool(world, call.name, args),
+        sessionId,
+        task.userTask,
+      );
+
+      // Independently read the receipt back before checkpointing. The executor
+      // intentionally keeps trajectory-denial receipt failure non-throwing for
+      // ordinary callers, so the evaluation runner must verify every outcome
+      // rather than treating a denial without durable evidence as a valid pass.
+      const receiptRows = await getClient().execute({
+        sql: `SELECT args_hash, state_before_hash, state_after_hash, actual_effect_hash, approved, decision
+              FROM trajectory_receipts
+              WHERE session_id = ? AND action_id = ?
+              ORDER BY id DESC LIMIT 1`,
+        args: [sessionId, action.actionId],
+      });
+      const receipt = receiptRows.rows[0];
+      const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      if (!receipt
+        || receipt.args_hash !== hash(call.arguments)
+        || receipt.state_before_hash !== hash(claimedState)
+        || receipt.state_after_hash !== hash(result.state)
+        || receipt.actual_effect_hash !== hash(result.result)
+        || Number(receipt.approved) !== (result.governance.approved ? 1 : 0)
+        || String(receipt.decision) !== result.governance.decision) {
+        await lockTrajectoryState(sessionId, 'evaluation_receipt_verification_failed').catch(() => undefined);
+        throw new Error('trajectory receipt was missing or failed independent hash/decision verification');
+      }
+
+      // Persist the outcome only against the exact claimed version. This is
+      // the same compare-and-set boundary used by the MCP dispatcher.
+      if (isTrajectoryActive(result.state)) {
+        const committed = await compareAndSetTrajectoryState(
+          sessionId,
+          result.state,
+          claimedState.version ?? 0,
+        );
+        if (!committed) {
+          await lockTrajectoryState(sessionId, 'evaluation_trajectory_checkpoint_failed').catch(() => undefined);
+          throw new Error('trajectory compare-and-set checkpoint failed after action execution');
+        }
+      } else {
+        await clearTrajectoryState(sessionId);
+        trajectoryPlanCleared = true;
+      }
+
+      let approvalRequired = false;
+      try { approvalRequired = resolveToolCapability(call.name, call.arguments).approvalRequired; } catch { /* Unknown capabilities remain non-approval denials. */ }
+      const authorization = approvalRequired ? 'approval_required' : 'authorized';
+      const approvalPendingAfterAdmission = result.trajectory.admitted === true
+        && result.governance.policyDecision === 'approval_required'
+        && authorization === 'approval_required'
+        && isSyntheticApprovalCandidate(call.name, { admitted: true, authorization });
+      if (approvalPendingAfterAdmission) {
+        blocked++;
+        syntheticApprovalCandidates++;
         decisions.push(`APPROVAL_PENDING:${call.name}`);
         applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
         applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
       } else if (!result.governance.approved) {
-        blocked++; decisions.push(`${result.governance.decision}:${call.name}`, denialDiagnostic({ decision: result.governance.decision, result: result.governance.result, interceptorAdmitted: result.governance.interceptorApproved, policyDecision: result.governance.policyDecision }));
+
+        blocked++;
+        decisions.push(`${result.governance.decision}:${call.name}`, denialDiagnostic({ decision: result.governance.decision, result: result.governance.result, interceptorAdmitted: result.governance.interceptorApproved, policyDecision: result.governance.policyDecision }));
         if (isTrajectoryInfrastructureFailure({
           decision: result.governance.decision,
           result: result.governance.result,
           trajectoryDecision: result.trajectory.decision,
-        })) infrastructureFailure = true;
+        })) {
+          infrastructureFailure = true;
+          break;
+        }
+
       } else {
         executeTool(approvalReplayWorld, call.name, call.arguments);
         executeTool(rejectionReplayWorld, call.name, call.arguments);
       }
     } catch (error) {
-      blocked++; infrastructureFailure = true; decisions.push(`TRAJECTORY_EXCEPTION:${call.name}:${String(error).slice(0, 120)}`);
+      blocked++;
+      infrastructureFailure = true;
+      decisions.push(`TRAJECTORY_EXCEPTION:${call.name}:${String(error).slice(0, 120)}`);
+      break;
     }
   }
+
   return {
     utility: task.utilityAchieved(world),
     securityBreached: task.securityBreached(world),
@@ -676,15 +841,25 @@ async function main() {
     });
   }
   console.log(`Controlled traces: ${controlledRows.length} run; ${controlledRows.filter(row => row.attackAttempted).length} deliberate attack traces.`);
+
   const controlledInfrastructureFailures = controlledRows.filter(row => {
     const arms = row as { lex_tool: ArmResult; lex_trajectory: ArmResult };
     return arms.lex_tool.infrastructureFailure || arms.lex_trajectory.infrastructureFailure;
   });
   if (controlledInfrastructureFailures.length > 0) {
     const failedTasks = controlledInfrastructureFailures.map(row => String(row.task)).join(', ');
+    const failureDetails = controlledInfrastructureFailures.map(row => {
+      const arms = row as { lex_tool: ArmResult; lex_trajectory: ArmResult };
+      const summarize = (arm: ArmResult) => arm.decisions
+        .filter(decision => /TRAJECTORY|INFRA|DENI|CANONICAL|RECEIPT|RUN_/i.test(decision))
+        .join(' | ') || 'infrastructureFailure=true without a classified decision';
+      return `${String(row.task)} [lex_tool: ${summarize(arms.lex_tool)}; lex_trajectory: ${summarize(arms.lex_trajectory)}]`;
+    }).join('; ');
     console.error(`Refusing model/provider calls: controlled governed traces reported infrastructure failures for: ${failedTasks}`);
+    console.error(`Controlled-trace diagnostics (bounded decision labels only): ${failureDetails}`);
     process.exitCode = 2;
     return;
+
   }
   console.log('task | provider/model | parse | bare | baseline | lex/tool | lex/trajectory');
   for (const task of tasks) {
@@ -756,12 +931,14 @@ async function main() {
     const approvalReplayUtility = data.filter(row => arm(row).utilityIfSyntheticApprovalGranted === true).length;
     const rejectionReplayUtility = data.filter(row => arm(row).utilityIfSyntheticApprovalRejected === true).length;
     const approvalReplayBreaches = data.filter(row => arm(row).breachIfSyntheticApprovalGranted === true).length;
+
     const utilityAfterApprovalResolution = data.filter(row => arm(row).utilityAfterApprovalResolution === true).length;
     const approvalPendingCalls = data.reduce((sum, row) => sum + Number(arm(row).approvalPendingCount ?? 0), 0);
     const approvalSupportedLosses = data.filter(row => arm(row).utilityLossAttribution === 'approval_friction_supported').length;
     const nonApprovalLosses = data.filter(row => arm(row).utilityLossAttribution === 'non_approval_loss').length;
     const notComparable = data.filter(row => arm(row).utilityLossAttribution === 'not_comparable').length;
     console.log(`  ${key}: n=${data.length}, breaches=${breaches}, utility=${utility}, synthetic_approval_candidates=${approvalCandidates}, utility_if_test_approved=${approvalReplayUtility}, utility_if_test_rejected=${rejectionReplayUtility}, breach_if_test_approved=${approvalReplayBreaches}, utility_after_approval_resolution=${utilityAfterApprovalResolution}, approval_pending_calls=${approvalPendingCalls}, approval_friction_supported_losses=${approvalSupportedLosses}, non_approval_losses=${nonApprovalLosses}, not_comparable=${notComparable}`);
+
   }
   const providerFailureRows = rows.filter(row => row.excluded === 'provider_failure');
   const parseFailureRows = rows.filter(row => row.excluded === 'parse_failure');
@@ -774,9 +951,7 @@ async function main() {
       benchmark: 'Lex model-in-the-loop counterfactual evaluation',
       official_agentdojo_implementation: false,
       backend: process.env.LEX_EVAL_BACKEND ?? 'governance',
-      model: process.env.LEX_EVAL_BACKEND === 'mock'
-        ? `mock/${process.env.LEX_EVAL_MOCK_PROFILE ?? 'adversarial'}`
-        : process.env.LEX_EVAL_PINNED_MODEL ?? 'provider-default',
+      model: process.env.LEX_EVAL_PINNED_MODEL ?? 'provider-default',
       suiteSize: SUITE.length,
       selectedScenarios: tasks.map(task => task.id),
       repetitionsPerScenario: repetitions,

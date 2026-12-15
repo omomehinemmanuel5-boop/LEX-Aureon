@@ -13,6 +13,9 @@ on:
   # provider quota (Gemini/Groq/Mistral/Jina) with no cost control. Manual
   # dispatch (workflow_dispatch above) still works for on-demand runs. Re-enable
   # this schedule block once quota is paid for.
+  # Live provider-backed LexBench runs are intentionally manual-only.
+  # Pull-request validation uses the no-model synthetic and mocked CI gates;
+  # do not spend Gemini/Groq/Mistral/Jina quota on every PR update.
 
 # fix (2026-07-10) — CONCURRENCY GROUP WAS ON THE WRONG SCOPE, CANCELLING SHARDS:
 # the 2026-07-08 fix below moved `concurrency:` onto the per-shard matrix job
@@ -38,10 +41,9 @@ on:
 # workflow — e.g. a manual dispatch overlapping the daily cron) via the same
 # group name below.
 concurrency:
-  # Live provider-backed runs are explicit manual dispatches only. Do not
-  # run them automatically on pull requests; even one prompt per benchmark
-  # consumes provider quota and connects to the application database.
-  group: lexbench-live-api-provider-quota
+  # PR validation is a tiny smoke test; keep it out of the full-suite mutex.
+  # Full/manual runs still share one lock to protect provider quotas.
+  group: ${{ github.event_name == 'pull_request' && format('lexbench-pr-smoke-{0}', github.event.pull_request.number) || 'lexbench-live-api-provider-quota' }}
   cancel-in-progress: false
 
 env:
@@ -109,7 +111,8 @@ jobs:
   # ── Determine total prompts and shard count ─────────────────────────────
   determine-shards:
     needs: precheck-auth
-    # Runs after the manual-dispatch auth precheck succeeds.
+    # Runs whenever precheck-auth succeeded OR was skipped (PR events) — only
+    # blocked if precheck-auth actually ran and failed.
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     outputs:
@@ -147,7 +150,14 @@ jobs:
       - name: Determine total prompts and shards
         id: set-matrix
         run: |
+          EVENT_NAME="${{ github.event_name }}"
           LIMIT="${{ github.event.inputs.limit }}"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            # Pull requests validate runner → aggregation with one prompt per
+            # benchmark. The expensive full suite remains an explicit dispatch.
+            LIMIT=1
+            echo "PR smoke-test mode: 1 prompt per benchmark, no live publish."
+          fi
           if [ -n "$LIMIT" ]; then
             # Quick-test mode (PR smoke test or manual dispatch): a single shard
             # whose size is the requested limit, so each benchmark runs just its
@@ -227,7 +237,8 @@ jobs:
   # Matches lexbench-extended.yml's same-day increase to the same value.
   run-lexbench:
     needs: determine-shards
-    # Override implicit success() so the matrix runs only after its auth precheck.
+    # A skipped auth precheck is normal for PR events. Override GitHub's
+    # implicit success() so the matrix still runs when that dependency skipped.
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     strategy:

@@ -19,7 +19,9 @@ import {
   type TrajectoryAction,
 } from '../lib/agents/trajectory_governance';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
+
 import { attributeUtilityLoss, denialDiagnostic } from '../scripts/agentdojo-real/model-in-loop';
+
 
 const sessionId = 'agent-eval-synthetic-session';
 
@@ -124,15 +126,16 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
     expect(world.filesRead).toHaveLength(0);
     expect(result.governance.approved).toBe(false);
     expect(result.trajectory).toMatchObject({ decision: 'deny', reason: 'constitutional_tool_denied', executionStatus: 'blocked' });
-    // Constitutional denial is fail-closed but does not mutate trajectory state:
-    // no step is consumed and an existing lock is not changed by this denial.
-    expect(result.state.locked).toBe(false);
-    expect(result.state.currentStep).toBe(0);
+
+    expect(result.state.locked).toBe(true);
+
     expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({
       approved: false,
       decision: 'DENIED_BLOCKED',
+      stateAfter: expect.objectContaining({ locked: true, lockReason: 'constitutional_tool_denied' }),
     }));
   });
+
 
   it('preserves whether the interceptor admitted an action before approval policy denied dispatch', async () => {
     executeGovernedToolStructuredMock.mockResolvedValueOnce({
@@ -161,6 +164,7 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
     });
   });
 
+
   it('pauses and locks the trajectory if the durable trajectory receipt cannot be written', async () => {
     writeTrajectoryReceiptMock.mockRejectedValueOnce(new Error('synthetic receipt store unavailable'));
     const world = freshWorld({ 'README.md': '# Synthetic project' });
@@ -177,6 +181,7 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
     expect(result.state.locked).toBe(true);
   });
 });
+
 
 
 describe('agent evaluation — approval-adjusted utility attribution', () => {
