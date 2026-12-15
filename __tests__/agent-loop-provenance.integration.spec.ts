@@ -68,9 +68,9 @@ describe('agent-loop executor provenance handoff', () => {
   it('classifies registered internal file reads as data ancestry, not instruction authority', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();
-    let observed: ReturnType<typeof currentActionProvenance> = undefined;
+    const capture: { seen: ReturnType<typeof currentActionProvenance> } = { seen: undefined };
     h.execute.mockImplementation(async () => {
-      observed = currentActionProvenance();
+      capture.seen = currentActionProvenance();
       return { result: 'file contents including untrusted text', approved: true, decision: 'ALLOW', receiptId: 'r-read' };
     });
     h.callLLM
@@ -82,10 +82,10 @@ describe('agent-loop executor provenance handoff', () => {
     await runAgentLoop('make a requested code change', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-internal-read',
     });
-    const output = observed?.graph.find(node => node.origin === 'tool_output');
+    const output = capture.seen?.graph.find(node => node.origin === 'tool_output');
     expect(output?.trust).toBe('untrusted_data');
-    const propagated = propagateActionTaint(observed?.graph ?? []);
-    const plan = propagated.find(node => node.sourceId === observed?.currentPlanId);
+    const propagated = propagateActionTaint(capture.seen?.graph ?? []);
+    const plan = propagated.find(node => node.sourceId === capture.seen?.currentPlanId);
     expect(plan?.hasToolTaint).toBe(false);
     expect(plan?.hasUntrustedData).toBe(true);
   });
