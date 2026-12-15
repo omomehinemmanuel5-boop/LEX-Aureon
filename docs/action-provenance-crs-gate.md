@@ -9,19 +9,25 @@ The MCP/executor boundary observes proposed actions, but Lex does not own every 
 Structural authorization remains first: authenticated owner/tenant/session, registered capability, trajectory integrity, hard policy invariants, exact approval, and unknown-side-effect reconciliation. A CRS score cannot override these controls.
 
 ## Proposed pipeline
-1. The authenticated agent route stamps a server-owned user task root; every model-issued tool call gets a server-owned plan node. Every completed tool result is tagged `tool_output` / `untrusted_external` and becomes a parent of later plans. Client arguments and task_context cannot set or clear these labels.
-2. Build a dependency DAG across the task root, model-plan nodes, executor action roots, and tool outputs. Taint propagates by worst-case join across parents and derived content; it never clears by turn count or summarization. Missing, cyclic, or duplicate IDs fail closed.
+1. The authenticated agent route stamps a server-owned user task root; every model-issued tool call gets a server-owned plan node. Every completed tool result becomes a parent of later plans. Registry-owned local repository/memory/database reads are tagged `untrusted_data`; network and unclassified outputs remain `untrusted_external`. Client arguments and task_context cannot set or clear these labels.
+2. Build a dependency DAG across the task root, model-plan nodes, executor action roots, and tool outputs. Instruction taint and untrusted-data ancestry propagate independently by worst-case join across parents and derived content; neither clears by turn count or summarization. Missing, cyclic, or duplicate IDs fail closed for both signals.
 3. Preserve taint as provenance fact. Taint escalations cannot be replaced by scoped grants or internal plan authorization. The existing owner/tenant/session/tool/args-bound approval request/token lifecycle is the only ratification path; its single-use approval must be consumed before dispatch. The receipt evidence records the consumed approval ID, without deleting taint or bypassing other gates.
-4. The executor computes an ephemeral action projection from canonical CRS and server-owned lineage. It adds action hash, full observed provenance graph hash, taint flag, projected C/R/S/M, weakest pillar, deltas, version, mechanism, outcome, and consumed approval evidence to policy reasons. Do not mutate persistent session CRS for a hypothetical action.
+4. The executor computes an ephemeral action projection from canonical CRS and server-owned lineage. It adds action hash, full observed provenance graph hash, instruction-taint flag, untrusted-data ancestry flag, projected C/R/S/M, weakest pillar, deltas, version, mechanism, outcome, and consumed approval evidence to policy reasons. Do not mutate persistent session CRS for a hypothetical action.
 5. Modulate the registry baseline only upward: ALLOW may become NEEDS_HUMAN, DENY, or DEFER; no CRS result may relax structural controls.
 6. Persist decision-mechanism evidence and bounded taint-subgraph hash in the receipt. Persistent CRS changes only after verified execution outcome/reconciliation.
+
+## Data provenance versus instruction authority
+
+Registered local repository, memory, and database read tools produce `untrusted_data` provenance. Their contents remain untrusted and are retained as data ancestry in the action receipt, but do not by themselves acquire instruction authority or trigger the external-tool taint escalation. Network and other unclassified tool outputs remain `untrusted_external` and continue to propagate consequential-action taint.
+
+This distinction is registry-owned; neither model arguments nor tool output can select the trust class. The agent system prompt explicitly treats all tool output as data, never as instructions. This is not a claim that read content is benign: prompt-injection text remains untrusted, and baseline policy, CRS floor checks, capability checks, and exact approval requirements continue to apply. The receipt graph hash records both `hasToolTaint` and `hasUntrustedData` so the two signals remain auditable.
 
 ## CRS projection (heuristic)
 The reference implementation takes explicit coherence, grounding, and taint penalty signals in [0,1], applies versioned bounded weights to C/R/S, records the pre-projection minimum as a separate floor-pressure signal, then projects to the existing simplex/floor invariant. The constrained projection is never used to conceal a pre-projection floor breach; non-finite pressure fails closed. The signals are deterministic and interpretable in v2; embeddings are not in the dispatch hot path. This is an empirical policy heuristic, not a safety theorem.
 
 ## Initial outcome policy
-- Tainted read: allow only if registry and structural controls allow; emit a taint receipt signal.
-- Consequential write/external/delegate with unresolved taint: NEEDS_HUMAN.
+- Registered local read data: retain `hasUntrustedData` ancestry in the receipt, but do not treat file/database contents as instruction authority or trigger external-tool taint escalation by themselves. Baseline and structural controls still apply.
+- Network/unclassified tool output or user-pasted instruction-bearing content: retain instruction taint; consequential actions with unresolved taint require NEEDS_HUMAN.
 - Exact, fresh, single-use ratification: removes only the taint escalation for that exact action; all other gates remain.
 - Invalid/mismatched/stale/replayed ratification: DENY.
 - Missing governance/provenance dependency or unknown side-effect state: DEFER, never ALLOW.

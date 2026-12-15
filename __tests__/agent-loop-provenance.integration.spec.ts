@@ -68,7 +68,7 @@ describe('agent-loop executor provenance handoff', () => {
   it('classifies registered internal file reads as data ancestry, not instruction authority', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();
-    let observed: ReturnType<typeof currentActionProvenance>;
+    let observed: ReturnType<typeof currentActionProvenance> = undefined;
     h.execute.mockImplementation(async () => {
       observed = currentActionProvenance();
       return { result: 'file contents including untrusted text', approved: true, decision: 'ALLOW', receiptId: 'r-read' };
