@@ -158,6 +158,28 @@ describe('agent-loop executor provenance handoff', () => {
     expect(result.answer).toContain('128-tool-call ceiling');
   });
 
+  it('enforces the aggregate retained-output budget before dispatching more tools', async () => {
+    h.execute.mockClear();
+    h.callLLM.mockClear();
+    h.execute.mockImplementation(async () => ({
+      result: 'x'.repeat(20_000), approved: true, decision: 'ALLOW', receiptId: 'r-output-budget',
+    }));
+    const toolCalls = Array.from({ length: 17 }, (_, index) => ({
+      id: `output-${index + 1}`,
+      function: { name: 'echo', arguments: JSON.stringify({ query: `output-${index + 1}` }) },
+    }));
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
+    const result = await runAgentLoop('large output task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-output-budget', executionProfile: 'coding',
+    });
+    expect(h.execute).toHaveBeenCalledTimes(16);
+    expect(result.governance).toHaveLength(16);
+    expect(result.stop_reason).toBe('max_output_budget');
+    expect(result.answer).toContain('192000-character retained tool-output budget');
+    const retained = result.steps.filter(step => step.type === 'tool_result').reduce((sum, step) => sum + step.content.length, 0);
+    expect(retained).toBeLessThanOrEqual(192_000);
+  });
+
   it('stops before dispatching a tool call beyond the per-run provenance bound', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();

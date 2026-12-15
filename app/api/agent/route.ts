@@ -2,7 +2,7 @@
  * Lex CRS Agent — Direct API endpoint
  * POST /api/agent
  * Headers: x-lex-api-key (required)
- * Body: { task: string, model?: 'groq-70b' | 'groq-8b' | 'gemini-flash', stream?: boolean }
+ * Body: { task: string, model?: 'groq-70b' | 'groq-8b' | 'gemini-flash', stream?: boolean, execution_profile?: 'interactive' | 'coding' | 'deep_autonomous' | 'research' }
  *
  * Authentication happens before the body is read, so an unauthenticated request
  * never reaches a model call or a tool call. Identity comes only from the key:
