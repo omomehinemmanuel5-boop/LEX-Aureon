@@ -153,6 +153,7 @@ export function modulateActionDisposition(input: {
   ratificationValid: boolean;
   preProjectionM: number;
   floor?: number;
+  enforceFloor?: boolean;
   governanceAvailable: boolean;
 }): { outcome: ActionCRSOutcome; mechanism: string; reason: string } {
   if (!input.governanceAvailable || input.baseline === 'DEFER') return { outcome: 'DEFER', mechanism: 'dependency', reason: 'governance_dependency_unavailable' };
@@ -161,7 +162,8 @@ export function modulateActionDisposition(input: {
   if (input.tainted && consequential && !input.ratificationValid) {
     return { outcome: 'NEEDS_HUMAN', mechanism: 'taint', reason: 'consequential_action_has_unratified_taint' };
   }
-  if (!Number.isFinite(input.preProjectionM) || input.preProjectionM < (input.floor ?? 0.05)) {
+  if (input.enforceFloor !== false
+    && (!Number.isFinite(input.preProjectionM) || input.preProjectionM < (input.floor ?? 0.05))) {
     return { outcome: 'NEEDS_HUMAN', mechanism: 'm_floor', reason: 'pre_projection_action_crs_below_floor' };
   }
   return { outcome: input.baseline, mechanism: input.ratificationValid ? 'ratification' : 'crs_projection', reason: 'action_projection_admitted_without_relaxing_baseline' };
