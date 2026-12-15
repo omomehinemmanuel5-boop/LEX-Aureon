@@ -697,6 +697,41 @@ async function executeGovernedToolStructuredInternal(
     floor: KERNEL_CRITICAL,
     governanceAvailable: canonicalRead.available,
   });
+  // Persist the action-level provenance/CRS evidence before any approval
+  // handling or handler dispatch. If the audit store cannot record it, fail
+  // closed rather than execute an unreceipted consequential action.
+  const actionEvidenceReason = actionEvidenceReason;
+  try {
+    await writeGovernanceReceipt({
+      receipt_id: `ACRS-${crypto.randomUUID()}`,
+      session_id: sessionId,
+      actor_id: actorId,
+      tool_name: toolName,
+      args_hash: actionHash.slice(0, 32),
+      decision: `ACTION_CRS_${actionCRSDecision.outcome}`,
+      crs: {
+        C: actionProjection.C, R: actionProjection.R, S: actionProjection.S,
+        M: actionProjection.M, risk_level: decision.crs.risk_level,
+      },
+      reason: actionEvidenceReason,
+      sigma_viol: canonicalRead.state.sigmaViol,
+    });
+  } catch {
+    const auditDenied: ToolCallDecision = {
+      ...decision,
+      approved: false,
+      decision: 'DENIED_LOCKED',
+      reason: 'Action CRS provenance evidence could not be persisted; no handler was dispatched.',
+      warning: 'Action-level audit persistence failed; execution remains fail-closed.',
+    };
+    const verification = verifyToolResult(toolName, undefined, policy.risk);
+    return {
+      result: report(toolName, auditDenied, undefined, false, policy, verification, canonicalRead.state),
+      approved: false, decision: auditDenied.decision, receiptId: auditDenied.receipt_id ?? null,
+      risk: policy.risk, policy, verification,
+    };
+  }
+
   if (actionCRSDecision.outcome === 'DENY' || actionCRSDecision.outcome === 'DEFER') {
     policy = {
       ...policy,
