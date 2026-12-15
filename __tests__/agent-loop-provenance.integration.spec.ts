@@ -168,7 +168,11 @@ describe('agent-loop executor provenance handoff', () => {
       id: `output-${index + 1}`,
       function: { name: 'echo', arguments: JSON.stringify({ query: `output-${index + 1}` }) },
     }));
-    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
+    // Model tool calls are normally spread across turns; exercise the cumulative
+    // budget across 16 sequential outputs rather than one unrealistic 17-call burst.
+    for (const toolCall of toolCalls.slice(0, 16)) {
+      h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall] });
+    }
     const result = await runAgentLoop('large output task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-output-budget', executionProfile: 'coding',
     });
