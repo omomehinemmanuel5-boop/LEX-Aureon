@@ -1,7 +1,7 @@
 # CRS Action Provenance Gate — Implementation Plan
 
 ## Status
-Design and first deterministic reference implementation. This document does not claim full planner control or formal noninterference.
+Deterministic reference module plus an initial executor hook. This is not yet full ingestion-to-receipt provenance integration, and does not claim planner control or formal noninterference.
 
 ## Boundary and principles
 The MCP/executor boundary observes proposed actions, but Lex does not own every upstream planner. It can enforce provenance and policy on the action it receives, not prove what the planner considered internally.
@@ -12,7 +12,7 @@ Structural authorization remains first: authenticated owner/tenant/session, regi
 1. Stamp provenance at trusted ingestion boundaries. Tool names alone are not trust labels: per-tool defaults and document/source metadata must distinguish trusted internal content from external or user-pasted content.
 2. Build a dependency DAG for instruction/tool-output/plan sources. Taint propagates by worst-case join across parents and derived content; it never clears by turn count or summarization.
 3. Preserve taint as provenance fact. Exact-action ratification is a scoped authorization exception, not deletion of source history. Bind principal, owner, tenant, session, action hash, expiry, and single-use consumption.
-4. Compute an ephemeral action projection from current canonical CRS plus deterministic scope and provenance features. Do not mutate persistent session CRS for a hypothetical action.
+4. The executor currently computes an ephemeral action projection from canonical CRS, request-context presence, and its server-side action root; it does not yet receive a trusted upstream lineage DAG. This hook is a baseline, not end-to-end taint coverage. Future ingestion adapters must pass internal provenance separately from caller args/task_context. Do not mutate persistent session CRS for a hypothetical action.
 5. Modulate the registry baseline only upward: ALLOW may become NEEDS_HUMAN, DENY, or DEFER; no CRS result may relax structural controls.
 6. Persist decision-mechanism evidence and bounded taint-subgraph hash in the receipt. Persistent CRS changes only after verified execution outcome/reconciliation.
 
