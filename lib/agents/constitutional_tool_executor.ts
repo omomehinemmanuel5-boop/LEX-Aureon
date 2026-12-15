@@ -660,6 +660,11 @@ async function executeGovernedToolStructuredInternal(
   }];
   const propagatedProvenance = propagateActionTaint(actionProvenance);
   const actionTainted = propagatedProvenance.some(node => node.hasToolTaint);
+  // Stable evidence fingerprint for this executor-observed lineage snapshot.
+  // It is deliberately diagnostic until ingestion adapters supply real parent nodes.
+  const provenanceGraphHash = crypto.createHash('sha256')
+    .update(JSON.stringify(propagatedProvenance))
+    .digest('hex');
   const actionProjection = projectActionCRS(
     { C: canonicalRead.state.C, R: canonicalRead.state.R, S: canonicalRead.state.S },
     {
@@ -702,6 +707,12 @@ async function executeGovernedToolStructuredInternal(
       reasons: [...policy.reasons, `Action CRS ${actionCRSDecision.mechanism}: ${actionCRSDecision.reason}; projected M=${actionProjection.M.toFixed(4)}.`],
     };
   }
+  policy = {
+    ...policy,
+    reasons: [...policy.reasons,
+      `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; tainted=${actionTainted}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`,
+    ],
+  };
   const approvalRequestId = typeof args.approval_request_id === 'string'
     ? args.approval_request_id
     : undefined;
