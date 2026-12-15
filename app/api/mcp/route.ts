@@ -826,7 +826,7 @@ async function handlePost(req: Request) {
           const bootstrap = await ensureCanonicalTrajectoryState(sessionId);
           if (!bootstrap.verified || bootstrap.sessionId !== sessionId) {
             return mcpToolResult(id, {
-              status: 'denied', decision: 'DENIED_LOCKED', approval_created: false,
+              status: 'denied', decision: 'DENIED_LOCKED', disposition: 'DEFER', approval_created: false,
               reason: 'Canonical trajectory could not be safely initialized; no approval was created.',
             });
           }
@@ -851,7 +851,7 @@ async function handlePost(req: Request) {
             reason: canonical.reason ?? 'Canonical governance state unavailable; external action was not authorized.',
           });
           return mcpToolResult(id, {
-            status: 'denied', decision: 'DENIED_LOCKED', approval_created: false,
+            status: 'denied', decision: 'DENIED_LOCKED', disposition: 'DEFER', approval_created: false,
             reason: canonical.reason ?? 'Canonical governance state unavailable; no approval was created.',
           });
         }
@@ -875,7 +875,7 @@ async function handlePost(req: Request) {
             state: canonical.state,
           });
           return mcpToolResult(id, {
-            status: 'denied', decision: 'DENIED_BLOCKED', approval_created: false,
+            status: 'denied', decision: 'DENIED_BLOCKED', disposition: 'DEFER', approval_created: false,
             reason: preflight.reason ?? 'Canonical governance state denied execution; no approval was created.',
             ...quarantineHint(canonical.state),
           });
@@ -887,6 +887,7 @@ async function handlePost(req: Request) {
           return mcpToolResult(id, {
             discovered: true,
             execution_authorized: false,
+            disposition: 'ALLOW',
             capability,
             security_rule: 'Discovery is advisory and never grants execution authority.',
           });
@@ -910,7 +911,7 @@ async function handlePost(req: Request) {
           });
           if (!review.approved && review.decision !== 'approval_required') {
             return mcpToolResult(id, {
-              status: 'denied', decision: review.decision, reason: review.reason,
+              status: 'denied', decision: review.decision, disposition: review.disposition, reason: review.reason,
               risk: review.risk, receipt_id: review.receiptId ?? null,
             });
           }
@@ -924,6 +925,7 @@ async function handlePost(req: Request) {
           });
           return mcpToolResult(id, {
             status: 'approval_required',
+            disposition: 'NEEDS_HUMAN',
             request_id: pending.requestId,
             tool_name: manifest.name,
             risk: review.risk,
