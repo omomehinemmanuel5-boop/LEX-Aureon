@@ -62,6 +62,7 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
       approved: true,
       decision: 'APPROVED',
       receiptId: 'synthetic-governance-receipt',
+      verification: { status: 'verified', summary: 'Synthetic read handler completed successfully.' },
     }));
   });
 

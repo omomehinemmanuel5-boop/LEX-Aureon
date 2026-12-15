@@ -266,6 +266,73 @@ describe('validated GitHub branch and PR tools', () => {
     expect(payload.branch).toBe('fix/patch-target');
   });
 
+  it('returns DEFER when the canonical governance dependency is unavailable', async () => {
+    readCanonicalGovernanceState.mockResolvedValueOnce({
+      available: false,
+      reason: 'canonical_state_storage_unavailable',
+    });
+    const handler = vi.fn(async () => 'must not be called');
+    const result = await executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, handler,
+      'approval-e2e-session', 'read repository documentation',
+      'approval-e2e-actor', undefined, 'internal', 'owner-1', 'tenant-1',
+    );
+
+    expect(result.approved).toBe(false);
+    expect(result.disposition).toBe('DEFER');
+    expect(result.result).toContain('DEFER');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('normalizes an interceptor denial to DENY even when central policy says ALLOW', async () => {
+    interceptToolCall.mockResolvedValueOnce({
+      approved: false,
+      decision: 'DENIED_BLOCKED',
+      reason: 'interceptor_refused',
+      receipt_id: 'interceptor-denial',
+      crs: { C: 1, R: 1, S: 1, M: 1, risk_level: 'MEDIUM' },
+      health_band: 'OPTIMAL',
+      sigma_viol: 0,
+    });
+    const handler = vi.fn(async () => 'must not be called');
+    const result = await executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, handler,
+      'approval-e2e-session', 'read repository documentation',
+      'approval-e2e-actor', undefined, 'internal', 'owner-1', 'tenant-1',
+    );
+
+    expect(result.policy?.disposition).toBe('ALLOW');
+    expect(result.approved).toBe(false);
+    expect(result.disposition).toBe('DENY');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('blocks direct default-branch edits to governance enforcement code before handler dispatch', async () => {
+    const handler = vi.fn(async () => 'must not be called');
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      {
+        path: 'lib/agents/tool_capability_registry.ts',
+        content: 'weaken enforcement',
+        message: 'attempt direct policy edit',
+      },
+      handler,
+      'approval-e2e-session',
+      'modify the capability registry',
+      'approval-e2e-actor',
+      undefined,
+      'internal',
+      'owner-1',
+      'tenant-1',
+    );
+
+    expect(result.approved).toBe(false);
+    expect(result.disposition).toBe('DENY');
+    expect(result.result).toContain('reviewable pull request');
+    expect(handler).not.toHaveBeenCalled();
+    expect(getGitHubCredentialForApprovedAction).not.toHaveBeenCalled();
+  });
+
   it('creates a branch from main and refuses to overwrite an existing branch', async () => {
     const created = await create_branch({ branch: 'fix/new-branch' });
     expect(created).toContain('Created branch fix/new-branch from main');

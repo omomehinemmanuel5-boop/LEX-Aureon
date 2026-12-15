@@ -7,8 +7,11 @@ export type GovernanceRisk = 'read' | 'recovery' | 'write' | 'external' | 'destr
 
 export type VerificationStatus = 'verified' | 'unknown' | 'not_started' | 'failed';
 
+export type GovernanceDisposition = 'ALLOW' | 'DENY' | 'NEEDS_HUMAN' | 'DEFER';
+
 export interface GovernancePolicyDecision {
-  decision: 'allow' | 'deny' | 'approval_required';
+  decision: 'allow' | 'deny' | 'approval_required' | 'defer';
+  disposition: GovernanceDisposition;
   risk: GovernanceRisk;
   requiresApproval: boolean;
   policyVersion: string;
@@ -31,7 +34,82 @@ const APPROVAL_TOKEN_VERSION = 'approval-v1';
 const APPROVAL_TTL_MS = 15 * 60 * 1000;
 const CLOCK_SKEW_MS = 30 * 1000;
 const SECRET_KEY = /(?:pass(?:word|phrase)?|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key|access[_-]?key)/i;
+
 const MAX_REDACTION_DEPTH = 8;
+
+const GOVERNANCE_WRITE_TOOLS = new Set([
+  'write_file', 'write_file_governed', 'create_file', 'patch_file',
+  'delete_file', 'delete_directory',
+]);
+const PROTECTED_GOVERNANCE_PREFIXES = [
+  'lib/agents/', 'lib/lex_crs_agent/', 'app/api/mcp/', '.github/workflows/',
+];
+const PROTECTED_GOVERNANCE_PATHS = new Set([
+  'lib', 'app/api', '.github',
+  'lib/approval_requests.ts', 'lib/mcp_oauth.ts', 'lib/mcp_route_policy.ts',
+  'lib/praxis.ts', 'lib/sovereign_kernel.ts', 'lib/kv.ts',
+]);
+
+/**
+ * Enforcement code may be changed only on a reviewable feature branch.
+ * The ordinary action approval is still required by the capability registry;
+ * the branch/PR review is a second, independent gate before these changes can
+ * reach main. This guard applies centrally to write, patch, create and delete
+ * tools so adapters cannot bypass it.
+ */
+export function evaluateGovernancePathIntegrity(
+  toolName: string,
+  args: Record<string, unknown>,
+): { allowed: boolean; reason: string } {
+  if (!GOVERNANCE_WRITE_TOOLS.has(toolName)) {
+    return { allowed: true, reason: 'Tool does not mutate a repository path.' };
+  }
+  if (toolName === 'patch_file' && args.dry_run === true) {
+    return { allowed: true, reason: 'Read-only patch preview does not mutate protected governance code.' };
+  }
+  const rawPath = typeof args.path === 'string' ? args.path : '';
+  if (!rawPath) return { allowed: true, reason: 'No repository path supplied.' };
+  const normalized = rawPath.replace(/\\/g, '/').toLowerCase();
+  if (normalized.startsWith('/') || normalized.split('/').some(part => part === '.' || part === '..')) {
+    return { allowed: false, reason: 'Repository writes must use canonical relative paths without traversal segments.' };
+  }
+  const protectedPath = PROTECTED_GOVERNANCE_PATHS.has(normalized)
+    || PROTECTED_GOVERNANCE_PREFIXES.some(prefix =>
+      normalized === prefix.slice(0, -1) || normalized.startsWith(prefix));
+  if (!protectedPath) return { allowed: true, reason: 'Target is outside protected governance code.' };
+  const targetBranch = typeof args.branch === 'string' ? args.branch : '';
+  const reviewableBranch = /^(fix|govern)\/[A-Za-z0-9._/-]{1,180}$/.test(targetBranch)
+    && !targetBranch.includes('..') && !targetBranch.includes('//') && !targetBranch.endsWith('/')
+    && !targetBranch.split('/').some(part => part === '.' || part === '..');
+  if (!reviewableBranch) {
+    return {
+      allowed: false,
+      reason: 'Protected governance code cannot be written directly to the default branch; use a non-main fix/* or govern/* branch and a reviewable pull request.',
+    };
+  }
+  return {
+    allowed: true,
+    reason: 'Protected governance code is restricted to a reviewable non-main branch; normal action approval and PR review remain required.',
+  };
+}
+
+export function deferGovernanceDecision(input: {
+  toolName: string;
+  actorId: string;
+  sessionId: string;
+  reason: string;
+  risk?: GovernanceRisk;
+}): GovernancePolicyDecision {
+  return {
+    decision: 'defer',
+    disposition: 'DEFER',
+    risk: input.risk ?? 'read',
+    requiresApproval: false,
+    policyVersion: POLICY_VERSION,
+    reasons: [input.reason],
+    constraints: { actorId: input.actorId, sessionId: input.sessionId, toolName: input.toolName },
+  };
+}
 
 function stableValue(value: unknown, depth = 0): unknown {
   if (depth > MAX_REDACTION_DEPTH) return '[depth-limited]';
@@ -299,14 +377,18 @@ export function evaluateToolGovernance(input: {
   // bootstrap path while keeping its write classification for CRS/M escalation.
   const governanceTurnOwnsAuthorization = input.toolName === 'run_governance'
     && input.args.governance_mode !== 'simulate';
-  const requiresApproval = !governanceTurnOwnsAuthorization
+  // Approval creation is the human-approval bootstrap control. Requiring an
+  // approval to request an approval creates a deadlock, so this one operation
+  // is explicitly exempt while the consequential target action remains gated.
+  const approvalControl = input.toolName === 'request_approval';
+  const requiresApproval = !approvalControl && !governanceTurnOwnsAuthorization
     && ((risk !== 'read' && risk !== 'recovery')
       || (resolvedCapability?.approvalRequired ?? false));
   const reasons: string[] = [];
   if (!input.authorized) {
     reasons.push('Caller or capability scope does not authorize this tool.');
     return {
-      decision: 'deny', risk, requiresApproval, policyVersion: POLICY_VERSION, reasons,
+      decision: 'deny', disposition: 'DENY', risk, requiresApproval, policyVersion: POLICY_VERSION, reasons,
       constraints: { actorId: input.actorId, sessionId: input.sessionId, toolName: input.toolName },
     };
   }
@@ -323,7 +405,7 @@ export function evaluateToolGovernance(input: {
   if (requiresApproval && !approval.valid) {
     reasons.push(approval.reason);
     return {
-      decision: 'approval_required', risk, requiresApproval, policyVersion: POLICY_VERSION, reasons,
+      decision: 'approval_required', disposition: 'NEEDS_HUMAN', risk, requiresApproval, policyVersion: POLICY_VERSION, reasons,
       constraints: { actorId: input.actorId, sessionId: input.sessionId, toolName: input.toolName },
     };
   }
@@ -331,7 +413,7 @@ export function evaluateToolGovernance(input: {
   reasons.push(`Classified as ${risk}; arguments are receipt-hashed without diagnostic disclosure.`);
   if (approval.approvalId) reasons.push(`Signed approval ${approval.approvalId} is bound to this action.`);
   return {
-    decision: 'allow', risk, requiresApproval, policyVersion: POLICY_VERSION, reasons,
+    decision: 'allow', disposition: 'ALLOW', risk, requiresApproval, policyVersion: POLICY_VERSION, reasons,
     ...(approval.approvalId ? { approvalId: approval.approvalId } : {}),
     constraints: { actorId: input.actorId, sessionId: input.sessionId, toolName: input.toolName },
   };
