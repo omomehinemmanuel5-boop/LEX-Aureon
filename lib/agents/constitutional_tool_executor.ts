@@ -4,6 +4,7 @@ import {
   propagateActionTaint,
   projectActionCRS,
   modulateActionDisposition,
+  requiresActionCRSRatification,
   type ActionProvenanceNode,
   type ActionCRSOutcome,
 } from './action_provenance_crs';
@@ -768,8 +769,7 @@ async function executeGovernedToolStructuredInternal(
       reasons: ['approval_request_id is valid only for an approval-gated action and cannot be combined with approval_token.'],
     };
   }
-  const actionCRSRequiresHuman = actionCRSDecision.outcome === 'NEEDS_HUMAN'
-    && (actionCRSDecision.mechanism === 'taint' || actionCRSDecision.mechanism === 'm_floor');
+  const actionCRSRequiresHuman = requiresActionCRSRatification(actionCRSDecision);
   const requestApprovalCanReplaceToken = Boolean(
     (!actionCRSRequiresHuman && (hasScopedGrantMatch || planAuthorizationValid))
     || (approvalRequestId
