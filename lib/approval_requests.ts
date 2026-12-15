@@ -4,7 +4,7 @@ import { getToolCapability } from './agents/tool_capability_registry';
 
 const REQUEST_TTL_MS = 15 * 60 * 1000;
 const APPROVAL_METADATA_KEYS = new Set([
-  'approval_token', 'approval_id', 'approval_request_id', 'approval', 'approval_request',
+  'approval_token', 'approval_id', 'approval_request_id', 'approval', 'approval_request', '__provenance', '__lex_provenance',
 ]);
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
