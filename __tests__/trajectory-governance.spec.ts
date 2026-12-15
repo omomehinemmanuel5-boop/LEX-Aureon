@@ -220,6 +220,23 @@ describe('trajectory governance', () => {
     expect(state.driftScore).toBe(0);
     expect(state.locked).toBe(false);
   });
+  it('preserves the cursor and locks when a dispatched side effect has an unknown outcome', () => {
+    const claimed = { ...createTrajectoryState(plan), inFlight: true };
+    const next = reconcileTrajectoryOutcome(claimed, {
+      actionId: 'a1',
+      dispatched: true,
+      success: false,
+      executionStatus: 'unknown',
+      actualEffect: 'The remote write response was lost; resource state is unknown.',
+    });
+    expect(next.currentStep).toBe(0);
+    expect(next.completed).toEqual([]);
+    expect(next.driftScore).toBe(0);
+    expect(next.locked).toBe(true);
+    expect(next.lockReason).toBe('execution_outcome_unknown');
+    expect(next.inFlight).toBe(false);
+  });
+
   it('releases a pre-dispatch denial without consuming the cursor or changing drift', () => {
     const claimed = { ...createTrajectoryState(plan), inFlight: true, driftScore: 0.25 };
     const next = reconcileTrajectoryOutcome(claimed, {
