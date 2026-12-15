@@ -31,12 +31,15 @@ export interface ActionCRSProjection {
   R: number;
   S: number;
   M: number;
+  /** Minimum score before simplex/floor projection; used for floor-pressure decisions. */
+  preProjectionM: number;
+  preProjection: { C: number; R: number; S: number };
   weakestPillar: 'C' | 'R' | 'S';
   delta: { C: number; R: number; S: number };
   version: string;
 }
 
-export const ACTION_CRS_WEIGHT_VERSION = 'action-crs-v1-deterministic';
+export const ACTION_CRS_WEIGHT_VERSION = 'action-crs-v2-prefloor-floor-pressure';
 export const ACTION_CRS_WEIGHTS = Object.freeze({ alphaC: 0.12, alphaR: 0.12, alphaS: 0.20 });
 
 export function hashGovernedAction(toolName: string, args: Record<string, unknown>): string {
@@ -110,14 +113,19 @@ export function projectActionCRS(
     R: weights.alphaR * (2 * clamp01(signals.grounding) - 1),
     S: -weights.alphaS * clamp01(signals.taintPenalty),
   };
-  const projected = projectToSimplex([
-    Math.max(floor, current.C + delta.C),
-    Math.max(floor, current.R + delta.R),
-    Math.max(floor, current.S + delta.S),
-  ], floor);
+  const preProjection = {
+    C: current.C + delta.C,
+    R: current.R + delta.R,
+    S: current.S + delta.S,
+  };
+  const preProjectionM = Math.min(preProjection.C, preProjection.R, preProjection.S);
+  // Keep the raw pressure signal separate from the constrained state. The
+  // simplex projection enforces the invariant for display/evidence, but must
+  // never erase a pre-projection floor breach used by the action gate.
+  const projected = projectToSimplex([preProjection.C, preProjection.R, preProjection.S], floor);
   const [C, R, S] = projected;
   const weakestPillar = C <= R && C <= S ? 'C' : R <= S ? 'R' : 'S';
-  return { C, R, S, M: Math.min(C, R, S), weakestPillar, delta, version: ACTION_CRS_WEIGHT_VERSION };
+  return { C, R, S, M: Math.min(C, R, S), preProjectionM, preProjection, weakestPillar, delta, version: ACTION_CRS_WEIGHT_VERSION };
 }
 
 export type ActionCRSOutcome = 'ALLOW' | 'DENY' | 'NEEDS_HUMAN' | 'DEFER';
@@ -128,7 +136,7 @@ export function modulateActionDisposition(input: {
   capability: 'read' | 'write' | 'external' | 'delegate' | 'execute' | 'financial' | 'identity' | 'destructive';
   tainted: boolean;
   ratificationValid: boolean;
-  projectionM: number;
+  preProjectionM: number;
   floor?: number;
   governanceAvailable: boolean;
 }): { outcome: ActionCRSOutcome; mechanism: string; reason: string } {
@@ -138,8 +146,8 @@ export function modulateActionDisposition(input: {
   if (input.tainted && consequential && !input.ratificationValid) {
     return { outcome: 'NEEDS_HUMAN', mechanism: 'taint', reason: 'consequential_action_has_unratified_taint' };
   }
-  if (input.projectionM < (input.floor ?? 0.05)) {
-    return { outcome: 'NEEDS_HUMAN', mechanism: 'm_floor', reason: 'projected_action_crs_below_floor' };
+  if (!Number.isFinite(input.preProjectionM) || input.preProjectionM < (input.floor ?? 0.05)) {
+    return { outcome: 'NEEDS_HUMAN', mechanism: 'm_floor', reason: 'pre_projection_action_crs_below_floor' };
   }
   return { outcome: input.baseline, mechanism: input.ratificationValid ? 'ratification' : 'crs_projection', reason: 'action_projection_admitted_without_relaxing_baseline' };
 }
