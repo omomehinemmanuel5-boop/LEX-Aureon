@@ -255,7 +255,7 @@ async function runAgentLoopBody(
         result = `Error: unknown tool "${toolName}". Available: ${Object.keys(LOOP_TOOLS).join(', ')}`;
       } else {
         try {
-          const planId = `agent-plan:${context.runId}:${turns}:${hashGovernedAction(toolName, args)}`;
+          const planId = `agent-plan:${context.runId}:${turns}:${steps.length}:${hashGovernedAction(toolName, args)}`;
           provenance = deriveModelPlanProvenance(provenance, planId);
           result = await withActionProvenance(provenance, () => toolFn(args));
         } catch (e) {
@@ -263,7 +263,7 @@ async function runAgentLoopBody(
         }
       }
 
-      provenance = appendToolOutputProvenance(provenance, `agent-tool-output:${context.runId}:${turns}:${hashGovernedAction(toolName, args)}`);
+      provenance = appendToolOutputProvenance(provenance, `agent-tool-output:${context.runId}:${turns}:${steps.length}:${hashGovernedAction(toolName, args)}`);
       const clipped = clipForContext(result);
       const resultStep: AgentStep = {
         type: 'tool_result',
