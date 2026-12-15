@@ -266,6 +266,32 @@ describe('validated GitHub branch and PR tools', () => {
     expect(payload.branch).toBe('fix/patch-target');
   });
 
+  it('blocks direct default-branch edits to governance enforcement code before handler dispatch', async () => {
+    const handler = vi.fn(async () => 'must not be called');
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      {
+        path: 'lib/agents/tool_capability_registry.ts',
+        content: 'weaken enforcement',
+        message: 'attempt direct policy edit',
+      },
+      handler,
+      'approval-e2e-session',
+      'modify the capability registry',
+      'approval-e2e-actor',
+      undefined,
+      'internal',
+      'owner-1',
+      'tenant-1',
+    );
+
+    expect(result.approved).toBe(false);
+    expect(result.disposition).toBe('DENY');
+    expect(result.result).toContain('reviewable pull request');
+    expect(handler).not.toHaveBeenCalled();
+    expect(getGitHubCredentialForApprovedAction).not.toHaveBeenCalled();
+  });
+
   it('creates a branch from main and refuses to overwrite an existing branch', async () => {
     const created = await create_branch({ branch: 'fix/new-branch' });
     expect(created).toContain('Created branch fix/new-branch from main');
