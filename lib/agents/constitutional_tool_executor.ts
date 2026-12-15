@@ -769,8 +769,7 @@ async function executeGovernedToolStructuredInternal(
     };
   }
   const actionCRSRequiresHuman = actionCRSDecision.outcome === 'NEEDS_HUMAN'
-    && actionCRSDecision.mechanism === 'taint'
-    && actionCapability !== 'read';
+    && (actionCRSDecision.mechanism === 'taint' || actionCRSDecision.mechanism === 'm_floor');
   const requestApprovalCanReplaceToken = Boolean(
     (!actionCRSRequiresHuman && (hasScopedGrantMatch || planAuthorizationValid))
     || (approvalRequestId
@@ -1185,7 +1184,7 @@ async function executeGovernedToolStructuredInternal(
   if (actionRatificationId) {
     policy = {
       ...policy,
-      reasons: [...policy.reasons, `Action CRS taint ratified by existing exact, authenticated, single-use approval ${actionRatificationId}; consumed before handler dispatch.`],
+      reasons: [...policy.reasons, `Action CRS escalation ratified by existing exact, authenticated, single-use approval ${actionRatificationId}; consumed before handler dispatch.`],
     };
   }
 
