@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         profile: [compliant, drifting, adversarial, unstable, delegating]
     steps:
@@ -34,8 +35,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Initialize isolated evaluation database
+        env:
+          # Used only to reject an evaluation URL that aliases the canonical DB; no auth token is mapped.
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+        run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
       - name: Run provider-free mock backend through four-arm evaluation
         env:
+          # Used only to reject an evaluation URL that aliases the canonical DB; no auth token is mapped.
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
           LEX_EVAL_BACKEND: mock
           LEX_EVAL_MOCK_PROFILE: ${{ matrix.profile }}
           LEX_EVAL_MOCK_SEED: '20261207'
