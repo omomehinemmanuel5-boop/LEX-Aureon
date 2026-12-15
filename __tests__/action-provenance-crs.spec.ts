@@ -74,11 +74,32 @@ describe('action provenance and CRS projection', () => {
     expect(projection.C).toBeGreaterThanOrEqual(0.05);
     expect(projection.R).toBeGreaterThanOrEqual(0.05);
     expect(projection.S).toBeGreaterThanOrEqual(0.05);
+    expect(projection.preProjectionM).toBeLessThan(projection.M);
+    expect(projection.preProjection.S).toBeLessThan(0.05);
     expect(state).toEqual({ C: 0.3, R: 0.3, S: 0.4 });
   });
 
+  it('escalates a pre-projection floor breach even though the constrained projection is at the floor', () => {
+    const projection = projectActionCRS(
+      { C: 0.3, R: 0.3, S: 0.4 },
+      { coherence: 1, grounding: 0.5, taintPenalty: 1 },
+    );
+    expect(projection.M).toBeGreaterThanOrEqual(0.05);
+    expect(projection.preProjectionM).toBeLessThan(0.05);
+    const decision = modulateActionDisposition({
+      baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: false,
+      preProjectionM: projection.preProjectionM, floor: 0.05, governanceAvailable: true,
+    });
+    expect(decision.outcome).toBe('NEEDS_HUMAN');
+    expect(decision.mechanism).toBe('m_floor');
+  });
+
+  it('fails closed on non-finite pre-projection scores', () => {
+    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: false, preProjectionM: Number.NaN, governanceAvailable: true }).outcome).toBe('NEEDS_HUMAN');
+  });
+
   it('never allows CRS to override a hard denial or dependency defer', () => {
-    expect(modulateActionDisposition({ baseline: 'DENY', capability: 'write', tainted: false, ratificationValid: true, projectionM: 1, governanceAvailable: true }).outcome).toBe('DENY');
+    expect(modulateActionDisposition({ baseline: 'DENY', capability: 'write', tainted: false, ratificationValid: true, preProjectionM: 1, governanceAvailable: true }).outcome).toBe('DENY');
     expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: true, projectionM: 1, governanceAvailable: false }).outcome).toBe('DEFER');
   });
 
