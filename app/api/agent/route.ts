@@ -12,7 +12,7 @@
 
 import { publicError } from '@/lib/safe_error';
 import { NextResponse } from 'next/server';
-import { runAgentLoop } from '@/lib/lex_crs_agent/loop';
+import { runAgentLoop, type AgentExecutionProfile, type AgentRunContext } from '@/lib/lex_crs_agent/loop';
 import type { ModelId } from '@/lib/lex_crs_agent/router';
 import { extractApiKey, canonicalMcpSessionId, defaultMcpSessionId } from '@/lib/mcp_http';
 import { validateApiKey, consumeApiKeyById } from '@/lib/api_keys';
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
   // 2. Derive identity from the authenticated key only.
   const ownerId = validation.key.id;
   const actorId = `api_key:${ownerId}`;
-  const context = {
+  const context: AgentRunContext = {
     actorId,
     ownerId,
     runId: crypto.randomUUID(),
@@ -80,12 +80,17 @@ export async function POST(req: Request) {
   }
 
   // 4. Parse the body. Any identity field in it is ignored by design.
-  let body: { task?: string; model?: string; stream?: boolean; profile?: string };
+  let body: { task?: string; model?: string; stream?: boolean; profile?: string; execution_profile?: string };
   try { body = await req.json(); }
   catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }); }
 
-  const { task, model, stream = false, profile = 'standard' } = body as { task?: string; model?: string; stream?: boolean; profile?: string };
+  const { task, model, stream = false, profile = 'standard', execution_profile = 'interactive' } = body as { task?: string; model?: string; stream?: boolean; profile?: string; execution_profile?: string };
   if (!task?.trim()) return NextResponse.json({ error: 'task required' }, { status: 400 });
+  const executionProfiles: AgentExecutionProfile[] = ['interactive', 'coding', 'deep_autonomous', 'research'];
+  if (!executionProfiles.includes(execution_profile as AgentExecutionProfile)) {
+    return NextResponse.json({ error: 'execution_profile must be interactive, coding, deep_autonomous, or research' }, { status: 400 });
+  }
+  context.executionProfile = execution_profile as AgentExecutionProfile;
 
   const validModels: ModelId[] = ['groq-70b', 'groq-8b', 'gemini-flash'];
   const selectedModel = validModels.includes(model as ModelId) ? (model as ModelId) : undefined;

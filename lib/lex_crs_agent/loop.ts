@@ -38,20 +38,39 @@ export interface AgentResult {
   steps: AgentStep[];
   model: ModelId;
   turns: number;
-  stop_reason?: 'answer' | 'max_turns' | 'max_tool_calls' | 'repeated_tool_call' | 'cancelled';
+  stop_reason?: 'answer' | 'max_turns' | 'max_tool_calls' | 'max_output_budget' | 'repeated_tool_call' | 'cancelled';
   /** One structured governance record per tool call, in order. The full record stays in receipts. */
   governance?: GovernanceRecord[];
 }
 
 const TOOL_RESULT_BUDGET = 12_000;
-// A hard per-run call ceiling bounds both the server-owned provenance DAG and
-// the number of tool results retained in the model conversation.
-export const MAX_AGENT_TOOL_CALLS = 32;
+export type AgentExecutionProfile = 'interactive' | 'coding' | 'deep_autonomous' | 'research';
+export interface AgentExecutionBudget {
+  maxToolCalls: number;
+  maxTurns: number;
+  maxRetainedOutputChars: number;
+  maxProvenanceNodes: number;
+}
+const EXECUTION_BUDGETS: Record<AgentExecutionProfile, Omit<AgentExecutionBudget, 'maxProvenanceNodes'>> = {
+  interactive: { maxToolCalls: 32, maxTurns: 15, maxRetainedOutputChars: 64_000 },
+  coding: { maxToolCalls: 128, maxTurns: 40, maxRetainedOutputChars: 192_000 },
+  deep_autonomous: { maxToolCalls: 256, maxTurns: 60, maxRetainedOutputChars: 256_000 },
+  research: { maxToolCalls: 192, maxTurns: 50, maxRetainedOutputChars: 256_000 },
+};
+// Backward-compatible default for existing callers and tests.
+export const MAX_AGENT_TOOL_CALLS = EXECUTION_BUDGETS.interactive.maxToolCalls;
+export function getAgentExecutionBudget(profile: AgentExecutionProfile = 'interactive'): AgentExecutionBudget {
+  const selected = EXECUTION_BUDGETS[profile] ?? EXECUTION_BUDGETS.interactive;
+  // One task root plus at most one plan, action, and output node per tool call.
+  return { ...selected, maxProvenanceNodes: 1 + selected.maxToolCalls * 3 };
+}
 const MAX_REPEATED_CALLS = 2;
 
-function clipForContext(text: string): { text: string; truncated: boolean } {
-  if (text.length <= TOOL_RESULT_BUDGET) return { text, truncated: false };
-  const half = Math.floor((TOOL_RESULT_BUDGET - 200) / 2);
+function clipForContext(text: string, maxChars = TOOL_RESULT_BUDGET): { text: string; truncated: boolean } {
+  const limit = Math.max(0, Math.min(TOOL_RESULT_BUDGET, maxChars));
+  if (text.length <= limit) return { text, truncated: false };
+  if (limit <= 200) return { text: text.slice(0, limit), truncated: true };
+  const half = Math.floor((limit - 200) / 2);
   const omitted = text.length - half * 2;
   return {
     truncated: true,
@@ -102,6 +121,8 @@ export interface AgentRunContext {
   runId: string;
   /** Client disconnect or abort. Checked before every turn and tool call. */
   signal?: AbortSignal;
+  /** Selected by the authenticated caller; never read from model-generated tool arguments. */
+  executionProfile?: AgentExecutionProfile;
 }
 
 // Identity fields a model may try to supply. They are removed from tool arguments
@@ -201,12 +222,13 @@ async function runAgentLoopBody(
   const steps: AgentStep[] = [];
   let turns = 0;
   let lastModel: ModelId = 'groq-70b';
-  const MAX_TURNS = 15;
+  const budget = getAgentExecutionBudget(context.executionProfile);
+  let retainedToolOutputChars = 0;
   let toolCallCount = 0;
   let lastSignature = '';
   let repeatCount = 0;
 
-  while (turns < MAX_TURNS) {
+  while (turns < budget.maxTurns) {
     if (context.signal?.aborted) {
       return { answer: 'Run cancelled before completion.', steps, model: lastModel, turns, stop_reason: 'cancelled' };
     }
@@ -229,12 +251,19 @@ async function runAgentLoopBody(
     });
 
     for (const tc of response.tool_calls) {
-      if (toolCallCount >= MAX_AGENT_TOOL_CALLS) {
-        const answer = `Stopped: reached the ${MAX_AGENT_TOOL_CALLS}-tool-call ceiling. The task is incomplete; no further tool was dispatched.`;
+      if (toolCallCount >= budget.maxToolCalls) {
+        const answer = `Stopped: reached the ${budget.maxToolCalls}-tool-call ceiling for the ${context.executionProfile ?? 'interactive'} profile. The task is incomplete; no further tool was dispatched.`;
         const step: AgentStep = { type: 'answer', content: answer, model: response.model };
         steps.push(step);
         onStep?.(step);
         return { answer, steps, model: lastModel, turns, stop_reason: 'max_tool_calls' };
+      }
+      if (retainedToolOutputChars >= budget.maxRetainedOutputChars) {
+        const answer = `Stopped: reached the ${budget.maxRetainedOutputChars}-character retained tool-output budget. The task is incomplete; no further tool was dispatched.`;
+        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
+        steps.push(step);
+        onStep?.(step);
+        return { answer, steps, model: lastModel, turns, stop_reason: 'max_output_budget' };
       }
       toolCallCount++;
       if (context.signal?.aborted) {
@@ -291,7 +320,9 @@ async function runAgentLoopBody(
 
       const outputTrust = getToolCapability(toolName)?.outputTrust ?? 'untrusted_external';
       provenance = appendToolOutputProvenance(provenance, `agent-tool-output:${context.runId}:${turns}:${steps.length}:${hashGovernedAction(toolName, args)}`, outputTrust);
-      const clipped = clipForContext(result);
+      const remainingOutputChars = budget.maxRetainedOutputChars - retainedToolOutputChars;
+      const clipped = clipForContext(result, remainingOutputChars);
+      retainedToolOutputChars += clipped.text.length;
       const resultStep: AgentStep = {
         type: 'tool_result',
         // Keep only the bounded representation in retained run history.
@@ -307,11 +338,25 @@ async function runAgentLoopBody(
         content: clipped.text,
         name: tc.id,
       });
+      if (clipped.truncated && retainedToolOutputChars >= budget.maxRetainedOutputChars) {
+        const answer = `Stopped: the retained tool-output budget (${budget.maxRetainedOutputChars} characters) was exhausted. The latest result was truncated and the task is incomplete.`;
+        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
+        steps.push(step);
+        onStep?.(step);
+        return { answer, steps, model: lastModel, turns, stop_reason: 'max_output_budget' };
+      }
+      if (provenance.graph.length > budget.maxProvenanceNodes) {
+        const answer = 'Stopped: provenance graph exceeded its profile-derived safety bound. No further tool was dispatched.';
+        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
+        steps.push(step);
+        onStep?.(step);
+        return { answer, steps, model: lastModel, turns, stop_reason: 'max_tool_calls' };
+      }
     }
   }
 
   const answer =
-    `Stopped: reached the ${MAX_TURNS}-turn ceiling without producing a final answer, ` +
+    `Stopped: reached the ${budget.maxTurns}-turn ceiling without producing a final answer, ` +
     `so the task is probably incomplete. The steps above are partial work, not a finished result.`;
   steps.push({ type: 'answer', content: answer });
   return { answer, steps, model: lastModel, turns, stop_reason: 'max_turns' };

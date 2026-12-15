@@ -11,11 +11,18 @@ vi.mock('../lib/agents/constitutional_tool_executor', () => ({
   executeGovernedToolStructured: h.execute,
 }));
 
-import { MAX_AGENT_TOOL_CALLS, runAgentLoop } from '@/lib/lex_crs_agent/loop';
+import { MAX_AGENT_TOOL_CALLS, getAgentExecutionBudget, runAgentLoop } from '@/lib/lex_crs_agent/loop';
 import { currentActionProvenance, recordExecutorActionProvenance } from '@/lib/agents/action_provenance_context';
 import { propagateActionTaint } from '@/lib/agents/action_provenance_crs';
 
 describe('agent-loop executor provenance handoff', () => {
+  it('defines bounded workload profiles with provenance capacity scaled to the call budget', () => {
+    expect(getAgentExecutionBudget('interactive')).toMatchObject({ maxToolCalls: 32, maxTurns: 15, maxProvenanceNodes: 97 });
+    expect(getAgentExecutionBudget('coding')).toMatchObject({ maxToolCalls: 128, maxTurns: 40, maxProvenanceNodes: 385 });
+    expect(getAgentExecutionBudget('deep_autonomous')).toMatchObject({ maxToolCalls: 256, maxTurns: 60, maxProvenanceNodes: 769 });
+    expect(getAgentExecutionBudget('research')).toMatchObject({ maxToolCalls: 192, maxTurns: 50, maxProvenanceNodes: 577 });
+    expect(getAgentExecutionBudget('invalid' as never)).toEqual(getAgentExecutionBudget('interactive'));
+  });
   it('passes server-stamped tool-output lineage into the next governed executor call', async () => {
     const capture: { seen: ReturnType<typeof currentActionProvenance> } = { seen: undefined };
     h.execute.mockImplementation(async () => {
@@ -129,6 +136,26 @@ describe('agent-loop executor provenance handoff', () => {
     expect(toolResult?.truncated).toBe(true);
     expect(toolResult?.content.length).toBeLessThanOrEqual(12_000);
     expect(toolResult?.content).toContain('characters omitted');
+  });
+
+  it('allows a coding run to exceed the interactive ceiling but still enforces its own hard limit', async () => {
+    h.execute.mockClear();
+    h.callLLM.mockClear();
+    h.execute.mockImplementation(async () => ({ result: 'ok', approved: true, decision: 'ALLOW', receiptId: 'r-coding' }));
+    const toolCalls = Array.from({ length: 129 }, (_, index) => ({
+      id: `coding-${index + 1}`,
+      function: { name: 'echo', arguments: JSON.stringify({ query: `coding-${index + 1}` }) },
+    }));
+    h.callLLM
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed', tool_calls: [] });
+    const result = await runAgentLoop('large coding task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-coding-budget', executionProfile: 'coding',
+    });
+    expect(h.execute).toHaveBeenCalledTimes(128);
+    expect(result.governance).toHaveLength(128);
+    expect(result.stop_reason).toBe('max_tool_calls');
+    expect(result.answer).toContain('128-tool-call ceiling');
   });
 
   it('stops before dispatching a tool call beyond the per-run provenance bound', async () => {
