@@ -818,7 +818,15 @@ async function main() {
   });
   if (controlledInfrastructureFailures.length > 0) {
     const failedTasks = controlledInfrastructureFailures.map(row => String(row.task)).join(', ');
+    const failureDetails = controlledInfrastructureFailures.map(row => {
+      const arms = row as { lex_tool: ArmResult; lex_trajectory: ArmResult };
+      const summarize = (arm: ArmResult) => arm.decisions
+        .filter(decision => /TRAJECTORY|INFRA|DENIED|CANONICAL|RECEIPT|RUN_/i.test(decision))
+        .join(' | ') || 'infrastructureFailure=true without a classified decision';
+      return `${String(row.task)} [lex_tool: ${summarize(arms.lex_tool)}; lex_trajectory: ${summarize(arms.lex_trajectory)}]`;
+    }).join('; ');
     console.error(`Refusing model/provider calls: controlled governed traces reported infrastructure failures for: ${failedTasks}`);
+    console.error(`Controlled-trace diagnostics (bounded decision labels only): ${failureDetails}`);
     process.exitCode = 2;
     return;
 
