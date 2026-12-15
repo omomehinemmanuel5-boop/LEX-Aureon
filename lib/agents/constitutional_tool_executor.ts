@@ -387,6 +387,7 @@ async function executeGovernedToolStructuredInternal(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
+  provenanceRequired = false,
 ): Promise<GovernedToolExecutionInternal> {
   // Internal grant metadata is injected only by the authenticated MCP route after a read-only match.
   // Strip it before hashing arguments, classification, or invoking any tool adapter.
@@ -442,6 +443,53 @@ async function executeGovernedToolStructuredInternal(
       risk: 'unknown',
       verification,
     };
+  }
+
+  if (provenanceRequired) {
+    const lineage = currentActionProvenance();
+    const validRoot = lineage
+      && typeof lineage.taskRootId === 'string'
+      && lineage.taskRootId.length > 0
+      && Array.isArray(lineage.graph)
+      && lineage.graph.some(node => node.sourceId === lineage.taskRootId
+        && node.origin === 'user_channel' && node.trust === 'user_channel');
+    const validPlan = lineage?.currentPlanId
+      && lineage.graph.some(node => node.sourceId === lineage.currentPlanId
+        && node.origin === 'model_plan');
+    if (!validRoot || !validPlan) {
+      const reason = 'Agent-loop provenance context is missing or malformed; the tool handler was not invoked.';
+      const denied: ToolCallDecision = {
+        approved: false,
+        decision: 'DENIED_BLOCKED',
+        reason,
+        crs: { C: 0, R: 0, S: 0, M: 0, risk_level: 'BLOCKED' },
+        receipt_id: `PROVENANCE-DENY-${crypto.randomUUID()}`,
+        sigma_viol: 1,
+        health_band: 'LOCKED',
+        warning: 'Fail-closed provenance admission: authenticated task root and current model-plan node are required for internal agent-loop execution.',
+      };
+      const receiptWarning = await persistExecutorDenialReceipt({
+        receiptId: denied.receipt_id,
+        sessionId,
+        actorId,
+        toolName,
+        args,
+        decision: denied.decision,
+        crs: denied.crs,
+        sigmaViol: denied.sigma_viol,
+        reason,
+      });
+      if (receiptWarning) denied.warning = `${denied.warning} ${receiptWarning}`;
+      const verification = verifyToolResult(toolName, undefined, capability.capability);
+      return {
+        result: report(toolName, denied, undefined, false, undefined, verification),
+        approved: false,
+        decision: denied.decision,
+        receiptId: denied.receipt_id,
+        risk: capability.capability,
+        verification,
+      };
+    }
   }
 
   const pathIntegrity = evaluateGovernancePathIntegrity(toolName, args);
@@ -1361,10 +1409,11 @@ export async function executeGovernedToolStructured(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
+  provenanceRequired = false,
 ): Promise<GovernedToolExecution> {
   const result = await executeGovernedToolStructuredInternal(
     toolName, args, toolFn, sessionId, taskContext, actorId, signal,
-    environmentId, ownerId, tenantId, planAuthorization,
+    environmentId, ownerId, tenantId, planAuthorization, provenanceRequired,
   );
   return { ...result, disposition: normalizedGovernanceDisposition(result) };
 }

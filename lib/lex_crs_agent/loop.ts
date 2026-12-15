@@ -131,6 +131,12 @@ export function buildLoopTools(
             ctx.sessionId,
             args.task_context as string | undefined,
             ctx.actorId,
+            ctx.signal,
+            'internal',
+            ctx.ownerId,
+            null,
+            undefined,
+            true,
           );
           records.push({ tool: name, approved: execution.approved, decision: execution.decision, receipt_id: execution.receiptId });
           return execution.result;
@@ -146,6 +152,12 @@ export function buildLoopTools(
         ctx.sessionId,
         args.task_context as string | undefined,
         ctx.actorId,
+        ctx.signal,
+        'internal',
+        ctx.ownerId,
+        null,
+        undefined,
+        true,
       );
       records.push({ tool: 'patch_file', approved: execution.approved, decision: execution.decision, receipt_id: execution.receiptId });
       return execution.result;

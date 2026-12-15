@@ -132,6 +132,37 @@ describe('governed tool execution integration boundary', () => {
     expect(String(receiptArgs?.[11])).toContain('outcome=NEEDS_HUMAN');
   });
 
+  it('fails closed before dispatch when an internal agent call has no server-owned provenance context', async () => {
+    const sessionId = 'missing-agent-provenance-session';
+    addPassingCanary(sessionId, { C: 1, R: 1, S: 1, nStable: 3, sigmaViol: 0, updatedAt: DEFAULT_UPDATED_AT });
+    const write = vi.fn(async () => 'WRITE_SHOULD_NOT_RUN');
+
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      { path: 'missing-lineage.txt', content: 'must not dispatch' },
+      write,
+      sessionId,
+      undefined,
+      'api_key:owner',
+      undefined,
+      'internal',
+      'owner',
+      null,
+      undefined,
+      true,
+    );
+
+    expect(write).not.toHaveBeenCalled();
+    expect(result.approved).toBe(false);
+    expect(result.decision).toBe('DENIED_BLOCKED');
+    expect(result.result).toContain('provenance context is missing or malformed');
+    expect(dbExecute.mock.calls.some(([query]) => {
+      const record = query as { sql?: string; args?: unknown[] };
+      return record.sql?.includes('INSERT INTO tool_receipts')
+        && record.args?.[5] === 'DENIED_BLOCKED';
+    })).toBe(true);
+  });
+
   it('derives capability-aware intent when task context is omitted', async () => {
     const read = vi.fn(async () => 'READ_RESULT');
 
