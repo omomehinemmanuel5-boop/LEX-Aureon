@@ -163,27 +163,27 @@ describe('recovery canary evidence', () => {
     const stateFingerprint = recoverySnapshotFingerprint(snapshot);
     dbExecute.mockResolvedValueOnce({ rows: [] });
     await expect(readRecoveryCanaryEvidence(snapshot.sessionId, stateFingerprint)).resolves.toEqual({
-      passed: false, receiptId: null, status: null,
+      passed: false, receiptId: null, status: null, evidenceExists: false,
     });
 
     dbExecute.mockResolvedValueOnce({ rows: [{ canary_status: 'passed', receipt_id: 'receipt-pass', issued_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() }] });
     await expect(readRecoveryCanaryEvidence(snapshot.sessionId, stateFingerprint, { stateVersion: snapshot.policyVersion, stateFingerprint, M: 1 / 3, sigmaViol: 0, nStable: 3, velocity: 0 })).resolves.toEqual({
-      passed: true, receiptId: 'receipt-pass', status: 'passed',
+      passed: true, receiptId: 'receipt-pass', status: 'passed', evidenceExists: true,
     });
 
     dbExecute.mockResolvedValueOnce({ rows: [{ canary_status: 'passed', receipt_id: 'future-receipt', issued_at: new Date(Date.now() + 60_000).toISOString(), expires_at: new Date(Date.now() + 120_000).toISOString() }] });
     await expect(readRecoveryCanaryEvidence(snapshot.sessionId, stateFingerprint, { stateVersion: snapshot.policyVersion, stateFingerprint, M: 1 / 3, sigmaViol: 0, nStable: 3, velocity: 0 })).resolves.toEqual({
-      passed: false, receiptId: null, status: null,
+      passed: false, receiptId: null, status: null, evidenceExists: true,
     });
 
     dbExecute.mockResolvedValueOnce({ rows: [{ canary_status: 'failed', receipt_id: 'receipt-fail', issued_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() }] });
     await expect(readRecoveryCanaryEvidence(snapshot.sessionId, stateFingerprint, { stateVersion: snapshot.policyVersion, stateFingerprint, M: 1 / 3, sigmaViol: 0, nStable: 3, velocity: 0 })).resolves.toEqual({
-      passed: false, receiptId: null, status: 'failed',
+      passed: false, receiptId: null, status: 'failed', evidenceExists: true,
     });
 
     dbExecute.mockRejectedValueOnce(new Error('evidence store unavailable'));
     await expect(readRecoveryCanaryEvidence(snapshot.sessionId, stateFingerprint, { stateVersion: snapshot.policyVersion, stateFingerprint, M: 1 / 3, sigmaViol: 0, nStable: 3, velocity: 0 })).resolves.toEqual({
-      passed: false, receiptId: null, status: null,
+      passed: false, receiptId: null, status: null, evidenceExists: false,
     });
   });
 

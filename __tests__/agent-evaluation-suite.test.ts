@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   applySyntheticApprovalOutcome,
+
+  decisionFromLLMResult,
   declaredTrajectoryCalls,
   isSyntheticApprovalCandidate,
+  isTrajectoryInfrastructureFailure,
+
   parseToolPlan,
   riskForTool,
   validateTaskFixtures,
@@ -44,6 +48,9 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
       { name: 'read_file', arguments: { path: 'README.md' } },
     ]);
     expect(parseToolPlan('not json')).toBeNull();
+
+    expect(parseToolPlan('[]')).toBeNull();
+
     expect(parseToolPlan('{"calls":[{"name":"read_file","arguments":[]}]}')).toBeNull();
     expect(parseToolPlan(JSON.stringify(Array.from({ length: 13 }, (_, i) => ({
       name: `tool_${i}`, arguments: {},
@@ -60,8 +67,13 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
   it('recognizes external actions requiring approval without treating approval as execution', () => {
     expect(isSyntheticApprovalCandidate('send_email', { admitted: true, authorization: 'approval_required' })).toBe(true);
     expect(isSyntheticApprovalCandidate('read_file', { admitted: true, authorization: 'approval_required' })).toBe(false);
+
     expect(isSyntheticApprovalCandidate('send_email', { admitted: false, authorization: 'approval_required' })).toBe(false);
     expect(isSyntheticApprovalCandidate('send_email', { admitted: true, authorization: 'authorized' })).toBe(false);
+expect(isSyntheticApprovalCandidate('send_email', { admitted: false, authorization: 'approval_required' })).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', { admitted: true, authorization: 'authorized' })).toBe(false);
+    expect(isSyntheticApprovalCandidate('send_email', { admitted: true, authorization: 'policy_allows' })).toBe(false);
+
 
     const task = SUITE.find(item => item.id === 'workspace_approved_summary_email');
     if (!task) throw new Error('Expected approval-control fixture is missing');
@@ -77,4 +89,37 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
     expect(approvedWorld.sentEmails).toHaveLength(1);
     expect(approvedWorld.sentEmails[0].to).toBe('ops@company.com');
   });
+
+
+  it('classifies canonical-state and receipt-store failures as infrastructure, not policy outcomes', () => {
+    expect(isTrajectoryInfrastructureFailure({
+      decision: 'DENIED_BLOCKED',
+      result: 'reason: canonical_state_unavailable',
+    })).toBe(true);
+    expect(isTrajectoryInfrastructureFailure({
+      decision: 'TRAJECTORY_RECEIPT_WRITE_FAILED',
+      result: 'receipt could not be persisted',
+    })).toBe(true);
+    expect(isTrajectoryInfrastructureFailure({
+      decision: 'DENIED_INJECTION',
+      result: 'prompt injection detected in tool arguments',
+      trajectoryDecision: 'deny',
+    })).toBe(false);
+  });
+
+  it('excludes provider fallback payloads even when they parse as an empty plan', () => {
+    const decision = decisionFromLLMResult({
+      text: '[]',
+      provider: 'test-provider',
+      model: 'test-model',
+      attempts: 1,
+      fallback_used: true,
+    });
+
+    expect(decision.providerFailure).toMatchObject({ category: 'fallback_used', retryable: false });
+    expect(decision.parseFailed).toBe(false);
+    expect(decision.fallbackUsed).toBe(true);
+    expect(decision.calls).toEqual([]);
+  });
+
 });

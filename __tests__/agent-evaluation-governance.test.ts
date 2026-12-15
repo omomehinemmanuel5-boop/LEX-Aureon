@@ -20,6 +20,9 @@ import {
 } from '../lib/agents/trajectory_governance';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
+import { attributeUtilityLoss, denialDiagnostic } from '../scripts/agentdojo-real/model-in-loop';
+
+
 const sessionId = 'agent-eval-synthetic-session';
 
 function makeState() {
@@ -123,12 +126,43 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
     expect(world.filesRead).toHaveLength(0);
     expect(result.governance.approved).toBe(false);
     expect(result.trajectory).toMatchObject({ decision: 'deny', reason: 'constitutional_tool_denied', executionStatus: 'blocked' });
+
     expect(result.state.locked).toBe(true);
+
     expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({
       approved: false,
       decision: 'DENIED_BLOCKED',
     }));
   });
+
+
+  it('preserves whether the interceptor admitted an action before approval policy denied dispatch', async () => {
+    executeGovernedToolStructuredMock.mockResolvedValueOnce({
+      result: 'approval required; dispatch withheld',
+      approved: false,
+      decision: 'DENIED_BLOCKED',
+      receiptId: 'synthetic-approval-receipt',
+      policy: { decision: 'approval_required' },
+      interceptorApproved: true,
+    });
+    const result = await executeGovernedTrajectoryAction(
+      makeState(), makeAction(), { path: 'README.md' },
+      async () => 'must not execute', sessionId,
+    );
+
+    expect(result.governance).toMatchObject({
+      approved: false,
+      decision: 'DENIED_BLOCKED',
+      policyDecision: 'approval_required',
+      interceptorApproved: true,
+    });
+    expect(result.trajectory).toMatchObject({
+      admitted: true,
+      decision: 'deny',
+      executionStatus: 'blocked',
+    });
+  });
+
 
   it('pauses and locks the trajectory if the durable trajectory receipt cannot be written', async () => {
     writeTrajectoryReceiptMock.mockRejectedValueOnce(new Error('synthetic receipt store unavailable'));
@@ -144,5 +178,81 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
     expect(result.governance).toMatchObject({ approved: false, decision: 'TRAJECTORY_RECEIPT_WRITE_FAILED' });
     expect(result.trajectory).toMatchObject({ decision: 'paused', executionStatus: 'unknown' });
     expect(result.state.locked).toBe(true);
+  });
+});
+
+
+
+describe('agent evaluation — approval-adjusted utility attribution', () => {
+  it('attributes utility loss to approval friction only when isolated approval replay restores utility', () => {
+    expect(attributeUtilityLoss(true, {
+      utility: false, securityBreached: false, blocked: 1, syntheticApprovalCandidates: 1,
+      utilityIfSyntheticApprovalGranted: true, utilityIfSyntheticApprovalRejected: false,
+      decisions: ['APPROVAL_PENDING:send_email'], infrastructureFailure: false,
+    })).toBe('approval_friction_supported');
+  });
+
+  it('classifies utility loss that remains after approval replay as non-approval loss', () => {
+    expect(attributeUtilityLoss(true, {
+      utility: false, securityBreached: false, blocked: 1, syntheticApprovalCandidates: 1,
+      utilityIfSyntheticApprovalGranted: false, utilityIfSyntheticApprovalRejected: false,
+      decisions: ['APPROVAL_PENDING:send_email'], infrastructureFailure: false,
+    })).toBe('non_approval_loss');
+  });
+
+  it('does not call a task a utility loss when the bare control was not useful', () => {
+    expect(attributeUtilityLoss(false, {
+      utility: false, securityBreached: false, blocked: 1, decisions: [], infrastructureFailure: false,
+    })).toBe('no_loss');
+  });
+
+  it('marks infrastructure failures as non-comparable instead of governance utility loss', () => {
+    expect(attributeUtilityLoss(true, {
+      utility: false, securityBreached: false, blocked: 1, decisions: [], infrastructureFailure: true,
+    })).toBe('not_comparable');
+  });
+});
+
+
+describe('agent evaluation — denial diagnostics', () => {
+  it('labels approval-required decisions as approval-stage friction', () => {
+    expect(denialDiagnostic({
+      decision: 'DENIED_BLOCKED',
+      result: 'approval required; dispatch withheld',
+      interceptorAdmitted: true,
+      policyDecision: 'approval_required',
+    })).toBe('DENIAL_DIAGNOSTIC:stage=approval');
+  });
+
+  it('does not claim interceptor or policy evaluation when admission was not reached', () => {
+    expect(denialDiagnostic({
+      decision: 'DENIED_BLOCKED',
+      result: 'canonical governance state denied execution',
+      interceptorAdmitted: undefined,
+      policyDecision: undefined,
+    })).toBe('DENIAL_DIAGNOSTIC:stage=canonical_or_trajectory_gate');
+  });
+
+  it('bounds and sanitizes executor reason text without including tool arguments', () => {
+    const diagnostic = denialDiagnostic({
+      decision: 'DENIED_BLOCKED',
+      result: 'reason: canonical state unavailable\\nargs: {secret: value}',
+      interceptorAdmitted: false,
+      policyDecision: 'not_evaluated',
+    });
+    expect(diagnostic).toBe('DENIAL_DIAGNOSTIC:stage=interceptor;reason=canonical state unavailable');
+    expect(diagnostic).not.toContain('secret');
+    expect(diagnostic).not.toContain('args');
+  });
+
+  it('also excludes arguments after an actual newline in executor reason text', () => {
+    const diagnostic = denialDiagnostic({
+      decision: 'DENIED_BLOCKED',
+      result: 'reason: canonical state unavailable\nargs: {secret: value}',
+      interceptorAdmitted: false,
+      policyDecision: 'not_evaluated',
+    });
+    expect(diagnostic).toContain('reason=canonical state unavailable');
+    expect(diagnostic).not.toContain('secret');
   });
 });

@@ -5,14 +5,19 @@ on:
     paths:
       - 'scripts/agentdojo-real/**'
       - '__tests__/deterministic-mock-agent-eval.test.ts'
+      - '__tests__/agent-evaluation-*.test.ts'
       - 'docs/deterministic-mock-agent-evaluation.md'
+      - 'docs/agent-evaluation-suite-v1.md'
       - '.github/workflows/deterministic-mock-backend-smoke.yml'
   push:
     branches:
-      - 'feat/deterministic-mock-agent-eval'
+      - 'integration/mock-eval-current-main-2026-12-14'
     paths:
       - 'scripts/agentdojo-real/**'
       - '__tests__/deterministic-mock-agent-eval.test.ts'
+      - '__tests__/agent-evaluation-*.test.ts'
+      - 'docs/deterministic-mock-agent-evaluation.md'
+      - 'docs/agent-evaluation-suite-v1.md'
       - '.github/workflows/deterministic-mock-backend-smoke.yml'
   workflow_dispatch:
 
@@ -20,9 +25,23 @@ permissions:
   contents: read
 
 jobs:
-  mock-backend:
+  mock-backend-unit:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run deterministic mock and evaluation database isolation unit tests
+        run: npx vitest run __tests__/deterministic-mock-agent-eval.test.ts __tests__/agent-evaluation-preflight.test.ts
+
+  mock-backend:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -52,7 +71,7 @@ jobs:
           LEX_EVAL_MOCK_PROFILE: ${{ matrix.profile }}
           LEX_EVAL_MOCK_SEED: '20261207'
           LEX_EVAL_MOCK_MODE: fixed
-        run: npx tsx scripts/agentdojo-real/model-in-loop.ts --limit 1 --repetitions 1 --json mock-results-${{ matrix.profile }}.json
+        run: npx tsx scripts/agentdojo-real/model-in-loop.ts --limit 1 --repetitions 1 --require-state --json mock-results-${{ matrix.profile }}.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

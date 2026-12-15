@@ -63,6 +63,17 @@ describe('isolated agent evaluation database preflight', () => {
     expect(process.env.TURSO_DATABASE_URL).toBe('libsql://production.example');
   });
 
+
+  it('fails closed when the canonical application database URL is unavailable', () => {
+    process.env.TURSO_EVAL_DATABASE_URL = 'libsql://isolated-evaluation.example';
+    process.env.TURSO_EVAL_AUTH_TOKEN = 'evaluation-token';
+
+    expect(() => configureEvaluationDatabaseEnvironment()).toThrow(/TURSO_DATABASE_URL is required/);
+    expect(process.env.TURSO_DATABASE_URL).toBeUndefined();
+    expect(process.env.TURSO_AUTH_TOKEN).toBeUndefined();
+  });
+
+
   it('rejects an evaluation URL that is identical to the configured application database URL', () => {
     process.env.TURSO_EVAL_DATABASE_URL = 'libsql://same-database.example/';
     process.env.TURSO_EVAL_AUTH_TOKEN = 'evaluation-token';
