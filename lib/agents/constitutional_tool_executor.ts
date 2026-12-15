@@ -38,7 +38,10 @@ import {
   redactGovernanceValue,
   verifyToolResult,
   type GovernancePolicyDecision,
+  type GovernanceDisposition,
   type PostActionVerification,
+  deferGovernanceDecision,
+  evaluateGovernancePathIntegrity,
 } from './tool_governance_gateway';
 
 export function isNonMutatingGovernanceTool(toolName: string, args: Record<string, unknown> = {}): boolean {
@@ -212,6 +215,7 @@ function report(
     `authorization_rechecked: true`,
     ...(policy ? [
       `policy_decision: ${policy.decision}`,
+      `policy_disposition: ${policy.disposition}`,
       `policy_version: ${policy.policyVersion}`,
       `governance_risk: ${policy.risk}`,
       `approval_required: ${policy.requiresApproval}`,
@@ -353,6 +357,7 @@ export interface GovernedToolExecution {
   risk?: string;
   policy?: GovernancePolicyDecision;
   verification?: PostActionVerification;
+  disposition?: GovernanceDisposition;
 }
 
 export async function executeGovernedToolStructured(
@@ -421,6 +426,53 @@ export async function executeGovernedToolStructured(
     };
   }
 
+  const pathIntegrity = evaluateGovernancePathIntegrity(toolName, args);
+  if (!pathIntegrity.allowed) {
+    const reason = pathIntegrity.reason;
+    const denied: ToolCallDecision = {
+      approved: false,
+      decision: 'DENIED_BLOCKED',
+      reason,
+      crs: { C: 0, R: 0, S: 0, M: 0, risk_level: 'BLOCKED' },
+      receipt_id: `policy-integrity-${crypto.randomUUID()}`,
+      sigma_viol: 1,
+      health_band: 'LOCKED',
+      warning: 'Governance path-integrity guard refused a direct/default-branch policy-code mutation.',
+    };
+    const receiptWarning = await persistExecutorDenialReceipt({
+      receiptId: denied.receipt_id,
+      sessionId,
+      actorId,
+      toolName,
+      args,
+      decision: denied.decision,
+      crs: denied.crs,
+      sigmaViol: denied.sigma_viol,
+      reason,
+    });
+    if (receiptWarning) denied.warning = `${denied.warning} ${receiptWarning}`;
+    const policy: GovernancePolicyDecision = {
+      decision: 'deny',
+      disposition: 'DENY',
+      risk: 'destructive',
+      requiresApproval: false,
+      policyVersion: 'tool-gateway-2026-09-29.1',
+      reasons: [reason],
+      constraints: { actorId, sessionId, toolName },
+    };
+    const verification = verifyToolResult(toolName, undefined, 'destructive');
+    return {
+      result: report(toolName, denied, undefined, false, policy, verification),
+      approved: false,
+      decision: denied.decision,
+      receiptId: denied.receipt_id,
+      risk: 'destructive',
+      policy,
+      verification,
+      disposition: 'DENY',
+    };
+  }
+
   const canonicalRead = await readCanonicalGovernanceState({
     sessionId,
     actorId,
@@ -451,14 +503,23 @@ export async function executeGovernedToolStructured(
       reason: unavailableDecision.reason,
     });
     if (receiptWarning) unavailableDecision.warning = `${unavailableDecision.warning} ${receiptWarning}`;
+    const deferredPolicy = deferGovernanceDecision({
+      toolName,
+      actorId,
+      sessionId,
+      reason: unavailableDecision.reason,
+      risk: 'read',
+    });
     const verification = verifyToolResult(toolName, undefined, 'destructive');
     return {
-      result: report(toolName, unavailableDecision, undefined, false, undefined, verification),
+      result: report(toolName, unavailableDecision, undefined, false, deferredPolicy, verification),
       approved: false,
       decision: unavailableDecision.decision,
       receiptId: unavailableDecision.receipt_id,
       risk: 'unknown',
+      policy: deferredPolicy,
       verification,
+      disposition: 'DEFER',
     };
   }
 
@@ -1116,6 +1177,7 @@ export async function executeGovernedToolStructured(
     risk: policy.risk,
     policy,
     verification,
+    disposition: policy.disposition,
   };
 }
 
