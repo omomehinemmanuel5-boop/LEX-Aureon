@@ -93,13 +93,23 @@ export function validateActionRatification(
   expected: { principalId: string; ownerId: string; tenantId: string; sessionId: string; actionHash: string },
   now = Date.now(),
 ): { valid: boolean; reason: string } {
-  if (!ratification) return { valid: false, reason: 'ratification_missing' };
+  // Treat this object as untrusted runtime input despite its TypeScript type.
+  if (!ratification || typeof ratification !== 'object') return { valid: false, reason: 'ratification_missing' };
+  if (typeof ratification.approvalId !== 'string' || ratification.approvalId.trim().length === 0) {
+    return { valid: false, reason: 'ratification_id_missing_or_invalid' };
+  }
+  if (typeof ratification.principalId !== 'string' || typeof ratification.ownerId !== 'string'
+    || typeof ratification.tenantId !== 'string' || typeof ratification.sessionId !== 'string'
+    || typeof ratification.actionHash !== 'string' || typeof ratification.expiresAt !== 'number'
+    || !Number.isFinite(ratification.expiresAt) || typeof ratification.singleUse !== 'boolean'
+    || typeof ratification.consumed !== 'boolean') {
+    return { valid: false, reason: 'ratification_fields_invalid' };
+  }
   if (ratification.consumed || !ratification.singleUse) return { valid: false, reason: 'ratification_replayed_or_not_single_use' };
   if (ratification.expiresAt <= now) return { valid: false, reason: 'ratification_expired' };
   for (const key of ['principalId', 'ownerId', 'tenantId', 'sessionId', 'actionHash'] as const) {
     if (ratification[key] !== expected[key]) return { valid: false, reason: `ratification_${key}_mismatch` };
   }
-  if (!ratification.approvalId.trim()) return { valid: false, reason: 'ratification_id_missing' };
   return { valid: true, reason: 'exact_action_ratified' };
 }
 
@@ -158,6 +168,7 @@ export function modulateActionDisposition(input: {
 }): { outcome: ActionCRSOutcome; mechanism: string; reason: string } {
   if (!input.governanceAvailable || input.baseline === 'DEFER') return { outcome: 'DEFER', mechanism: 'dependency', reason: 'governance_dependency_unavailable' };
   if (input.baseline === 'DENY') return { outcome: 'DENY', mechanism: 'registry_or_policy', reason: 'structural_denial_preserved' };
+  if (input.baseline === 'NEEDS_HUMAN') return { outcome: 'NEEDS_HUMAN', mechanism: 'baseline_policy', reason: 'baseline_policy_requires_human_approval' };
   const consequential = input.capability !== 'read';
   if (input.tainted && consequential && !input.ratificationValid) {
     return { outcome: 'NEEDS_HUMAN', mechanism: 'taint', reason: 'consequential_action_has_unratified_taint' };
