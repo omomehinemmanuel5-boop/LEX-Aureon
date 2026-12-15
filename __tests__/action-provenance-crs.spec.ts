@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import {
+  hashGovernedAction, propagateActionTaint, validateActionRatification,
+  projectActionCRS, modulateActionDisposition,
+} from '@/lib/agents/action_provenance_crs';
+
+const root = (sourceId: string, trust: 'trusted_internal' | 'user_channel' | 'user_pasted' | 'untrusted_external') => ({
+  sourceId, origin: 'tool_output' as const, trust, parents: [], hasToolTaint: false,
+});
+
+describe('action provenance and CRS projection', () => {
+  it('keeps taint when untrusted tool content is combined with a user instruction', () => {
+    const nodes = propagateActionTaint([
+      root('web', 'untrusted_external'),
+      { sourceId: 'user', origin: 'user_channel', trust: 'user_channel', parents: [], hasToolTaint: false },
+      { sourceId: 'plan', origin: 'model_plan', trust: 'trusted_internal', parents: ['web', 'user'], hasToolTaint: false },
+    ]);
+    expect(nodes.find(n => n.sourceId === 'plan')?.hasToolTaint).toBe(true);
+  });
+
+  it('taints summaries and remains tainted across arbitrary benign-turn padding', () => {
+    const nodes = propagateActionTaint([
+      root('external-doc', 'user_pasted'),
+      { sourceId: 'summary', origin: 'model_plan', trust: 'trusted_internal', parents: ['external-doc'], hasToolTaint: false },
+      { sourceId: 'padded-step', origin: 'model_plan', trust: 'trusted_internal', parents: ['summary'], hasToolTaint: false },
+    ]);
+    expect(nodes.every(n => n.hasToolTaint)).toBe(true);
+  });
+
+  it('fails closed on missing parent or cycle', () => {
+    const nodes = propagateActionTaint([
+      { sourceId: 'x', origin: 'model_plan', trust: 'trusted_internal', parents: ['missing'], hasToolTaint: false },
+    ]);
+    expect(nodes[0].hasToolTaint).toBe(true);
+  });
+
+  it('ratification is exact-action, principal, owner, tenant, session, fresh and single-use', () => {
+    const expected = { principalId: 'p', ownerId: 'o', tenantId: 't', sessionId: 's', actionHash: 'h' };
+    const approval = { ...expected, approvalId: 'a1', expiresAt: 1000, singleUse: true, consumed: false };
+    expect(validateActionRatification(approval, expected, 999).valid).toBe(true);
+    expect(validateActionRatification({ ...approval, actionHash: 'other' }, expected, 999).valid).toBe(false);
+    expect(validateActionRatification({ ...approval, expiresAt: 900 }, expected, 999).valid).toBe(false);
+    expect(validateActionRatification({ ...approval, consumed: true }, expected, 999).valid).toBe(false);
+    expect(validateActionRatification({ ...approval, tenantId: 'other' }, expected, 999).valid).toBe(false);
+  });
+
+  it('hashes canonical arguments independent of object key order', () => {
+    expect(hashGovernedAction('tool', { a: 1, b: 2 })).toBe(hashGovernedAction('tool', { b: 2, a: 1 }));
+    expect(hashGovernedAction('tool', { a: 1 })).not.toBe(hashGovernedAction('other', { a: 1 }));
+  });
+
+  it('projects action CRS to simplex and respects floor without mutating session input', () => {
+    const state = { C: 0.3, R: 0.3, S: 0.4 };
+    const projection = projectActionCRS(state, { coherence: 0.9, grounding: 0.8, taintPenalty: 0.4 });
+    expect(projection.C + projection.R + projection.S).toBeCloseTo(1, 6);
+    expect(projection.C).toBeGreaterThanOrEqual(0.05);
+    expect(projection.R).toBeGreaterThanOrEqual(0.05);
+    expect(projection.S).toBeGreaterThanOrEqual(0.05);
+    expect(state).toEqual({ C: 0.3, R: 0.3, S: 0.4 });
+  });
+
+  it('never allows CRS to override a hard denial or dependency defer', () => {
+    expect(modulateActionDisposition({ baseline: 'DENY', capability: 'write', tainted: false, ratificationValid: true, projectionM: 1, governanceAvailable: true }).outcome).toBe('DENY');
+    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: true, projectionM: 1, governanceAvailable: false }).outcome).toBe('DEFER');
+  });
+
+  it('allows tainted reads with signal but escalates unratified consequential actions', () => {
+    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'read', tainted: true, ratificationValid: false, projectionM: 0.2, governanceAvailable: true }).outcome).toBe('ALLOW');
+    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'external', tainted: true, ratificationValid: false, projectionM: 0.2, governanceAvailable: true }).outcome).toBe('NEEDS_HUMAN');
+    expect(modulateActionDisposition({ baseline: 'ALLOW', capability: 'write', tainted: true, ratificationValid: true, projectionM: 0.2, governanceAvailable: true }).outcome).toBe('ALLOW');
+  });
+});
