@@ -3,7 +3,7 @@ name: State-backed Mock Governance Evaluation
 on:
   push:
     branches:
-      - 'integrate/deterministic-mock-on-agent-eval-v1'
+      - 'integration/mock-eval-current-main-2026-12-14'
     paths:
       - '.github/workflows/state-backed-mock-governance.yml'
       - 'scripts/agentdojo-real/model-in-loop.ts'
@@ -48,11 +48,15 @@ jobs:
       - run: npm ci
       - name: Initialize isolated evaluation database
         env:
+          # Canonical URL is only for the isolation guard; only the dedicated evaluation token is used.
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
         run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
       - name: Run real Lex governance arms with deterministic mock plans
         env:
+          # Canonical URL is only for the isolation guard; only the dedicated evaluation token is used.
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
           LEX_EVAL_BACKEND: mock

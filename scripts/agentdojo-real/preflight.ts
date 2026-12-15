@@ -24,11 +24,13 @@ export function configureEvaluationDatabaseEnvironment(): void {
     const normalized = value.trim().toLowerCase();
     return normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
   };
-  const applicationUrl = process.env.TURSO_DATABASE_URL
-    ? normalizeUrl(process.env.TURSO_DATABASE_URL)
-    : undefined;
+  const applicationUrlRaw = process.env.TURSO_DATABASE_URL;
+  if (!applicationUrlRaw) {
+    throw new Error('TURSO_DATABASE_URL is required to verify evaluation database isolation; refusing to initialize without the canonical URL');
+  }
+  const applicationUrl = normalizeUrl(applicationUrlRaw);
   const evaluationUrl = normalizeUrl(url);
-  if (applicationUrl && applicationUrl === evaluationUrl) {
+  if (applicationUrl === evaluationUrl) {
     throw new Error('Evaluation database URL must be distinct from TURSO_DATABASE_URL; production storage cannot be used for benchmark runs');
   }
   process.env.TURSO_DATABASE_URL = url;

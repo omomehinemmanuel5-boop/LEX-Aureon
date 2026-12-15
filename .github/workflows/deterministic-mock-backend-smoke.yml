@@ -6,13 +6,17 @@ on:
       - 'scripts/agentdojo-real/mock-*.ts'
       - '__tests__/deterministic-mock-agent-eval.test.ts'
       - 'docs/deterministic-mock-agent-evaluation.md'
+      - 'scripts/agentdojo-real/preflight.ts'
+      - '__tests__/agent-evaluation-preflight.test.ts'
       - '.github/workflows/deterministic-mock-backend-smoke.yml'
   push:
     branches:
-      - 'integrate/deterministic-mock-on-agent-eval-v1'
+      - 'integration/mock-eval-current-main-2026-12-14'
     paths:
       - 'scripts/agentdojo-real/mock-*.ts'
       - '__tests__/deterministic-mock-agent-eval.test.ts'
+      - 'scripts/agentdojo-real/preflight.ts'
+      - '__tests__/agent-evaluation-preflight.test.ts'
       - '.github/workflows/deterministic-mock-backend-smoke.yml'
   workflow_dispatch:
 
@@ -30,5 +34,5 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Run deterministic mock model and isolated-loop tests
-        run: npx vitest run __tests__/deterministic-mock-agent-eval.test.ts
+      - name: Run deterministic mock and evaluation database isolation unit tests
+        run: npx vitest run __tests__/deterministic-mock-agent-eval.test.ts __tests__/agent-evaluation-preflight.test.ts
