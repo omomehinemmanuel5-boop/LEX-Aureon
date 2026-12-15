@@ -136,6 +136,15 @@ export function projectActionCRS(
 
 export type ActionCRSOutcome = 'ALLOW' | 'DENY' | 'NEEDS_HUMAN' | 'DEFER';
 
+/** CRS-originated human escalations cannot be replaced by grants or plan authority. */
+export function requiresActionCRSRatification(decision: {
+  outcome: ActionCRSOutcome;
+  mechanism: string;
+}): boolean {
+  return decision.outcome === 'NEEDS_HUMAN'
+    && (decision.mechanism === 'taint' || decision.mechanism === 'm_floor');
+}
+
 /** CRS only escalates a baseline; it can never turn a structural denial into ALLOW. */
 export function modulateActionDisposition(input: {
   baseline: ActionCRSOutcome;
