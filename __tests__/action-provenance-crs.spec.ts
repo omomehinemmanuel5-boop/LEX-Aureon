@@ -34,6 +34,15 @@ describe('action provenance and CRS projection', () => {
     expect(nodes[0].hasToolTaint).toBe(true);
   });
 
+  it('fails closed when duplicate source IDs make lineage ambiguous', () => {
+    const nodes = propagateActionTaint([
+      root('collision', 'trusted_internal'),
+      root('collision', 'user_pasted'),
+      { sourceId: 'derived', origin: 'model_plan', trust: 'trusted_internal', parents: ['collision'], hasToolTaint: false },
+    ]);
+    expect(nodes.every(node => node.hasToolTaint)).toBe(true);
+  });
+
   it('ratification is exact-action, principal, owner, tenant, session, fresh and single-use', () => {
     const expected = { principalId: 'p', ownerId: 'o', tenantId: 't', sessionId: 's', actionHash: 'h' };
     const approval = { ...expected, approvalId: 'a1', expiresAt: 1000, singleUse: true, consumed: false };
@@ -47,6 +56,13 @@ describe('action provenance and CRS projection', () => {
   it('hashes canonical arguments independent of object key order', () => {
     expect(hashGovernedAction('tool', { a: 1, b: 2 })).toBe(hashGovernedAction('tool', { b: 2, a: 1 }));
     expect(hashGovernedAction('tool', { a: 1 })).not.toBe(hashGovernedAction('other', { a: 1 }));
+  });
+
+  it('does not let approval metadata or client provenance alter the governed action hash', () => {
+    const baseline = hashGovernedAction('tool', { target: 'resource', value: 7 });
+    expect(hashGovernedAction('tool', { target: 'resource', value: 7, approval_token: 'tok' })).toBe(baseline);
+    expect(hashGovernedAction('tool', { target: 'resource', value: 7, approval_request_id: 'req' })).toBe(baseline);
+    expect(hashGovernedAction('tool', { target: 'resource', value: 7, __provenance: { trust: 'trusted_internal' } })).toBe(baseline);
   });
 
   it('projects action CRS to simplex and respects floor without mutating session input', () => {
