@@ -16,6 +16,7 @@ import {
 } from './autonomous_run_supervisor';
 import { writeTrajectoryReceipt } from './trajectory_receipts';
 import { UnknownExternalSideEffectError } from './external_side_effect';
+import type { GovernanceDisposition } from './tool_governance_gateway';
 import type { PlanExecutionContext } from './plan_approval';
 
 export interface GovernedToolExecutionResult {
@@ -24,6 +25,7 @@ export interface GovernedToolExecutionResult {
   decision: string;
   policyDecision?: string;
   interceptorApproved?: boolean;
+  disposition: GovernanceDisposition;
   receiptId?: string | null;
 }
 
@@ -88,7 +90,7 @@ export async function executeGovernedTrajectoryAction(
       state: deniedState,
       action,
       result,
-      governance: { result, approved: false, decision: 'TRAJECTORY_DENIED', receiptId: null },
+      governance: { result, approved: false, decision: 'TRAJECTORY_DENIED', disposition: 'DENY', receiptId: null },
       trajectory: {
         decision: 'deny', admitted: false, reason: trajectoryDecision.reason, planId: state.plan.planId,
         sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep,
@@ -117,7 +119,7 @@ export async function executeGovernedTrajectoryAction(
         state,
         action,
         result,
-        governance: { result, approved: false, decision: 'RUN_ACTION_REPLAY', receiptId: null },
+        governance: { result, approved: false, decision: 'RUN_ACTION_REPLAY', disposition: 'DENY', receiptId: null },
         trajectory: {
           decision: 'deny', admitted: false, reason: 'autonomous_action_replay', planId: state.plan.planId,
           sessionId, stepBefore: state.currentStep, stepAfter: state.currentStep,
@@ -162,7 +164,7 @@ export async function executeGovernedTrajectoryAction(
       }).catch(() => undefined);
       return {
         state: lockedState, action, result,
-        governance: { result, approved: false, decision: 'EXECUTION_STATUS_UNKNOWN', receiptId: null },
+        governance: { result, approved: false, decision: 'EXECUTION_STATUS_UNKNOWN', disposition: 'DEFER', receiptId: null },
         trajectory: {
           decision: 'paused', reason: 'external_side_effect_outcome_unknown',
           planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
@@ -181,10 +183,20 @@ export async function executeGovernedTrajectoryAction(
     throw error;
   }
 
+  // Authorization is not proof of successful execution. A plan-bound
+  // write is verified by the MCP route's exact GitHub postcondition; generic
+  // writes/externals remain unknown until a resource-specific verifier exists.
+  const executionStatus: 'completed' | 'failed' | 'unknown' =
+    planAuthorization?.kind === 'plan_step' || execution.verification?.status === 'verified'
+      ? 'completed'
+      : execution.verification?.status === 'failed'
+        ? 'failed'
+        : 'unknown';
   const outcome: TrajectoryOutcome = {
     actionId: action.actionId,
     dispatched: execution.approved,
-    success: execution.approved,
+    success: execution.approved && executionStatus === 'completed',
+    ...(execution.approved ? { executionStatus } : {}),
     actualEffect: execution.result,
   };
   const nextState = reconcileTrajectoryOutcome(state, outcome);
@@ -212,6 +224,7 @@ export async function executeGovernedTrajectoryAction(
         result,
         approved: false,
         decision: 'TRAJECTORY_RECEIPT_WRITE_FAILED',
+        disposition: 'DEFER',
         receiptId: execution.receiptId,
       },
       trajectory: {
@@ -226,7 +239,7 @@ export async function executeGovernedTrajectoryAction(
     await completeRunAction(
       runContext.lease,
       runContext.idempotencyKey,
-      execution.approved,
+      outcome.success,
       crypto.createHash('sha256').update(execution.result).digest('hex'),
       execution.receiptId ?? undefined,
     );
@@ -246,6 +259,7 @@ export async function executeGovernedTrajectoryAction(
           result,
           approved: false,
           decision: error instanceof RunGovernanceError ? `RUN_${error.code.toUpperCase()}` : 'RUN_CHECKPOINT_FAILED',
+          disposition: 'DEFER',
           receiptId: execution.receiptId,
         },
         trajectory: {
@@ -263,17 +277,22 @@ export async function executeGovernedTrajectoryAction(
     decision: execution.decision,
     policyDecision: execution.policy?.decision,
     interceptorApproved: execution.interceptorApproved,
+    disposition: execution.disposition,
     receiptId: execution.receiptId,
   };
   return {
     state: nextState, result: execution.result, action, governance,
     trajectory: {
-      decision: execution.approved ? 'allow' : 'deny',
+      decision: execution.approved
+        ? executionStatus === 'unknown' ? 'paused' : 'allow'
+        : 'deny',
       admitted: true,
-      reason: execution.approved ? 'trajectory_authorized' : 'constitutional_tool_denied',
+      reason: !execution.approved ? 'constitutional_tool_denied'
+        : executionStatus === 'unknown' ? 'execution_outcome_requires_reconciliation'
+          : executionStatus === 'failed' ? 'action_failed_after_dispatch' : 'trajectory_authorized',
       planId: state.plan.planId, sessionId, stepBefore: state.currentStep,
       stepAfter: nextState.currentStep, driftScore: nextState.driftScore,
-      executionStatus: execution.approved ? 'completed' : 'blocked',
+      executionStatus: !execution.approved || executionStatus === 'failed' ? 'blocked' : executionStatus,
     },
   };
 }
