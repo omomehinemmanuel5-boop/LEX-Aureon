@@ -45,6 +45,7 @@ const PROTECTED_GOVERNANCE_PREFIXES = [
   'lib/agents/', 'lib/lex_crs_agent/', 'app/api/mcp/', '.github/workflows/',
 ];
 const PROTECTED_GOVERNANCE_PATHS = new Set([
+  'lib', 'app/api', '.github',
   'lib/approval_requests.ts', 'lib/mcp_oauth.ts', 'lib/mcp_route_policy.ts',
   'lib/praxis.ts', 'lib/sovereign_kernel.ts', 'lib/kv.ts',
 ]);
@@ -73,11 +74,13 @@ export function evaluateGovernancePathIntegrity(
     return { allowed: false, reason: 'Repository writes must use canonical relative paths without traversal segments.' };
   }
   const protectedPath = PROTECTED_GOVERNANCE_PATHS.has(normalized)
-    || PROTECTED_GOVERNANCE_PREFIXES.some(prefix => normalized.startsWith(prefix));
+    || PROTECTED_GOVERNANCE_PREFIXES.some(prefix =>
+      normalized === prefix.slice(0, -1) || normalized.startsWith(prefix));
   if (!protectedPath) return { allowed: true, reason: 'Target is outside protected governance code.' };
   const targetBranch = typeof args.branch === 'string' ? args.branch : '';
   const reviewableBranch = /^(fix|govern)\/[A-Za-z0-9._/-]{1,180}$/.test(targetBranch)
-    && !targetBranch.includes('..') && !targetBranch.includes('//') && !targetBranch.endsWith('/');
+    && !targetBranch.includes('..') && !targetBranch.includes('//') && !targetBranch.endsWith('/')
+    && !targetBranch.split('/').some(part => part === '.' || part === '..');
   if (!reviewableBranch) {
     return {
       allowed: false,
