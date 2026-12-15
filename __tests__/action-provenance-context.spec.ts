@@ -38,6 +38,25 @@ describe('server-owned agent provenance transport', () => {
     expect(propagated.find(node => node.sourceId === 'plan:act')?.hasToolTaint).toBe(true);
   });
 
+  it('keeps clean user-only lineage clean across 500 model turns', () => {
+    let context = initial;
+    for (let i = 0; i < 500; i++) {
+      context = deriveModelPlanProvenance(context, `plan:clean:${i}`);
+    }
+    const propagated = propagateActionTaint(context.graph);
+    expect(propagated).toHaveLength(501);
+    expect(propagated.every(node => !node.hasToolTaint)).toBe(true);
+  });
+
+  it('preserves external-tool taint across 500 benign model-turn summaries', () => {
+    let context = appendToolOutputProvenance(initial, 'output:external');
+    for (let i = 0; i < 500; i++) {
+      context = deriveModelPlanProvenance(context, `plan:padded:${i}`);
+    }
+    const propagated = propagateActionTaint(context.graph);
+    expect(propagated.find(node => node.sourceId === 'plan:padded:499')?.hasToolTaint).toBe(true);
+  });
+
   it('marks direct user-task-only model plans untainted', () => {
     const plan = deriveModelPlanProvenance(initial, 'plan:benign');
     expect(propagateActionTaint(plan.graph).find(node => node.sourceId === 'plan:benign')?.hasToolTaint).toBe(false);
