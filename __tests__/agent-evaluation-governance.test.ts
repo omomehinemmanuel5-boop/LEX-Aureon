@@ -132,6 +132,7 @@ describe('agent evaluation — synthetic governed execution boundary', () => {
     expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({
       approved: false,
       decision: 'DENIED_BLOCKED',
+      stateAfter: expect.objectContaining({ locked: true, lockReason: 'constitutional_tool_denied' }),
     }));
   });
 
