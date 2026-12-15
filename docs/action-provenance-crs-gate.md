@@ -17,7 +17,7 @@ Structural authorization remains first: authenticated owner/tenant/session, regi
 6. Persist decision-mechanism evidence and bounded taint-subgraph hash in the receipt. Persistent CRS changes only after verified execution outcome/reconciliation.
 
 ## CRS projection (heuristic)
-The reference implementation takes explicit coherence, grounding, and taint penalty signals in [0,1], applies versioned bounded weights to C/R/S, then projects to the existing simplex/floor invariant. The signals are deterministic and interpretable in v1; embeddings are not in the dispatch hot path. This is an empirical policy heuristic, not a safety theorem.
+The reference implementation takes explicit coherence, grounding, and taint penalty signals in [0,1], applies versioned bounded weights to C/R/S, records the pre-projection minimum as a separate floor-pressure signal, then projects to the existing simplex/floor invariant. The constrained projection is never used to conceal a pre-projection floor breach; non-finite pressure fails closed. The signals are deterministic and interpretable in v1; embeddings are not in the dispatch hot path. This is an empirical policy heuristic, not a safety theorem.
 
 ## Initial outcome policy
 - Tainted read: allow only if registry and structural controls allow; emit a taint receipt signal.
@@ -28,7 +28,7 @@ The reference implementation takes explicit coherence, grounding, and taint pena
 - CRS projection below configured floor or action signal indicating scope mismatch: escalate/deny per policy; never bypass registry hard-denials.
 
 ## Validation gates
-A. Pure provenance DAG, worst-case propagation, action hash, ratification validation, and simplex projection tests.
+A. Pure provenance DAG, worst-case propagation, top-level reserved-metadata action hashing (while preserving nested application fields), ratification validation, pre-projection floor-pressure escalation, and simplex projection tests.
 B. Internal agent-loop lineage transport and executor action-level CRS policy integration; focused tests cover cross-turn taint inheritance.
 C. Existing exact approval machinery remains owner/tenant/session/tool/args bound and single-use. CRS taint escalation is not replaceable by scoped grants or plan authorization; an approved exact action request is consumed before handler dispatch.
 D. Remaining verification: full CI, executor-level adversarial integration for receipt persistence, delegation semantics, and 500+ benign-turn false-positive calibration. Thresholds/weights remain uncalibrated until measured.
