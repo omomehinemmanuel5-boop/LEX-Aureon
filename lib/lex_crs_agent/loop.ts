@@ -1,4 +1,6 @@
 import { runWithRunId } from '../agents/run_context';
+import { withActionProvenance, deriveModelPlanProvenance, appendToolOutputProvenance, type ActionProvenanceContext } from '../agents/action_provenance_context';
+import { hashGovernedAction } from '../agents/action_provenance_crs';
 /**
  * Lex CRS Agent — Agentic Loop
  *
@@ -168,6 +170,11 @@ async function runAgentLoopBody(
   governance: GovernanceRecord[],
 ): Promise<AgentResult> {
   const LOOP_TOOLS = buildLoopTools(context, governance);
+  const taskRootId = `agent-task:${context.runId}`;
+  let provenance: ActionProvenanceContext = {
+    taskRootId,
+    graph: [{ sourceId: taskRootId, origin: 'user_channel', trust: 'user_channel', parents: [], hasToolTaint: false }],
+  };
   await runZTrajMigrations();
   const messages: Message[] = [
     { role: 'system', content: SYSTEM },
@@ -248,12 +255,15 @@ async function runAgentLoopBody(
         result = `Error: unknown tool "${toolName}". Available: ${Object.keys(LOOP_TOOLS).join(', ')}`;
       } else {
         try {
-          result = await toolFn(args);
+          const planId = `agent-plan:${context.runId}:${turns}:${hashGovernedAction(toolName, args)}`;
+          provenance = deriveModelPlanProvenance(provenance, planId);
+          result = await withActionProvenance(provenance, () => toolFn(args));
         } catch (e) {
           result = `Error: ${String(e)}`;
         }
       }
 
+      provenance = appendToolOutputProvenance(provenance, `agent-tool-output:${context.runId}:${turns}:${hashGovernedAction(toolName, args)}`);
       const clipped = clipForContext(result);
       const resultStep: AgentStep = {
         type: 'tool_result',
