@@ -39,6 +39,7 @@ export interface ApiKey {
   last_used_at: number | null;
   expires_at: number | null;
   tenant_id: string | null;
+  purpose: 'user' | 'mcp_oauth';
 }
 
 const PLANS = {
@@ -67,13 +68,20 @@ export async function initApiKeySchema(): Promise<void> {
       created_at INTEGER NOT NULL DEFAULT (unixepoch()),
       last_used_at INTEGER,
       expires_at INTEGER,
-      tenant_id TEXT
+      tenant_id TEXT,
+      purpose TEXT NOT NULL DEFAULT 'user'
     )`,
     args: [],
   });
-  for (const column of ['key_hash TEXT', 'key_prefix TEXT', 'key_preview TEXT', 'expires_at INTEGER']) {
+  for (const column of ['key_hash TEXT', 'key_prefix TEXT', 'key_preview TEXT', 'expires_at INTEGER', "purpose TEXT NOT NULL DEFAULT 'user'"]) {
     try { await db.execute(`ALTER TABLE api_keys ADD COLUMN ${column}`); } catch { /* already migrated */ }
   }
+  await db.execute(`CREATE TRIGGER IF NOT EXISTS enforce_free_tenant_key_limit
+    BEFORE INSERT ON api_keys
+    WHEN NEW.plan = 'free' AND NEW.tenant_id IS NOT NULL AND NEW.purpose = 'user'
+      AND (SELECT COUNT(*) FROM api_keys WHERE tenant_id = NEW.tenant_id AND plan = 'free' AND purpose = 'user') >= 3
+    BEGIN SELECT RAISE(ABORT, 'free_tenant_key_limit'); END`);
+  await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_single_mcp_connection ON api_keys(tenant_id) WHERE purpose = 'mcp_oauth'");
   try { await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys(key_hash) WHERE key_hash IS NOT NULL'); } catch { /* legacy duplicate data is handled below */ }
   await initTenantSchema();
 
@@ -103,6 +111,7 @@ export async function generateApiKey(params: {
   plan?: 'free' | 'sovereign' | 'private_test';
   expiresAt?: number;
   tenantId?: string;
+  purpose?: 'user' | 'mcp_oauth';
 }): Promise<ApiKey | null> {
   const db = getClient();
   await initApiKeySchema();
@@ -141,16 +150,16 @@ export async function generateApiKey(params: {
       args: [id, tenantId, createdAt],
     },
     {
-      sql: `INSERT INTO api_keys (id, key, key_hash, key_prefix, key_preview, name, email, plan, runs_limit, expires_at, tenant_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: [id, `legacy_${id}`, hashApiKey(raw), raw.slice(0, 10), `${raw.slice(0, 10)}...${raw.slice(-4)}`, params.name ?? 'My Key', params.email, plan, limit, expiresAt, tenantId],
+      sql: `INSERT INTO api_keys (id, key, key_hash, key_prefix, key_preview, name, email, plan, runs_limit, expires_at, tenant_id, purpose)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [id, `legacy_${id}`, hashApiKey(raw), raw.slice(0, 10), `${raw.slice(0, 10)}...${raw.slice(-4)}`, params.name ?? 'My Key', params.email, plan, limit, expiresAt, tenantId, params.purpose ?? 'user'],
     },
   ], 'write');
   return {
     id, key: raw, key_preview: `${raw.slice(0, 10)}...${raw.slice(-4)}`,
     name: params.name ?? 'My Key', email: params.email, plan,
     runs_used: 0, runs_limit: limit, created_at: Date.now(), last_used_at: null, expires_at: expiresAt,
-    tenant_id: tenantId,
+    tenant_id: tenantId, purpose: params.purpose ?? 'user',
   };
 }
 
@@ -163,6 +172,7 @@ function rowToApiKey(row: Record<string, unknown>): ApiKey {
     created_at: Number(row.created_at), last_used_at: row.last_used_at == null ? null : Number(row.last_used_at),
     expires_at: row.expires_at == null ? null : Number(row.expires_at),
     tenant_id: row.tenant_id == null ? null : String(row.tenant_id),
+    purpose: row.purpose === 'mcp_oauth' ? 'mcp_oauth' : 'user',
   };
 }
 

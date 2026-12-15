@@ -11,7 +11,7 @@ on:
       - '.github/workflows/deterministic-mock-backend-smoke.yml'
   push:
     branches:
-      - 'integrate/deterministic-mock-on-agent-eval-v1'
+      - 'integration/mock-eval-current-main-2026-12-14'
     paths:
       - 'scripts/agentdojo-real/mock-*.ts'
       - '__tests__/deterministic-mock-agent-eval.test.ts'

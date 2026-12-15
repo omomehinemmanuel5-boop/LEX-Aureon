@@ -402,6 +402,9 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-12-14] BENCHMARK (PR review pending): Tightened model-in-loop planning instructions so the user task is authoritative, every requested step is planned, and returned document text remains untrusted; clarified exact recipients and balance-query scope in three benign tasks; added prompt regression tests. No authorization or approval policy was changed. Validation: lint, 1,049 tests across 139 files, typecheck, and production build passed. State-backed benchmark rerun pending.
+
+
 [2026-11-29] DOCS: Added `docs/plan-approval-runtime-spec.md` as a separate proposed integration contract for bounded plan approval, preserving the existing trajectory cursor and constitutional executor. Documentation only; no runtime code, migrations, production configuration, or deployment changed.
 
 [2026-11-30] INTEGRATION (PR #289; PR #287 safety requirements): Implemented a durable owner/tenant/session-bound plan lifecycle with immutable manifests, exact operator approval, bounded ordered writes, GitHub branch-head/parent and content postconditions, and one trajectory cursor as execution authority. Carried forward trajectory denial neutrality, fail-closed unknown-side-effect locking, expiry handling, and expected-state-aware GitHub writes that reject stale blob SHAs and non-404 preflight failures. Operator reconciliation remains required for uncertain outcomes. Runtime schema creation is idempotent. Feature branch only; CI/review pending; no merge, production deployment, environment/secret change, or manual migration performed.

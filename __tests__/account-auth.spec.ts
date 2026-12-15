@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHmac } from 'node:crypto';
 
 const { execute, batch } = vi.hoisted(() => ({ execute: vi.fn(), batch: vi.fn() }));
 vi.mock('../lib/db', () => ({ getClient: () => ({ execute, batch }) }));
@@ -11,6 +12,7 @@ import {
   getVerifiedAccountByTenantId,
   hashAccountPassword,
   verifyAccountPassword,
+  verifyOAuthContinuation,
   type AccountUser,
 } from '../lib/auth_accounts';
 
@@ -33,6 +35,24 @@ describe('verified account credentials', () => {
   });
 
   afterEach(() => vi.unstubAllEnvs());
+
+  it('validates a signed OAuth continuation on its exact owned Vercel preview host', () => {
+    const continuation = 'https://lexaureonfrontendx-fix-oauth-emmanuel-s-projects-3e873a13.vercel.app/oauth/authorize?client_id=client&state=state';
+    const encoded = Buffer.from(continuation).toString('base64url');
+    const signature = createHmac('sha256', SESSION_SECRET)
+      .update(`oauth-continuation:${encoded}`)
+      .digest('base64url');
+    expect(verifyOAuthContinuation(encoded, signature)).toBe(continuation);
+  });
+
+  it('rejects signed continuations pointing to an untrusted host', () => {
+    const continuation = 'https://attacker.example/oauth/authorize?client_id=client';
+    const encoded = Buffer.from(continuation).toString('base64url');
+    const signature = createHmac('sha256', SESSION_SECRET)
+      .update(`oauth-continuation:${encoded}`)
+      .digest('base64url');
+    expect(verifyOAuthContinuation(encoded, signature)).toBeNull();
+  });
 
   it('stores only a salted scrypt digest and verifies passwords without plaintext storage', async () => {
     const digest = await hashAccountPassword('a-long-test-password');
