@@ -245,7 +245,7 @@ export function lyapunovCentroid(C: number, R: number, S: number): number {
 
 // ── CBF simplex projection ────────────────────────────────────────────────
 
-export function projectToSimplex(vals: number[], floor = TAU_CBF): number[] {
+export function projectToSimplex(vals: number[], floor: number = TAU_CBF): number[] {
   let v = vals.map(x => Math.max(x - floor, 0));
   const target = 1.0 - 3 * floor;
   const u = [...v].sort((a, b) => b - a);
