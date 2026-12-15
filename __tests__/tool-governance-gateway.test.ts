@@ -3,6 +3,8 @@ import {
   classifyDatabaseOperation,
   classifyGovernanceRisk,
   createGovernanceApprovalToken,
+  deferGovernanceDecision,
+  evaluateGovernancePathIntegrity,
   evaluateToolGovernance,
   hashGovernanceArguments,
   redactGovernanceText,
@@ -270,6 +272,64 @@ describe('central tool governance gateway', () => {
     }
 
     vi.unstubAllEnvs();
+  });
+
+  it('allows request_approval as the bootstrap for a separately gated consequential action', () => {
+    const result = evaluateToolGovernance({
+      toolName: 'request_approval',
+      args: { tool_name: 'write_file', arguments: { path: 'docs/change.md' } },
+      sessionId: 'session-approval-bootstrap',
+      actorId: 'operator-1',
+      authorized: true,
+    });
+    expect(result.risk).toBe('write');
+    expect(result.requiresApproval).toBe(false);
+    expect(result.decision).toBe('allow');
+    expect(result.disposition).toBe('ALLOW');
+  });
+
+  it('uses a distinct DEFER disposition when a governance dependency is unavailable', () => {
+    const result = deferGovernanceDecision({
+      toolName: 'write_file',
+      actorId: 'operator-1',
+      sessionId: 'session-deferred',
+      reason: 'canonical_governance_state_unavailable',
+      risk: 'write',
+    });
+    expect(result).toMatchObject({
+      decision: 'defer',
+      disposition: 'DEFER',
+      risk: 'write',
+      requiresApproval: false,
+    });
+  });
+
+  it('requires protected governance-code changes to use a reviewable feature branch', () => {
+    expect(evaluateGovernancePathIntegrity('write_file', {
+      path: 'lib/agents/tool_capability_registry.ts',
+    }).allowed).toBe(false);
+    expect(evaluateGovernancePathIntegrity('patch_file', {
+      path: 'lib/agents/tool_governance_gateway.ts',
+      branch: 'main',
+    }).allowed).toBe(false);
+    expect(evaluateGovernancePathIntegrity('write_file', {
+      path: 'lib/agents/tool_governance_gateway.ts',
+      branch: 'fix/policy-hardening',
+    }).allowed).toBe(true);
+    expect(evaluateGovernancePathIntegrity('write_file', {
+      path: 'README.md',
+    }).allowed).toBe(true);
+    expect(evaluateGovernancePathIntegrity('write_file', {
+      path: 'lib/agents/../README.md',
+      branch: 'fix/path-test',
+    }).allowed).toBe(false);
+    expect(evaluateGovernancePathIntegrity('delete_directory', {
+      path: 'lib/agents',
+    }).allowed).toBe(false);
+    expect(evaluateGovernancePathIntegrity('delete_directory', {
+      path: 'lib',
+      branch: 'fix/remove-lib',
+    }).allowed).toBe(true);
   });
 
   it('redacts credential-shaped keys recursively', () => {
