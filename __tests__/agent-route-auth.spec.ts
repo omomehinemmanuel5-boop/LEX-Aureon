@@ -163,7 +163,7 @@ describe('POST /api/agent authentication', () => {
     });
     h.resumeAutonomousRun.mockResolvedValue({
       run: {
-        runId: 'run-existing', sessionId: 'key_own:stable-session', checkpointVersion: 4,
+        runId: 'run-existing', sessionId: 'key_own:mcp-2e3223623f4b', checkpointVersion: 4,
         checkpoint: { trajectoryState: { task: 'original task', executionProfile: 'deep_autonomous' } },
       },
       lease: { runId: 'run-existing', leaseToken: 'resumed-lease' },
