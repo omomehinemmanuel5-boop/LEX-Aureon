@@ -348,15 +348,28 @@ export async function reserveRunAction(
 
 export async function completeRunAction(
   lease: RunLease, idempotencyKey: string, success: boolean, resultHash: string,
-  toolName: string, argsHash: string, receiptId?: string, resultText?: string,
-  governance?: ReservedAction['governance'],
-  resultTruncated = false,
-  actionState?: unknown,
+  receiptId?: string, resultText?: string, governance?: ReservedAction['governance'],
+  resultTruncated = false, actionState?: unknown,
+  toolName?: string, argsHash?: string,
 ): Promise<void> {
-  if (!idempotencyKey.trim() || !resultHash.trim() || (success && resultText === undefined)) {
-    throw new RunGovernanceError('invalid_action_completion', 'Action completion requires an idempotency key, result hash, and confirmed result.');
+  if (!idempotencyKey.trim() || !resultHash.trim()) {
+    throw new RunGovernanceError('invalid_action_completion', 'Action completion requires an idempotency key and result hash.');
   }
   await ensureSchema();
+  let actionToolName = toolName;
+  let actionArgsHash = argsHash;
+  if (!actionToolName || !actionArgsHash) {
+    const identity = await getClient().execute({
+      sql: `SELECT tool_name, args_hash FROM autonomous_actions
+            WHERE run_id = ? AND idempotency_key = ? AND status = 'reserved'`,
+      args: [lease.runId, idempotencyKey],
+    });
+    if (!identity.rows.length) {
+      throw new RunGovernanceError('action_not_reserved', 'Action identity could not be resolved for completion.');
+    }
+    actionToolName = actionToolName ?? String(identity.rows[0].tool_name);
+    actionArgsHash = actionArgsHash ?? String(identity.rows[0].args_hash);
+  }
   const timestamp = now();
   const result = await getClient().execute({
     sql: `UPDATE autonomous_actions SET status = ?, result_hash = ?, receipt_id = ?, result_json = ?, completed_at = ?
@@ -366,9 +379,9 @@ export async function completeRunAction(
                           AND lease_expires_at > ? AND wall_deadline > ?)`,
     args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson(
         { result: resultText, governance, resultTruncated, actionState },
-        `run:${lease.runId}:action:${idempotencyKey}:${toolName}:${argsHash}`,
+        `run:${lease.runId}:action:${idempotencyKey}:${actionToolName}:${actionArgsHash}`,
       ), timestamp,
-      lease.runId, idempotencyKey, toolName, argsHash, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
+      lease.runId, idempotencyKey, actionToolName, actionArgsHash, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
   });
   if ((result.rowsAffected ?? 0) !== 1) {
     const run = await readRun(lease.runId);
