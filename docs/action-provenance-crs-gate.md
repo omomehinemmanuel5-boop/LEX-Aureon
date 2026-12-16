@@ -53,3 +53,17 @@ The integrity-lattice/worst-case label join and information-flow framing are rel
 - Bounded DAG retention/hash strategy and receipt privacy.
 - Ratification UX and secure operator identity.
 - Which adapters besides MCP can guarantee provenance stamping.
+
+## Durable autonomous continuation
+
+The agent API now creates a server-owned durable run for each execution. The run is bound to the authenticated API-key owner, tenant, and server-generated session. Resume requests supply only the run identifier; the server reloads the original task and execution profile from the authenticated checkpoint and rejects task/profile changes or mismatched owner/tenant/session identity.
+
+- Checkpoints persist the bounded model conversation, pending tool-call queue and cursor, tool outputs, execution counters, governance records, and provenance DAG. Checkpoint and stored tool-result payloads are encrypted with AES-256-GCM using a key derived from the server-only `MCP_SESSION_SECRET`; encryption absence, authentication failure, or a checkpoint over 1 MB fails closed.
+- Every side-effect-capable tool call first obtains a durable idempotency reservation bound to the run, tool name, and canonical argument hash. A successful completion atomically stores the result hash, encrypted result, and original governance decision/receipt reference.
+- If a process stops after a reservation but before a confirmed completion, resume does **not** redispatch the action. It returns `reconciliation_required` and requires receipt reconciliation. If completion was persisted but the checkpoint was not, resume reuses the encrypted completed result and the original governance decision without dispatching again.
+- A resumed, not-yet-executed action still enters the normal constitutional executor, which re-evaluates current authorization, CRS, capability, and approval conditions. No approval is inferred from a checkpoint or lease.
+- Leases are short-lived and rotated on resume. Heartbeats, checkpoints, action completion, pause, and completion require the current unexpired lease. Resume additionally matches owner, tenant, and the original session. Checkpoint versions use compare-and-set to prevent lost updates.
+- Action and risk budgets are stored once per run and are not reset by resume. The API also caps selectable execution profiles by the authenticated key's plan; a client cannot raise its own profile on resume.
+- Incomplete runs pause and return the same `run_id`; clients resume by posting `resume_run_id` to `/api/agent`. The deployment's request timeout remains bounded; continuation is an explicit new authenticated request, not an unbounded background worker.
+
+A reservation with unknown dispatch outcome is deliberately conservative: it may require operator reconciliation even if the crash happened before the handler began. This sacrifices automatic recovery in the ambiguous window to prevent duplicate writes, payments, identity changes, or other side effects. A future reconciliation interface must consult the original governance receipt and external system state; it must not simply clear the reservation and retry.
