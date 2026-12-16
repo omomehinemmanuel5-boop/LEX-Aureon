@@ -52,6 +52,13 @@ export interface ReservedAction {
   receiptId?: string;
   governance?: { approved: boolean; decision: string; receiptId?: string };
   actionState?: unknown;
+  actionsUsed: number;
+  attempt: number;
+  retry: boolean;
+  previousResult?: string;
+  previousResultTruncated?: boolean;
+  previousGovernance?: ReservedAction['governance'];
+  previousActionState?: unknown;
 }
 
 export class RunGovernanceError extends Error {
@@ -65,6 +72,7 @@ const DEFAULT_ACTION_BUDGET = 10_000;
 const DEFAULT_RISK_BUDGET = 10_000;
 const DEFAULT_RUNTIME_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_LEASE_TTL_MS = 5 * 60 * 1000;
+const MAX_BLOCKED_ACTION_ATTEMPTS = 3;
 
 function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -151,7 +159,8 @@ async function ensureSchema(): Promise<void> {
     { sql: `CREATE TABLE IF NOT EXISTS autonomous_actions (
       run_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, tool_name TEXT NOT NULL,
       args_hash TEXT NOT NULL, status TEXT NOT NULL, result_hash TEXT,
-      receipt_id TEXT, result_json TEXT, created_at INTEGER NOT NULL, completed_at INTEGER,
+      receipt_id TEXT, result_json TEXT, attempts INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL, completed_at INTEGER,
       PRIMARY KEY (run_id, idempotency_key)
     )`, args: [] },
     { sql: 'CREATE INDEX IF NOT EXISTS idx_autonomous_runs_status ON autonomous_runs(status, lease_expires_at)', args: [] },
@@ -172,6 +181,15 @@ async function ensureSchema(): Promise<void> {
     } catch (error) {
       const refreshed = await db.execute({ sql: 'PRAGMA table_info(autonomous_actions)', args: [] });
       if (!refreshed.rows.some(row => String(row.name) === 'result_json')) throw error;
+    }
+  }
+  const refreshedActionColumns = await db.execute({ sql: 'PRAGMA table_info(autonomous_actions)', args: [] });
+  if (!refreshedActionColumns.rows.some(row => String(row.name) === 'attempts')) {
+    try {
+      await db.execute({ sql: 'ALTER TABLE autonomous_actions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1', args: [] });
+    } catch (error) {
+      const refreshed = await db.execute({ sql: 'PRAGMA table_info(autonomous_actions)', args: [] });
+      if (!refreshed.rows.some(row => String(row.name) === 'attempts')) throw error;
     }
   }
   schemaReady = true;
@@ -280,6 +298,7 @@ export async function reserveRunAction(
   toolName: string,
   argsHash: string,
   riskCost: number,
+  profileActionsUsed = 0,
 ): Promise<ReservedAction> {
   if (!idempotencyKey.trim() || idempotencyKey.length > 512) throw new RunGovernanceError('idempotency_required', 'Every autonomous action requires a bounded idempotency key.');
   if (!toolName.trim() || !argsHash.trim()) throw new RunGovernanceError('action_identity_required', 'Every autonomous action requires a tool name and argument hash.');
@@ -302,23 +321,46 @@ export async function reserveRunAction(
     }
     assertLease(run, lease, timestamp);
     const existing = await tx.execute({
-      sql: 'SELECT status, tool_name, args_hash, result_json, receipt_id FROM autonomous_actions WHERE run_id = ? AND idempotency_key = ?',
+      sql: 'SELECT status, tool_name, args_hash, result_json, receipt_id, attempts FROM autonomous_actions WHERE run_id = ? AND idempotency_key = ?',
       args: [lease.runId, idempotencyKey],
     });
     if (existing.rows.length) {
       if (String(existing.rows[0].tool_name) !== toolName || String(existing.rows[0].args_hash) !== argsHash) {
         throw new RunGovernanceError('idempotency_key_reused', 'Idempotency key cannot be reused for different tool arguments.');
       }
-      await tx.commit();
       const status = String(existing.rows[0].status) as ReservedAction['status'];
+      const attempt = Number(existing.rows[0].attempts ?? 1);
       const storedResult = existing.rows[0].result_json == null ? undefined : String(existing.rows[0].result_json);
-      const payload = status === 'completed' && storedResult
-        ? decryptJson<{ result: string; resultTruncated?: boolean; governance?: ReservedAction['governance']; actionState?: unknown }>(
-            storedResult, `run:${lease.runId}:action:${idempotencyKey}:${toolName}:${argsHash}`,
-          )
+      const payload = (status === 'completed' || status === 'blocked') && storedResult
+        ? decryptJson<{
+            result: string; resultTruncated?: boolean; governance?: ReservedAction['governance'];
+            actionState?: unknown;
+          }>(storedResult, `run:${lease.runId}:action:${idempotencyKey}:${toolName}:${argsHash}`)
         : undefined;
+
+      if (status === 'blocked' && attempt < MAX_BLOCKED_ACTION_ATTEMPTS) {
+        const retry = await tx.execute({
+          sql: `UPDATE autonomous_actions SET status = 'reserved', result_hash = NULL,
+                receipt_id = NULL, result_json = NULL, completed_at = NULL, attempts = attempts + 1
+                WHERE run_id = ? AND idempotency_key = ? AND status = 'blocked' AND attempts = ?`,
+          args: [lease.runId, idempotencyKey, attempt],
+        });
+        if ((retry.rowsAffected ?? 0) !== 1) throw new RunGovernanceError('reservation_conflict', 'Blocked action retry lost a concurrent state transition.');
+        await tx.commit();
+        return {
+          runId: lease.runId, idempotencyKey, status: 'reserved', replay: false,
+          actionsUsed: run!.actionsUsed, attempt: attempt + 1, retry: true,
+          ...(payload ? {
+            previousResult: payload.result, previousResultTruncated: payload.resultTruncated,
+            previousGovernance: payload.governance, previousActionState: payload.actionState,
+          } : {}),
+        };
+      }
+
+      await tx.commit();
       return {
         runId: lease.runId, idempotencyKey, status, replay: true,
+        actionsUsed: run!.actionsUsed, attempt, retry: false,
         ...(payload ? {
           result: payload.result, resultTruncated: payload.resultTruncated,
           governance: payload.governance, actionState: payload.actionState,
@@ -326,12 +368,14 @@ export async function reserveRunAction(
         ...(existing.rows[0].receipt_id ? { receiptId: String(existing.rows[0].receipt_id) } : {}),
       };
     }
-    if (run!.actionsUsed >= run!.actionBudget) throw new RunGovernanceError('action_budget_exhausted', 'Autonomous action budget exhausted.');
+    if (Math.max(run!.actionsUsed, profileActionsUsed) >= run!.actionBudget) {
+      throw new RunGovernanceError('action_budget_exhausted', 'Autonomous action budget exhausted.');
+    }
     if (run!.riskUsed + riskCost > run!.riskBudget) throw new RunGovernanceError('risk_budget_exhausted', 'Autonomous risk budget exhausted.');
     await tx.execute({
       sql: `INSERT INTO autonomous_actions
-        (run_id, idempotency_key, tool_name, args_hash, status, created_at)
-        VALUES (?, ?, ?, ?, 'reserved', ?)`,
+        (run_id, idempotency_key, tool_name, args_hash, status, attempts, created_at)
+        VALUES (?, ?, ?, ?, 'reserved', 1, ?)`,
       args: [lease.runId, idempotencyKey, toolName, argsHash, timestamp],
     });
     const updated = await tx.execute({
@@ -344,7 +388,10 @@ export async function reserveRunAction(
     });
     if ((updated.rowsAffected ?? 0) !== 1) throw new RunGovernanceError('reservation_conflict', 'Action reservation lost a concurrent lease or budget race.');
     await tx.commit();
-    return { runId: lease.runId, idempotencyKey, status: 'reserved', replay: false };
+    return {
+      runId: lease.runId, idempotencyKey, status: 'reserved', replay: false,
+      actionsUsed: run!.actionsUsed + 1, attempt: 1, retry: false,
+    };
   } catch (error) {
     await tx.rollback().catch(() => undefined);
     throw error;
@@ -355,7 +402,7 @@ export async function completeRunAction(
   lease: RunLease, idempotencyKey: string, success: boolean, resultHash: string,
   receiptId?: string, resultText?: string, governance?: ReservedAction['governance'],
   resultTruncated = false, actionState?: unknown,
-  toolName?: string, argsHash?: string,
+  toolName?: string, argsHash?: string, blocked = false,
 ): Promise<void> {
   if (!idempotencyKey.trim() || !resultHash.trim()) {
     throw new RunGovernanceError('invalid_action_completion', 'Action completion requires an idempotency key and result hash.');
@@ -388,7 +435,7 @@ export async function completeRunAction(
             AND EXISTS (SELECT 1 FROM autonomous_runs
                         WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
                           AND lease_expires_at > ? AND wall_deadline > ?)`,
-    args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson(
+    args: [blocked ? 'blocked' : success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson(
         { result: resultText, governance, resultTruncated, actionState },
         `run:${lease.runId}:action:${idempotencyKey}:${actionToolName}:${actionArgsHash}`,
       ), timestamp,
