@@ -336,6 +336,9 @@ export async function completeRunAction(
   lease: RunLease, idempotencyKey: string, success: boolean, resultHash: string, receiptId?: string, resultText?: string,
   governance?: ReservedAction['governance'],
 ): Promise<void> {
+  if (!idempotencyKey.trim() || !resultHash.trim() || (success && resultText === undefined)) {
+    throw new RunGovernanceError('invalid_action_completion', 'Action completion requires an idempotency key, result hash, and confirmed result.');
+  }
   await ensureSchema();
   const timestamp = now();
   const result = await getClient().execute({
