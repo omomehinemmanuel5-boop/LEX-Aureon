@@ -46,7 +46,7 @@ describe('autonomous run supervisor', () => {
     expect(created.run.actionBudget).toBe(4);
     const insert = execute.mock.calls.find(([arg]) => String(arg.sql).includes('INSERT INTO autonomous_runs'))?.[0];
     expect(insert).toBeDefined();
-    expect(insert.args[8]).toMatch(/^v1\\./);
+    expect(insert.args[8]).toMatch(/^v1\./);
     expect(insert.sql).toContain('tenant_id');
   });
 
