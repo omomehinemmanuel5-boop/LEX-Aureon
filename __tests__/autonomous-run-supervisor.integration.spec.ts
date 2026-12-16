@@ -182,4 +182,50 @@ describe('autonomous run supervisor — real libSQL integration', () => {
       sessionId: 'owner-expiry:session',
     })).rejects.toMatchObject({ code: 'resume_rejected' });
   });
+ 
+  it('rejects oversized checkpoints and authenticated ciphertext tampering', async () => {
+    const oversized = await createAutonomousRun({
+      ownerId: 'owner-checkpoint-size',
+      tenantId: 'tenant-checkpoint-size',
+      sessionId: 'owner-checkpoint-size:session',
+      actionBudget: 1,
+      riskBudget: 1,
+    });
+    await expect(checkpointRun(
+      oversized.lease,
+      { trajectoryState: { task: 'x'.repeat(1_000_100) } },
+      0,
+    )).rejects.toMatchObject({ code: 'checkpoint_too_large' });
+    const untouched = await getAutonomousRunForOwner(oversized.run.runId, {
+      ownerId: 'owner-checkpoint-size',
+      tenantId: 'tenant-checkpoint-size',
+      sessionId: 'owner-checkpoint-size:session',
+    });
+    expect(untouched?.checkpointVersion).toBe(0);
+    await pauseAutonomousRun(oversized.lease);
+
+    const tampered = await createAutonomousRun({
+      ownerId: 'owner-checkpoint-tamper',
+      tenantId: 'tenant-checkpoint-tamper',
+      sessionId: 'owner-checkpoint-tamper:session',
+      actionBudget: 1,
+      riskBudget: 1,
+    });
+    await checkpointRun(
+      tampered.lease,
+      { trajectoryState: { task: 'tamper test', executionProfile: 'interactive' } },
+      0,
+    );
+    await client.execute({
+      sql: "UPDATE autonomous_runs SET checkpoint_json = ? WHERE run_id = ?",
+      args: ['v1.invalid.auth-tag.tampered-ciphertext', tampered.run.runId],
+    });
+    await expect(getAutonomousRunForOwner(tampered.run.runId, {
+      ownerId: 'owner-checkpoint-tamper',
+      tenantId: 'tenant-checkpoint-tamper',
+      sessionId: 'owner-checkpoint-tamper:session',
+    })).rejects.toThrow();
+    await pauseAutonomousRun(tampered.lease);
+  });
+
 });
