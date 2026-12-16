@@ -379,21 +379,29 @@ export async function completeRunAction(
 
 export async function checkpointRun(
   lease: RunLease, checkpoint: RunCheckpoint, expectedVersion: number,
-): Promise<AutonomousRun> {
+  leaseTtlMs = DEFAULT_LEASE_TTL_MS,
+): Promise<{ checkpointVersion: number }> {
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
     throw new RunGovernanceError('invalid_checkpoint_version', 'Checkpoint version must be a non-negative safe integer.');
+  }
+  if (!Number.isFinite(leaseTtlMs) || leaseTtlMs <= 0) {
+    throw new RunGovernanceError('invalid_lease_ttl', 'Checkpoint lease TTL must be positive and finite.');
   }
   await ensureSchema();
   const timestamp = now();
   const result = await getClient().execute({
     sql: `UPDATE autonomous_runs SET checkpoint_json = ?, checkpoint_version = checkpoint_version + 1,
-          heartbeat_at = ?, updated_at = ?
+          lease_expires_at = ?, heartbeat_at = ?, updated_at = ?
           WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
             AND checkpoint_version = ? AND lease_expires_at > ? AND wall_deadline > ?`,
-    args: [encryptJson(checkpoint, `run:${lease.runId}:checkpoint:${expectedVersion + 1}`), timestamp, timestamp, lease.runId, hashToken(lease.leaseToken), expectedVersion, timestamp, timestamp],
+    args: [
+      encryptJson(checkpoint, `run:${lease.runId}:checkpoint:${expectedVersion + 1}`),
+      timestamp + leaseTtlMs, timestamp, timestamp, lease.runId, hashToken(lease.leaseToken),
+      expectedVersion, timestamp, timestamp,
+    ],
   });
   if ((result.rowsAffected ?? 0) !== 1) throw new RunGovernanceError('checkpoint_conflict', 'Checkpoint rejected because the run is stale, expired, or concurrently updated.');
-  return (await readRun(lease.runId))!;
+  return { checkpointVersion: expectedVersion + 1 };
 }
 
 export async function recoverExpiredRun(runId: string): Promise<AutonomousRun | undefined> {
