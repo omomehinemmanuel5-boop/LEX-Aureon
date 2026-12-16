@@ -146,7 +146,7 @@ describe('autonomous run supervisor', () => {
   it('stores completed action results encrypted for safe replay without redispatch', async () => {
     execute.mockResolvedValueOnce({ rowsAffected: 1 });
     await completeRunAction(
-      { runId: 'run-1', leaseToken: 'secret' }, 'id-complete', true, 'result-hash', 'receipt-1', 'private tool output',
+      { runId: 'run-1', leaseToken: 'secret' }, 'id-complete', true, 'result-hash', 'write_file', 'hash', 'receipt-1', 'private tool output',
     );
     const update = execute.mock.calls[0][0];
     expect(update.sql).toContain('result_json');
@@ -157,7 +157,7 @@ describe('autonomous run supervisor', () => {
   it('decrypts completed action results for replay without changing the stored governance outcome', async () => {
     execute.mockResolvedValueOnce({ rowsAffected: 1 });
     await completeRunAction(
-      { runId: 'run-1', leaseToken: 'secret' }, 'id-replay', true, 'hash-result', 'receipt-replay',
+      { runId: 'run-1', leaseToken: 'secret' }, 'id-replay', true, 'hash-result', 'write_file', 'hash', 'receipt-replay',
       'stored result', { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-replay' },
     );
     const encryptedResult = execute.mock.calls[0][0].args[3];
