@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createClient, type Client } from '@libsql/client';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createClient, type Client } from '@libsql/client/node';
 
-const h = vi.hoisted(() => ({ client: null as unknown }));
-vi.mock('../lib/db', () => ({ getClient: () => h.client as Client }));
+const clients = vi.hoisted(() => ({ current: null as unknown as Client }));
+vi.mock('../lib/db', () => ({ getClient: () => clients.current }));
 
 import {
   checkpointRun,
@@ -15,21 +18,26 @@ import {
   resumeAutonomousRun,
 } from '../lib/agents/autonomous_run_supervisor';
 
-let client: Client;
-
-beforeAll(async () => {
-  vi.stubEnv('MCP_SESSION_SECRET', 'integration-test-secret-with-at-least-32-characters');
-  client = createClient({ url: 'file::memory:' });
-  h.client = client;
-});
-
-afterAll(async () => {
-  await client.close();
-  vi.unstubAllEnvs();
-});
-
 describe('autonomous run supervisor — real libSQL integration', () => {
-  it('persists encrypted checkpoints, binds identity, and replays completed actions without redispatch', async () => {
+  let client: Client;
+  let directory: string;
+  let databasePath: string;
+
+  beforeAll(async () => {
+    vi.stubEnv('MCP_SESSION_SECRET', 'integration-test-secret-with-at-least-32-characters');
+    directory = await mkdtemp(join(tmpdir(), 'lex-autonomous-run-'));
+    databasePath = join(directory, 'autonomous-runs.db');
+    client = createClient({ url: `file:${databasePath}` });
+    clients.current = client;
+  });
+
+  afterAll(async () => {
+    await client.close();
+    await rm(directory, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  });
+
+  it('persists encrypted checkpoints, binds identity, replays safely, and recovers expired leases', async () => {
     const created = await createAutonomousRun({
       ownerId: 'owner-integration',
       tenantId: 'tenant-integration',
@@ -100,10 +108,8 @@ describe('autonomous run supervisor — real libSQL integration', () => {
       tenantId: 'tenant-integration',
     });
     expect(completed?.status).toBe('completed');
-  });
 
-  it('recovers an expired lease and rotates it on identity-bound resume', async () => {
-    const created = await createAutonomousRun({
+    const expiring = await createAutonomousRun({
       ownerId: 'owner-expiry',
       tenantId: 'tenant-expiry',
       sessionId: 'owner-expiry:session',
@@ -112,19 +118,18 @@ describe('autonomous run supervisor — real libSQL integration', () => {
       leaseTtlMs: 1,
     });
     await new Promise(resolve => setTimeout(resolve, 10));
-
-    const recovered = await recoverExpiredRun(created.run.runId);
+    const recovered = await recoverExpiredRun(expiring.run.runId);
     expect(recovered?.status).toBe('paused');
 
-    const resumed = await resumeAutonomousRun(created.run.runId, {
+    const resumed = await resumeAutonomousRun(expiring.run.runId, {
       ownerId: 'owner-expiry',
       tenantId: 'tenant-expiry',
       sessionId: 'owner-expiry:session',
     });
     expect(resumed.run.status).toBe('active');
-    expect(resumed.lease.leaseToken).not.toBe(created.lease.leaseToken);
+    expect(resumed.lease.leaseToken).not.toBe(expiring.lease.leaseToken);
 
-    await expect(resumeAutonomousRun(created.run.runId, {
+    await expect(resumeAutonomousRun(expiring.run.runId, {
       ownerId: 'owner-expiry',
       tenantId: 'wrong-tenant',
       sessionId: 'owner-expiry:session',
