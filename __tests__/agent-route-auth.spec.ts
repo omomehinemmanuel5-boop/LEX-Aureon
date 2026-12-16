@@ -157,7 +157,7 @@ describe('POST /api/agent authentication', () => {
   it('resumes only the authenticated owner and tenant from the saved checkpoint', async () => {
     h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'sovereign', tenant_id: 'tenant_own' } });
     h.getAutonomousRunForOwner.mockResolvedValue({
-      runId: 'run-existing', ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:stable-session',
+      runId: 'run-existing', ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:mcp-2e3223623f4b',
       status: 'paused', leaseExpiresAt: Date.now() - 1, checkpointVersion: 4,
       checkpoint: { trajectoryState: { task: 'original task', executionProfile: 'deep_autonomous' } },
     });
@@ -173,7 +173,7 @@ describe('POST /api/agent authentication', () => {
     expect(h.validateApiKey).toHaveBeenCalledWith('own', { allowExhaustedQuota: true });
     expect(h.getAutonomousRunForOwner).toHaveBeenCalledWith('run-existing', { ownerId: 'key_own', tenantId: 'tenant_own' });
     expect(h.resumeAutonomousRun).toHaveBeenCalledWith('run-existing', {
-      ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:stable-session',
+      ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:mcp-2e3223623f4b',
     });
     expect(h.consumeApiKeyById).not.toHaveBeenCalled();
     const context = h.runAgentLoop.mock.calls[0][3];
@@ -196,6 +196,19 @@ describe('POST /api/agent authentication', () => {
     expect(res.status).toBe(400);
     expect(h.consumeApiKeyById).not.toHaveBeenCalled();
     expect(h.getAutonomousRunForOwner).not.toHaveBeenCalled();
+  });
+
+  it('rejects a run from another authenticated session under the same owner and tenant', async () => {
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'sovereign', tenant_id: 'tenant_own' } });
+    h.getAutonomousRunForOwner.mockResolvedValue({
+      runId: 'run-other-session', ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:other-session',
+      status: 'paused', leaseExpiresAt: Date.now() - 1, checkpointVersion: 1,
+      checkpoint: { trajectoryState: { task: 'original task', executionProfile: 'coding' } },
+    });
+    const res = await POST(req({ resume_run_id: 'run-other-session' }, { 'x-lex-api-key': 'own' }));
+    expect(res.status).toBe(404);
+    expect(h.resumeAutonomousRun).not.toHaveBeenCalled();
+    expect(h.runAgentLoop).not.toHaveBeenCalled();
   });
 
   it('rejects a resumed run when its original task is changed', async () => {
