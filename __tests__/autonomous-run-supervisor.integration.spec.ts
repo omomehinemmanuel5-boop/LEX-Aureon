@@ -116,6 +116,13 @@ describe('autonomous run supervisor — real libSQL integration', () => {
     await expect(reserveRunAction(
       created.lease, 'integration-action-1', 'write_file', 'different-args-hash', 1,
     )).rejects.toMatchObject({ code: 'idempotency_key_reused' });
+
+    // Consume the second and final action slot with a durable reservation.
+    // The third distinct action must now fail against the persisted run budget.
+    const uncertain = await reserveRunAction(
+      created.lease, 'integration-action-uncertain', 'write_file', 'args-hash-uncertain', 1,
+    );
+    expect(uncertain).toMatchObject({ replay: false, status: 'reserved', attempt: 1 });
     await expect(reserveRunAction(
       created.lease, 'integration-action-3', 'write_file', 'args-hash-3', 1,
     )).rejects.toMatchObject({ code: 'action_budget_exhausted' });
@@ -123,10 +130,6 @@ describe('autonomous run supervisor — real libSQL integration', () => {
     // Simulate process interruption after the durable reservation but before
     // the external handler outcome is recorded. A resumed lease must observe
     // the unresolved reservation and suppress dispatch rather than retry it.
-    const uncertain = await reserveRunAction(
-      created.lease, 'integration-action-uncertain', 'write_file', 'args-hash-uncertain', 1,
-    );
-    expect(uncertain).toMatchObject({ replay: false, status: 'reserved', attempt: 1 });
     await pauseAutonomousRun(created.lease);
     const afterInterruption = await resumeAutonomousRun(created.run.runId, {
       ownerId: 'owner-integration',
