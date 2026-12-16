@@ -228,8 +228,8 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.reserveRunAction).toHaveBeenCalledOnce();
     expect(h.completeRunAction).toHaveBeenCalledOnce();
     const completion = h.completeRunAction.mock.calls[0];
-    expect(completion[7].length).toBeLessThanOrEqual(12_000);
-    expect(completion[9]).toBe(true);
+    expect(completion[5].length).toBeLessThanOrEqual(12_000);
+    expect(completion[7]).toBe(true);
     expect(result.steps.find(step => step.type === 'tool_result')?.truncated).toBe(true);
     expect(h.checkpointRun).toHaveBeenCalled();
     expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
