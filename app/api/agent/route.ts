@@ -113,6 +113,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Run state unavailable' }, { status: 503 });
     }
     if (!existing) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
+    // A run is bound to the authenticated session as well as owner and tenant.
+    // Never use the stored session ID as the authority for a resume request:
+    // doing so would let another session under the same key adopt the run.
+    if (existing.sessionId !== context.sessionId) {
+      return NextResponse.json({ error: 'Run not found' }, { status: 404 });
+    }
     const savedState = existing.checkpoint.trajectoryState as { task?: unknown; executionProfile?: unknown } | undefined;
     if (typeof savedState?.task !== 'string' ||
         !executionProfiles.includes(savedState.executionProfile as AgentExecutionProfile)) {
@@ -137,7 +143,7 @@ export async function POST(req: Request) {
     }
     try {
       const resumed = await resumeAutonomousRun(resume_run_id, {
-        ownerId, tenantId: validation.key.tenant_id, sessionId: existing.sessionId,
+        ownerId, tenantId: validation.key.tenant_id, sessionId: context.sessionId,
       });
       task = savedState.task;
       context.runId = resumed.run.runId;
