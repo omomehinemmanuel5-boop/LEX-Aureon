@@ -356,13 +356,17 @@ export async function completeRunAction(
     throw new RunGovernanceError('invalid_action_completion', 'Action completion requires an idempotency key and result hash.');
   }
   await ensureSchema();
+  const timestamp = now();
   let actionToolName = toolName;
   let actionArgsHash = argsHash;
   if (!actionToolName || !actionArgsHash) {
     const identity = await getClient().execute({
-      sql: `SELECT tool_name, args_hash FROM autonomous_actions
-            WHERE run_id = ? AND idempotency_key = ? AND status = 'reserved'`,
-      args: [lease.runId, idempotencyKey],
+      sql: `SELECT a.tool_name, a.args_hash FROM autonomous_actions a
+            INNER JOIN autonomous_runs r ON r.run_id = a.run_id
+            WHERE a.run_id = ? AND a.idempotency_key = ? AND a.status = 'reserved'
+              AND r.lease_token_hash = ? AND r.status = 'active'
+              AND r.lease_expires_at > ? AND r.wall_deadline > ?`,
+      args: [lease.runId, idempotencyKey, hashToken(lease.leaseToken), timestamp, timestamp],
     });
     if (!identity.rows.length) {
       throw new RunGovernanceError('action_not_reserved', 'Action identity could not be resolved for completion.');
@@ -370,7 +374,6 @@ export async function completeRunAction(
     actionToolName = actionToolName ?? String(identity.rows[0].tool_name);
     actionArgsHash = actionArgsHash ?? String(identity.rows[0].args_hash);
   }
-  const timestamp = now();
   const result = await getClient().execute({
     sql: `UPDATE autonomous_actions SET status = ?, result_hash = ?, receipt_id = ?, result_json = ?, completed_at = ?
           WHERE run_id = ? AND idempotency_key = ? AND tool_name = ? AND args_hash = ? AND status = 'reserved'
