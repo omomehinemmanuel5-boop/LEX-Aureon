@@ -388,6 +388,7 @@ async function runAgentLoopBody(
       onStep?.(callStep);
       const toolFn = LOOP_TOOLS[toolName];
       let result: string;
+      let actionResultTruncated = false;
       if (!toolFn) {
         result = `Error: unknown tool "${toolName}". Available: ${Object.keys(LOOP_TOOLS).join(', ')}`;
       } else {
@@ -409,6 +410,7 @@ async function runAgentLoopBody(
                 );
               }
               result = reservation.result;
+              actionResultTruncated = reservation.resultTruncated ?? false;
               replayed = true;
               governance.push({
                 tool: toolName,
@@ -420,17 +422,22 @@ async function runAgentLoopBody(
               const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${argsHash}`;
               state.provenance = deriveModelPlanProvenance(state.provenance, planId);
               result = await withActionProvenance(state.provenance, () => toolFn(args));
+              const resultHash = hashGovernedAction('tool-result', { result });
+              const boundedActionResult = clipForContext(result, TOOL_RESULT_BUDGET);
+              actionResultTruncated = boundedActionResult.truncated;
               const latest = governance[governance.length - 1];
               await completeRunAction(
                 context.durableRun.lease, idempotencyKey, true,
-                hashGovernedAction('tool-result', { result }),
-                latest?.receipt_id ?? undefined, result,
+                resultHash,
+                latest?.receipt_id ?? undefined, boundedActionResult.text,
                 latest ? {
                   approved: latest.approved,
                   decision: latest.decision,
                   receiptId: latest.receipt_id ?? undefined,
                 } : undefined,
+                boundedActionResult.truncated,
               );
+              result = boundedActionResult.text;
             }
           } else {
             const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${hashGovernedAction(toolName, args)}`;
@@ -463,7 +470,7 @@ async function runAgentLoopBody(
       state.retainedToolOutputChars += clipped.text.length;
       const resultStep: AgentStep = {
         type: 'tool_result', content: clipped.text, tool: toolName,
-        ...(clipped.truncated ? { truncated: true } : {}),
+        ...(clipped.truncated || actionResultTruncated ? { truncated: true } : {}),
       };
       state.steps.push(resultStep);
       onStep?.(resultStep);
