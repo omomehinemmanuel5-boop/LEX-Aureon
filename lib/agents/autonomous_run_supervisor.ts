@@ -85,7 +85,10 @@ function encryptJson(value: unknown): string {
 }
 
 function decryptJson<T>(value: string): T {
-  if (!value.startsWith('v1.')) return JSON.parse(value) as T;
+  if (!value.startsWith('v1.')) {
+    if (value === '{}') return {} as T;
+    throw new RunGovernanceError('legacy_checkpoint_untrusted', 'Legacy unencrypted run checkpoints cannot be resumed safely.');
+  }
   const parts = value.split('.');
   if (parts.length !== 4 || !parts[1] || !parts[2]) {
     throw new RunGovernanceError('checkpoint_corrupt', 'Stored run checkpoint is malformed.');
@@ -350,6 +353,41 @@ export async function recoverExpiredRun(runId: string): Promise<AutonomousRun | 
     args: [timestamp, timestamp, runId, timestamp, timestamp],
   });
   return readRun(runId);
+}
+
+export async function pauseAutonomousRun(lease: RunLease): Promise<void> {
+  await ensureSchema();
+  const timestamp = now();
+  const result = await getClient().execute({
+    sql: `UPDATE autonomous_runs SET status = 'paused', updated_at = ?
+          WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
+            AND lease_expires_at > ? AND wall_deadline > ?`,
+    args: [timestamp, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
+  });
+  if ((result.rowsAffected ?? 0) !== 1) throw new RunGovernanceError('pause_rejected', 'Run could not be paused with this live lease.');
+}
+
+export async function completeAutonomousRun(lease: RunLease): Promise<void> {
+  await ensureSchema();
+  const timestamp = now();
+  const result = await getClient().execute({
+    sql: `UPDATE autonomous_runs SET status = 'completed', updated_at = ?
+          WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
+            AND lease_expires_at > ? AND wall_deadline > ?`,
+    args: [timestamp, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
+  });
+  if ((result.rowsAffected ?? 0) !== 1) throw new RunGovernanceError('complete_rejected', 'Run could not be completed with this live lease.');
+}
+
+export async function getAutonomousRunForOwner(
+  runId: string, identity: { ownerId: string; tenantId?: string | null },
+): Promise<AutonomousRun | undefined> {
+  await ensureSchema();
+  const result = await getClient().execute({
+    sql: 'SELECT * FROM autonomous_runs WHERE run_id = ? AND owner_id = ? AND tenant_id = ?',
+    args: [runId, identity.ownerId, identity.tenantId ?? ''],
+  });
+  return result.rows.length ? rowToRun(result.rows[0] as Record<string, unknown>) : undefined;
 }
 
 export async function getAutonomousRun(runId: string): Promise<AutonomousRun | undefined> {
