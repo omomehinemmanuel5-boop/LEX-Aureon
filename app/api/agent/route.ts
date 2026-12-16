@@ -235,18 +235,23 @@ export async function POST(req: Request) {
         status,
         answer: result.answer,
         turns: result.turns,
+        stop_reason: result.stop_reason,
         governance: governance.map(g => ({ tool: g.tool, approved: g.approved, decision: g.decision, receipt_id: g.receipt_id })),
         next_action: result.stop_reason === 'reconciliation_required'
           ? 'A tool action has an uncertain dispatch outcome. Reconcile its governance receipt before any retry.'
-          : status !== 'completed'
-            ? 'Run incomplete. Resume with resume_run_id to continue from its authenticated checkpoint.'
-            : denied.length > 0
-            ? 'Some tool calls were denied. Check the denial reason in the receipt before retrying.'
-            : 'None.',
+          : result.stop_reason === 'approval_pending'
+            ? `Complete the existing owner approval flow if applicable, then resume run_id ${context.runId}; Lex will re-evaluate current CRS and approval conditions.`
+            : ['max_turns', 'max_tool_calls', 'max_output_budget', 'repeated_tool_call'].includes(result.stop_reason ?? '')
+              ? 'A cumulative run budget or loop guard stopped execution. Resume will not reset it; review the partial result before starting a separate run.'
+              : status !== 'completed'
+                ? `Run incomplete. Resume with resume_run_id ${context.runId} to continue from its authenticated checkpoint.`
+                : denied.length > 0
+                  ? 'Some tool calls were denied. Check the denial reason in the receipt before retrying.'
+                  : 'None.',
       });
     }
     return NextResponse.json({ ...result, run_id: context.runId });
   } catch (e) {
-    return NextResponse.json({ error: publicError('agent.route', e) }, { status: 500 });
+    return NextResponse.json({ error: publicError('agent.route', e), run_id: context.runId }, { status: 500 });
   }
 }
