@@ -49,6 +49,7 @@ export interface ReservedAction {
   replay: boolean;
   result?: string;
   receiptId?: string;
+  governance?: { approved: boolean; decision: string; receiptId?: string };
 }
 
 export class RunGovernanceError extends Error {
@@ -276,9 +277,12 @@ export async function reserveRunAction(
       await tx.commit();
       const status = String(existing.rows[0].status) as ReservedAction['status'];
       const storedResult = existing.rows[0].result_json == null ? undefined : String(existing.rows[0].result_json);
+      const payload = status === 'completed' && storedResult
+        ? decryptJson<{ result: string; governance?: ReservedAction['governance'] }>(storedResult)
+        : undefined;
       return {
         runId: lease.runId, idempotencyKey, status, replay: true,
-        ...(status === 'completed' && storedResult ? { result: decryptJson<string>(storedResult) } : {}),
+        ...(payload ? { result: payload.result, governance: payload.governance } : {}),
         ...(existing.rows[0].receipt_id ? { receiptId: String(existing.rows[0].receipt_id) } : {}),
       };
     }
@@ -309,6 +313,7 @@ export async function reserveRunAction(
 
 export async function completeRunAction(
   lease: RunLease, idempotencyKey: string, success: boolean, resultHash: string, receiptId?: string, resultText?: string,
+  governance?: ReservedAction['governance'],
 ): Promise<void> {
   await ensureSchema();
   const timestamp = now();
@@ -318,7 +323,7 @@ export async function completeRunAction(
             AND EXISTS (SELECT 1 FROM autonomous_runs
                         WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
                           AND lease_expires_at > ? AND wall_deadline > ?)`,
-    args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson(resultText), timestamp,
+    args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson({ result: resultText, governance }), timestamp,
       lease.runId, idempotencyKey, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
   });
   if ((result.rowsAffected ?? 0) !== 1) {
