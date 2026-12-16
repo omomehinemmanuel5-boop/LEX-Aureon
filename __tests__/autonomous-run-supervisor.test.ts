@@ -135,12 +135,12 @@ describe('autonomous run supervisor', () => {
 
   it('encrypts checkpoint contents and rejects stale checkpoint versions', async () => {
     execute.mockResolvedValueOnce({ rowsAffected: 1 });
-    execute.mockResolvedValueOnce({ rows: [runRow] });
     const saved = await checkpointRun({ runId: 'run-1', leaseToken: 'secret' }, { cursor: 'private-progress' }, 0);
-    expect(saved.checkpointVersion).toBe(0); // mocked read returns the unchanged fixture
+    expect(saved.checkpointVersion).toBe(1);
     const update = execute.mock.calls[0][0];
     expect(update.args[0]).toMatch(/^v1\./);
     expect(update.args[0]).not.toContain('private-progress');
+    expect(update.sql).toContain('lease_expires_at = ?');
   });
 
   it('stores completed action results encrypted for safe replay without redispatch', async () => {
