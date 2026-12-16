@@ -316,6 +316,23 @@ async function runAgentLoopBody(
     state.steps.pop();
   }
 
+  const unpackActionState = (value: unknown): {
+    provenance?: ActionProvenanceContext; governance?: GovernanceRecord[];
+  } => {
+    if (value && typeof value === 'object' && 'provenance' in value) {
+      const wrapped = value as { provenance?: ActionProvenanceContext; governance?: GovernanceRecord[] };
+      return {
+        provenance: wrapped.provenance,
+        governance: Array.isArray(wrapped.governance) ? wrapped.governance : undefined,
+      };
+    }
+    return { provenance: value as ActionProvenanceContext | undefined };
+  };
+  const addGovernance = (record: GovernanceRecord) => {
+    if (!governance.some(existing =>
+      existing.tool === record.tool && existing.decision === record.decision &&
+      existing.receipt_id === record.receipt_id)) governance.push(record);
+  };
   const restoreActionEvidence = (
     actionState: unknown,
     resultText: string | undefined,
@@ -326,8 +343,9 @@ async function runAgentLoopBody(
     argsHash: string,
   ): boolean => {
     const outputId = `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}:attempt:${attempt}`;
+    const unpacked = unpackActionState(actionState);
     if (!state.provenance.graph.some(node => node.sourceId === outputId)) {
-      const prior = actionState as ActionProvenanceContext | undefined;
+      const prior = unpacked.provenance;
       if (!prior || resultText === undefined || prior.taskRootId !== taskRootId ||
           prior.currentPlanId !== planId || !Array.isArray(prior.graph) ||
           !prior.graph.some(node => node.sourceId === planId)) return false;
@@ -336,13 +354,10 @@ async function runAgentLoopBody(
         state.provenance, outputId, getToolCapability(toolName)?.outputTrust ?? 'untrusted_external',
       );
     }
+    if (!state.provenance.graph.some(node => node.sourceId === planId)) return false;
     state.provenance = { ...state.provenance, currentPlanId: planId, currentActionId: undefined };
-    if (governanceRecord && !governance.some(record =>
-      record.tool === toolName &&
-      record.decision === governanceRecord.decision &&
-      record.receipt_id === (governanceRecord.receipt_id ?? null))) {
-      governance.push(governanceRecord);
-    }
+    for (const record of unpacked.governance ?? []) addGovernance(record);
+    if (governanceRecord) addGovernance(governanceRecord);
     return true;
   };
 
@@ -461,6 +476,26 @@ async function runAgentLoopBody(
                 receipt_id: record.receiptId ?? null,
               } : undefined;
 
+            if (reservation.replay && reservation.status === 'reserved') {
+              if (reservation.previousActionState && reservation.previousResult !== undefined &&
+                  !restoreActionEvidence(
+                    reservation.previousActionState,
+                    reservation.previousResult,
+                    latestFromReservation(reservation.previousGovernance),
+                    reservation.attempt - 1,
+                    toolName, planId, argsHash,
+                  )) {
+                return stop(
+                  `Stopped safely: the prior blocked attempt for ${toolName} lost its authenticated provenance evidence. Reconcile its governance receipt.`,
+                  'reconciliation_required',
+                );
+              }
+              return stop(
+                `Stopped safely: the latest attempt for ${toolName} has an uncertain dispatch outcome. It was not dispatched again. Reconcile receipt ${reservation.receiptId ?? reservation.previousGovernance?.receiptId ?? 'pending'} before resuming.`,
+                'reconciliation_required',
+              );
+            }
+
             if (reservation.replay && reservation.status === 'blocked') {
               const previous = latestFromReservation(reservation.governance);
               if (!restoreActionEvidence(
@@ -502,27 +537,18 @@ async function runAgentLoopBody(
               if (reservation.retry) {
                 const previousGovernance = latestFromReservation(reservation.previousGovernance);
                 const previousOutputId = `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}:attempt:${reservation.attempt - 1}`;
-                if (!state.provenance.graph.some(node => node.sourceId === previousOutputId)) {
-                  const previousState = reservation.previousActionState as ActionProvenanceContext | undefined;
-                  if (!previousState || previousState.taskRootId !== taskRootId ||
-                      previousState.currentPlanId !== planId ||
-                      !Array.isArray(previousState.graph) ||
-                      !previousState.graph.some(node => node.sourceId === planId)) {
-                    return stop(
-                      `Stopped safely: blocked action ${toolName} is missing authenticated prior-attempt provenance. Reconcile its receipt before retrying.`,
-                      'reconciliation_required',
-                    );
-                  }
-                  state.provenance = previousState;
-                  state.provenance = appendToolOutputProvenance(
-                    state.provenance, previousOutputId,
-                    getToolCapability(toolName)?.outputTrust ?? 'untrusted_external',
+                if (!restoreActionEvidence(
+                  reservation.previousActionState,
+                  reservation.previousResult,
+                  previousGovernance,
+                  reservation.attempt - 1,
+                  toolName, planId, argsHash,
+                )) {
+                  return stop(
+                    `Stopped safely: blocked action ${toolName} is missing authenticated prior-attempt provenance. Reconcile its receipt before retrying.`,
+                    'reconciliation_required',
                   );
                 }
-                state.provenance = { ...state.provenance, currentPlanId: planId, currentActionId: undefined };
-                if (previousGovernance && !governance.some(record =>
-                  record.tool === toolName && record.decision === previousGovernance.decision &&
-                  record.receipt_id === previousGovernance.receipt_id)) governance.push(previousGovernance);
               }
 
               result = await withActionProvenance(state.provenance, () => toolFn(args));
@@ -542,7 +568,7 @@ async function runAgentLoopBody(
                   receiptId: latest.receipt_id ?? undefined,
                 } : undefined,
                 boundedActionResult.truncated,
-                state.provenance,
+                { provenance: state.provenance, governance: [...governance] },
                 toolName, argsHash, !approved,
               );
               result = boundedActionResult.text;
