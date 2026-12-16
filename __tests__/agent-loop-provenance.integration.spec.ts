@@ -256,7 +256,7 @@ describe('agent-loop executor provenance handoff', () => {
     const firstContext = {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-approval',
       executionProfile: 'coding' as const,
-      durableRun: { lease: { runId: 'run-approval', leaseToken: 'lease-one' }, checkpointVersion: 0, checkpoint: {} },
+      durableRun: { lease: { runId: 'run-approval', leaseToken: 'lease-one' }, checkpointVersion: 0, checkpoint: {} as { trajectoryState?: unknown; cursor?: string; metadata?: Record<string, unknown> } },
     };
     const first = await runAgentLoop('approval task', undefined, undefined, firstContext);
     expect(first.stop_reason).toBe('approval_pending');
