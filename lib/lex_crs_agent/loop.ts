@@ -1,4 +1,8 @@
 import { runWithRunId } from '../agents/run_context';
+import {
+  checkpointRun, completeAutonomousRun, completeRunAction, heartbeatRun, pauseAutonomousRun,
+  reserveRunAction, type RunCheckpoint, type RunLease,
+} from '../agents/autonomous_run_supervisor';
 import { withActionProvenance, deriveModelPlanProvenance, appendToolOutputProvenance, type ActionProvenanceContext } from '../agents/action_provenance_context';
 import { hashGovernedAction } from '../agents/action_provenance_crs';
 /**
@@ -10,7 +14,7 @@ import { hashGovernedAction } from '../agents/action_provenance_crs';
  * cached. This keeps the internal loop and external MCP surface aligned.
  */
 
-import { callLLM, Message, ModelId } from './router';
+import { callLLM, Message, ModelId, ToolCall } from './router';
 import { TOOL_REGISTRY } from './tools';
 import { getToolCapability } from '../agents/tool_capability_registry';
 import { patch_file } from './tools/patch_file';
@@ -38,7 +42,7 @@ export interface AgentResult {
   steps: AgentStep[];
   model: ModelId;
   turns: number;
-  stop_reason?: 'answer' | 'max_turns' | 'max_tool_calls' | 'max_output_budget' | 'repeated_tool_call' | 'cancelled';
+  stop_reason?: 'answer' | 'max_turns' | 'max_tool_calls' | 'max_output_budget' | 'repeated_tool_call' | 'cancelled' | 'reconciliation_required';
   /** One structured governance record per tool call, in order. The full record stays in receipts. */
   governance?: GovernanceRecord[];
 }
@@ -136,6 +140,8 @@ export interface AgentRunContext {
   signal?: AbortSignal;
   /** Selected by the authenticated caller; never read from model-generated tool arguments. */
   executionProfile?: AgentExecutionProfile;
+  /** Server-created durable lease; never accepted from request or model arguments. */
+  durableRun?: { lease: RunLease; checkpointVersion: number; checkpoint?: RunCheckpoint };
 }
 
 // Identity fields a model may try to supply. They are removed from tool arguments
@@ -205,12 +211,43 @@ export function runAgentLoop(
   onStep: ((step: AgentStep) => void) | undefined,
   context: AgentRunContext,
 ): Promise<AgentResult> {
-  // Every receipt written during this run carries context.runId.
   const governance: GovernanceRecord[] = [];
   return runWithRunId(context.runId, async () => {
-    const result = await runAgentLoopBody(task, model, onStep, context, governance);
-    return { ...result, governance };
+    try {
+      const result = await runAgentLoopBody(task, model, onStep, context, governance);
+      if (context.durableRun) {
+        if (result.stop_reason === 'answer') {
+          await completeAutonomousRun(context.durableRun.lease);
+        } else {
+          await pauseAutonomousRun(context.durableRun.lease).catch(() => undefined);
+        }
+      }
+      return { ...result, governance };
+    } catch (error) {
+      if (context.durableRun) {
+        await pauseAutonomousRun(context.durableRun.lease).catch(() => undefined);
+      }
+      throw error;
+    }
   });
+}
+
+interface AgentLoopCheckpointState {
+  version: 1;
+  task: string;
+  executionProfile: AgentExecutionProfile;
+  messages: Message[];
+  steps: AgentStep[];
+  governance: GovernanceRecord[];
+  model: ModelId;
+  turns: number;
+  retainedToolOutputChars: number;
+  toolCallCount: number;
+  lastSignature: string;
+  repeatCount: number;
+  provenance: ActionProvenanceContext;
+  pendingToolCalls: ToolCall[];
+  pendingToolIndex: number;
 }
 
 async function runAgentLoopBody(
@@ -222,155 +259,228 @@ async function runAgentLoopBody(
 ): Promise<AgentResult> {
   const LOOP_TOOLS = buildLoopTools(context, governance);
   const taskRootId = `agent-task:${context.runId}`;
-  let provenance: ActionProvenanceContext = {
+  const profile = context.executionProfile ?? 'interactive';
+  const budget = getAgentExecutionBudget(profile);
+  const initialProvenance: ActionProvenanceContext = {
     taskRootId,
     graph: [{ sourceId: taskRootId, origin: 'user_channel', trust: 'user_channel', parents: [], hasToolTaint: false }],
   };
-  await runZTrajMigrations();
-  const messages: Message[] = [
+  const initialMessages: Message[] = [
     { role: 'system', content: SYSTEM },
     { role: 'user', content: task },
   ];
+  const saved = context.durableRun?.checkpoint?.trajectoryState as Partial<AgentLoopCheckpointState> | undefined;
+  if (saved && (saved.version !== 1 || saved.task !== task || saved.executionProfile !== profile ||
+      !Array.isArray(saved.messages) || !Array.isArray(saved.steps) || !Array.isArray(saved.pendingToolCalls) ||
+      !saved.provenance || saved.provenance.taskRootId !== taskRootId || !Array.isArray(saved.provenance.graph))) {
+    throw new Error('Durable run checkpoint is invalid or does not match the authenticated task context.');
+  }
 
-  const steps: AgentStep[] = [];
-  let turns = 0;
-  let lastModel: ModelId = 'groq-70b';
-  const budget = getAgentExecutionBudget(context.executionProfile);
-  let retainedToolOutputChars = 0;
-  let toolCallCount = 0;
-  let lastSignature = '';
-  let repeatCount = 0;
+  const state: AgentLoopCheckpointState = saved ? {
+    version: 1,
+    task,
+    executionProfile: profile,
+    messages: saved.messages!,
+    steps: saved.steps!,
+    governance: Array.isArray(saved.governance) ? saved.governance : [],
+    model: saved.model ?? model ?? 'groq-70b',
+    turns: Number(saved.turns ?? 0),
+    retainedToolOutputChars: Number(saved.retainedToolOutputChars ?? 0),
+    toolCallCount: Number(saved.toolCallCount ?? 0),
+    lastSignature: String(saved.lastSignature ?? ''),
+    repeatCount: Number(saved.repeatCount ?? 0),
+    provenance: saved.provenance!,
+    pendingToolCalls: saved.pendingToolCalls!,
+    pendingToolIndex: Number(saved.pendingToolIndex ?? 0),
+  } : {
+    version: 1, task, executionProfile: profile,
+    messages: initialMessages, steps: [], governance: [], model: model ?? 'groq-70b',
+    turns: 0, retainedToolOutputChars: 0, toolCallCount: 0,
+    lastSignature: '', repeatCount: 0, provenance: initialProvenance,
+    pendingToolCalls: [], pendingToolIndex: 0,
+  };
+  if (state.pendingToolIndex < 0 || state.pendingToolIndex > state.pendingToolCalls.length ||
+      state.turns < 0 || state.toolCallCount < 0 || state.retainedToolOutputChars < 0 ||
+      state.toolCallCount > budget.maxToolCalls || state.turns > budget.maxTurns ||
+      state.retainedToolOutputChars > budget.maxRetainedOutputChars) {
+    throw new Error('Durable run checkpoint exceeds the selected execution profile bounds.');
+  }
+  governance.splice(0, governance.length, ...state.governance);
 
-  while (turns < budget.maxTurns) {
+  const persist = async () => {
+    if (!context.durableRun) return;
+    const savedRun = await checkpointRun(
+      context.durableRun.lease,
+      { trajectoryState: state },
+      context.durableRun.checkpointVersion,
+    );
+    context.durableRun.checkpointVersion = savedRun.checkpointVersion;
+    context.durableRun.checkpoint = savedRun.checkpoint;
+  };
+  const stop = async (answer: string, reason: NonNullable<AgentResult['stop_reason']>): Promise<AgentResult> => {
+    const step: AgentStep = { type: 'answer', content: answer, model: state.model };
+    state.steps.push(step);
+    onStep?.(step);
+    await persist();
+    return { answer, steps: state.steps, model: state.model, turns: state.turns, stop_reason: reason };
+  };
+
+  if (context.durableRun && !saved) await persist();
+
+  while (state.turns < budget.maxTurns || state.pendingToolIndex < state.pendingToolCalls.length) {
     if (context.signal?.aborted) {
-      return { answer: 'Run cancelled before completion.', steps, model: lastModel, turns, stop_reason: 'cancelled' };
-    }
-    turns++;
-    const response = await callLLM(messages, model);
-    lastModel = response.model;
-
-    if (!response.tool_calls.length) {
-      const answer = response.content ?? 'No response generated.';
-      const step: AgentStep = { type: 'answer', content: answer, model: response.model };
-      steps.push(step);
-      onStep?.(step);
-      return { answer, steps, model: lastModel, turns, stop_reason: 'answer' };
+      return stop('Run cancelled before completion.', 'cancelled');
     }
 
-    messages.push({
-      role: 'assistant',
-      content: response.content ?? '',
-      tool_calls: response.tool_calls,
-    });
+    if (state.pendingToolIndex >= state.pendingToolCalls.length) {
+      state.pendingToolCalls = [];
+      state.pendingToolIndex = 0;
+      if (state.turns >= budget.maxTurns) break;
+      state.turns++;
+      const response = await callLLM(state.messages, model ?? state.model);
+      state.model = response.model;
+      if (!response.tool_calls.length) {
+        const answer = response.content ?? 'No response generated.';
+        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
+        state.steps.push(step);
+        onStep?.(step);
+        return { answer, steps: state.steps, model: state.model, turns: state.turns, stop_reason: 'answer' };
+      }
+      state.messages.push({
+        role: 'assistant',
+        content: response.content ?? '',
+        tool_calls: response.tool_calls,
+      });
+      state.pendingToolCalls = response.tool_calls;
+      state.pendingToolIndex = 0;
+      await persist();
+    }
 
-    for (const tc of response.tool_calls) {
-      if (toolCallCount >= budget.maxToolCalls) {
-        const answer = `Stopped: reached the ${budget.maxToolCalls}-tool-call ceiling for the ${context.executionProfile ?? 'interactive'} profile. The task is incomplete; no further tool was dispatched.`;
-        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
-        steps.push(step);
-        onStep?.(step);
-        return { answer, steps, model: lastModel, turns, stop_reason: 'max_tool_calls' };
+    while (state.pendingToolIndex < state.pendingToolCalls.length) {
+      if (state.toolCallCount >= budget.maxToolCalls) {
+        return stop(`Stopped: reached the ${budget.maxToolCalls}-tool-call ceiling for the ${profile} profile. The task is incomplete; no further tool was dispatched.`, 'max_tool_calls');
       }
-      if (retainedToolOutputChars >= budget.maxRetainedOutputChars) {
-        const answer = `Stopped: reached the ${budget.maxRetainedOutputChars}-character retained tool-output budget. The task is incomplete; no further tool was dispatched.`;
-        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
-        steps.push(step);
-        onStep?.(step);
-        return { answer, steps, model: lastModel, turns, stop_reason: 'max_output_budget' };
+      if (state.retainedToolOutputChars >= budget.maxRetainedOutputChars) {
+        return stop(`Stopped: reached the ${budget.maxRetainedOutputChars}-character retained tool-output budget. The task is incomplete; no further tool was dispatched.`, 'max_output_budget');
       }
-      toolCallCount++;
-      if (context.signal?.aborted) {
-        return { answer: 'Run cancelled before completion.', steps, model: lastModel, turns, stop_reason: 'cancelled' };
-      }
+      if (context.signal?.aborted) return stop('Run cancelled before completion.', 'cancelled');
+
+      const tc = state.pendingToolCalls[state.pendingToolIndex];
       const toolName = tc.function.name;
       let args: Record<string, unknown> = {};
-      try {
-        args = JSON.parse(tc.function.arguments);
-      } catch {
-        // Empty args are passed through the governed boundary and reported as a tool error.
-      }
+      try { args = JSON.parse(tc.function.arguments); } catch { /* governed tool reports malformed args */ }
 
       const signature = `${toolName}:${JSON.stringify(args)}`;
-      if (signature === lastSignature) repeatCount++;
-      else {
-        lastSignature = signature;
-        repeatCount = 0;
-      }
-
-      if (repeatCount >= MAX_REPEATED_CALLS) {
-        const answer =
-          `Stopped: the same call was issued ${repeatCount + 1} times in a row ` +
-          `without the result changing — ${toolName}(${JSON.stringify(args)}). ` +
-          `This is a loop, not progress, so the remaining turns were not spent re-confirming it.`;
-        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
-        steps.push(step);
-        onStep?.(step);
-        return { answer, steps, model: lastModel, turns, stop_reason: 'repeated_tool_call' };
+      if (signature === state.lastSignature) state.repeatCount++;
+      else { state.lastSignature = signature; state.repeatCount = 0; }
+      if (state.repeatCount >= MAX_REPEATED_CALLS) {
+        return stop(
+          `Stopped: the same call was issued ${state.repeatCount + 1} times in a row without the result changing — ${toolName}(${JSON.stringify(args)}). This is a loop, not progress, so the remaining turns were not spent re-confirming it.`,
+          'repeated_tool_call',
+        );
       }
 
       const callStep: AgentStep = {
-        type: 'tool_call',
-        content: `${toolName}(${JSON.stringify(args)})`,
-        tool: toolName,
-        model: response.model,
+        type: 'tool_call', content: `${toolName}(${JSON.stringify(args)})`, tool: toolName, model: state.model,
       };
-      steps.push(callStep);
+      state.steps.push(callStep);
       onStep?.(callStep);
-
-      let result: string;
       const toolFn = LOOP_TOOLS[toolName];
+      let result: string;
       if (!toolFn) {
         result = `Error: unknown tool "${toolName}". Available: ${Object.keys(LOOP_TOOLS).join(', ')}`;
       } else {
         try {
-          const planId = `agent-plan:${context.runId}:${turns}:${steps.length}:${hashGovernedAction(toolName, args)}`;
-          provenance = deriveModelPlanProvenance(provenance, planId);
-          result = await withActionProvenance(provenance, () => toolFn(args));
-        } catch (e) {
-          result = `Error: ${String(e)}`;
+          let replayed = false;
+          let idempotencyKey = '';
+          if (context.durableRun) {
+            await heartbeatRun(context.durableRun.lease);
+            const argsHash = hashGovernedAction(toolName, args);
+            idempotencyKey = `turn:${state.turns}:call:${state.pendingToolIndex}:action:${argsHash}`;
+            const reservation = await reserveRunAction(
+              context.durableRun.lease, idempotencyKey, toolName, argsHash, 1,
+            );
+            if (reservation.replay) {
+              if (reservation.status !== 'completed' || reservation.result === undefined) {
+                return stop(
+                  `Stopped safely: action ${toolName} has a durable reservation but no confirmed result. It was not dispatched again. Reconcile receipt ${reservation.receiptId ?? 'pending'} before resuming.`,
+                  'reconciliation_required',
+                );
+              }
+              result = reservation.result;
+              replayed = true;
+              governance.push({
+                tool: toolName, approved: true, decision: 'REPLAY_COMPLETED', receipt_id: reservation.receiptId ?? null,
+              });
+            } else {
+              const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${argsHash}`;
+              state.provenance = deriveModelPlanProvenance(state.provenance, planId);
+              result = await withActionProvenance(state.provenance, () => toolFn(args));
+              const latest = governance[governance.length - 1];
+              await completeRunAction(
+                context.durableRun.lease, idempotencyKey, true,
+                hashGovernedAction('tool-result', { result }),
+                latest?.receipt_id ?? undefined, result,
+              );
+            }
+          } else {
+            const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${hashGovernedAction(toolName, args)}`;
+            state.provenance = deriveModelPlanProvenance(state.provenance, planId);
+            result = await withActionProvenance(state.provenance, () => toolFn(args));
+          }
+          if (replayed) {
+            // A completed action result is replayed from authenticated storage;
+            // no tool dispatch or new approval is performed.
+          }
+        } catch (error) {
+          if (context.durableRun) {
+            return stop(
+              `Stopped safely: the outcome of ${toolName} is uncertain. The durable action reservation prevents redispatch; reconcile its governance receipt before retrying. Error: ${String(error)}`,
+              'reconciliation_required',
+            );
+          }
+          result = `Error: ${String(error)}`;
         }
       }
 
       const outputTrust = getToolCapability(toolName)?.outputTrust ?? 'untrusted_external';
-      provenance = appendToolOutputProvenance(provenance, `agent-tool-output:${context.runId}:${turns}:${steps.length}:${hashGovernedAction(toolName, args)}`, outputTrust);
-      const remainingOutputChars = budget.maxRetainedOutputChars - retainedToolOutputChars;
+      state.provenance = appendToolOutputProvenance(
+        state.provenance,
+        `agent-tool-output:${context.runId}:${state.turns}:${state.steps.length}:${hashGovernedAction(toolName, args)}`,
+        outputTrust,
+      );
+      const remainingOutputChars = budget.maxRetainedOutputChars - state.retainedToolOutputChars;
       const clipped = clipForContext(result, remainingOutputChars);
-      retainedToolOutputChars += clipped.text.length;
+      state.retainedToolOutputChars += clipped.text.length;
       const resultStep: AgentStep = {
-        type: 'tool_result',
-        // Keep only the bounded representation in retained run history.
-        content: clipped.text,
-        tool: toolName,
+        type: 'tool_result', content: clipped.text, tool: toolName,
         ...(clipped.truncated ? { truncated: true } : {}),
       };
-      steps.push(resultStep);
+      state.steps.push(resultStep);
       onStep?.(resultStep);
+      state.messages.push({ role: 'tool', content: clipped.text, name: tc.id });
+      state.toolCallCount++;
+      state.pendingToolIndex++;
+      await persist();
 
-      messages.push({
-        role: 'tool',
-        content: clipped.text,
-        name: tc.id,
-      });
-      if (clipped.truncated && retainedToolOutputChars >= budget.maxRetainedOutputChars) {
-        const answer = `Stopped: the retained tool-output budget (${budget.maxRetainedOutputChars} characters) was exhausted. The latest result was truncated and the task is incomplete.`;
-        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
-        steps.push(step);
-        onStep?.(step);
-        return { answer, steps, model: lastModel, turns, stop_reason: 'max_output_budget' };
+      if (clipped.truncated && state.retainedToolOutputChars >= budget.maxRetainedOutputChars) {
+        return stop(
+          `Stopped: the retained tool-output budget (${budget.maxRetainedOutputChars} characters) was exhausted. The latest result was truncated and the task is incomplete.`,
+          'max_output_budget',
+        );
       }
-      if (provenance.graph.length > budget.maxProvenanceNodes) {
-        const answer = 'Stopped: provenance graph exceeded its profile-derived safety bound. No further tool was dispatched.';
-        const step: AgentStep = { type: 'answer', content: answer, model: response.model };
-        steps.push(step);
-        onStep?.(step);
-        return { answer, steps, model: lastModel, turns, stop_reason: 'max_tool_calls' };
+      if (state.provenance.graph.length > budget.maxProvenanceNodes) {
+        return stop('Stopped: provenance graph exceeded its profile-derived safety bound. No further tool was dispatched.', 'max_tool_calls');
       }
     }
+
+    state.pendingToolCalls = [];
+    state.pendingToolIndex = 0;
+    await persist();
   }
 
-  const answer =
-    `Stopped: reached the ${budget.maxTurns}-turn ceiling without producing a final answer, ` +
-    `so the task is probably incomplete. The steps above are partial work, not a finished result.`;
-  steps.push({ type: 'answer', content: answer });
-  return { answer, steps, model: lastModel, turns, stop_reason: 'max_turns' };
+  return stop(
+    `Stopped: reached the ${budget.maxTurns}-turn ceiling without producing a final answer, so the task is probably incomplete. The steps above are partial work, not a finished result.`,
+    'max_turns',
+  );
 }
