@@ -537,12 +537,16 @@ export async function completeAutonomousRun(lease: RunLease): Promise<void> {
 }
 
 export async function getAutonomousRunForOwner(
-  runId: string, identity: { ownerId: string; tenantId?: string | null },
+  runId: string, identity: { ownerId: string; tenantId?: string | null; sessionId?: string },
 ): Promise<AutonomousRun | undefined> {
   await ensureSchema();
   const result = await getClient().execute({
-    sql: 'SELECT * FROM autonomous_runs WHERE run_id = ? AND owner_id = ? AND tenant_id = ?',
-    args: [runId, identity.ownerId, identity.tenantId ?? ''],
+    sql: identity.sessionId
+      ? 'SELECT * FROM autonomous_runs WHERE run_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ?'
+      : 'SELECT * FROM autonomous_runs WHERE run_id = ? AND owner_id = ? AND tenant_id = ?',
+    args: identity.sessionId
+      ? [runId, identity.ownerId, identity.tenantId ?? '', identity.sessionId]
+      : [runId, identity.ownerId, identity.tenantId ?? ''],
   });
   return result.rows.length ? rowToRun(result.rows[0] as Record<string, unknown>) : undefined;
 }
