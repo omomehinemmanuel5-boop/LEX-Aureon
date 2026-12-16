@@ -35,7 +35,7 @@ export async function POST(req: Request) {
   }
   let validation;
   try {
-    validation = await validateApiKey(rawKey);
+    validation = await validateApiKey(rawKey, { allowExhaustedQuota: true });
   } catch {
     return NextResponse.json({ error: 'Authentication unavailable' }, { status: 503 });
   }
