@@ -1,6 +1,6 @@
 import { runWithRunId } from '../agents/run_context';
 import {
-  checkpointRun, completeAutonomousRun, completeRunAction, heartbeatRun, pauseAutonomousRun,
+  checkpointRun, completeAutonomousRun, completeRunAction, pauseAutonomousRun,
   reserveRunAction, type RunCheckpoint, type RunLease,
 } from '../agents/autonomous_run_supervisor';
 import { withActionProvenance, deriveModelPlanProvenance, appendToolOutputProvenance, type ActionProvenanceContext } from '../agents/action_provenance_context';
@@ -325,7 +325,7 @@ async function runAgentLoopBody(
       context.durableRun.checkpointVersion,
     );
     context.durableRun.checkpointVersion = savedRun.checkpointVersion;
-    context.durableRun.checkpoint = savedRun.checkpoint;
+    context.durableRun.checkpoint = { trajectoryState: state };
   };
   const stop = async (answer: string, reason: NonNullable<AgentResult['stop_reason']>): Promise<AgentResult> => {
     const step: AgentStep = { type: 'answer', content: answer, model: state.model };
@@ -410,7 +410,6 @@ async function runAgentLoopBody(
         try {
           let idempotencyKey = '';
           if (context.durableRun) {
-            await heartbeatRun(context.durableRun.lease);
             const argsHash = hashGovernedAction(toolName, args);
             const planId = `agent-plan:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}`;
             if (state.provenance.graph.some(node => node.sourceId === planId)) {
