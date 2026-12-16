@@ -73,8 +73,15 @@ export async function POST(req: Request) {
 
   // 3. Parse the body. Any identity field in it is ignored by design.
   let body: { task?: string; model?: string; stream?: boolean; profile?: string; execution_profile?: string; resume_run_id?: string };
-  try { body = await req.json(); }
-  catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }); }
+  try {
+    const parsed = await req.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 });
+    }
+    body = parsed as typeof body;
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+  }
 
   let task = body.task;
   const { model, stream = false, profile = 'standard', execution_profile, resume_run_id } = body;
