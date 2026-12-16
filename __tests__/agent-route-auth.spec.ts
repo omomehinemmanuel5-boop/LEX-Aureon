@@ -174,10 +174,19 @@ describe('POST /api/agent authentication', () => {
     expect(h.resumeAutonomousRun).toHaveBeenCalledWith('run-existing', {
       ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:stable-session',
     });
+    expect(h.consumeApiKeyById).not.toHaveBeenCalled();
     const context = h.runAgentLoop.mock.calls[0][3];
     expect(context.runId).toBe('run-existing');
     expect(context.executionProfile).toBe('deep_autonomous');
     expect(context.durableRun.lease.leaseToken).toBe('resumed-lease');
+  });
+
+  it('rejects malformed resume identifiers before consuming quota or reading run state', async () => {
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
+    const res = await POST(req({ resume_run_id: { run_id: 'victim' } }, { 'x-lex-api-key': 'own' }));
+    expect(res.status).toBe(400);
+    expect(h.consumeApiKeyById).not.toHaveBeenCalled();
+    expect(h.getAutonomousRunForOwner).not.toHaveBeenCalled();
   });
 
   it('rejects a resumed run when its original task is changed', async () => {
