@@ -477,6 +477,7 @@ export async function reserveRunAction(
     }
     throw new RunGovernanceError('reservation_contention', 'Action reservation could not acquire the database write lock.');
   });
+}
 
 export async function completeRunAction(
   lease: RunLease, idempotencyKey: string, success: boolean, resultHash: string,
