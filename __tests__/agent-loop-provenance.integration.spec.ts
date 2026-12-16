@@ -221,7 +221,7 @@ describe('agent-loop executor provenance handoff', () => {
     const result = await runAgentLoop('durable task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-durable',
       executionProfile: 'coding',
-      durableRun: { lease: { runId: 'run-durable', leaseToken: 'lease-secret' }, checkpointVersion: 0, checkpoint: {} },
+      durableRun: { lease: { runId: 'run-durable', leaseToken: 'lease-secret' }, checkpointVersion: 0, checkpoint: {} as { trajectoryState?: unknown; cursor?: string; metadata?: Record<string, unknown> } },
     });
 
     expect(result.stop_reason).toBe('answer');
