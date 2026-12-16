@@ -216,7 +216,7 @@ describe('POST /api/agent authentication', () => {
   it('rejects a resumed run when its original task is changed', async () => {
     h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'sovereign', tenant_id: 'tenant_own' } });
     h.getAutonomousRunForOwner.mockResolvedValue({
-      runId: 'run-existing', ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'session',
+      runId: 'run-existing', ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:mcp-2e3223623f4b',
       status: 'paused', leaseExpiresAt: Date.now() - 1, checkpointVersion: 1,
       checkpoint: { trajectoryState: { task: 'original task', executionProfile: 'coding' } },
     });
