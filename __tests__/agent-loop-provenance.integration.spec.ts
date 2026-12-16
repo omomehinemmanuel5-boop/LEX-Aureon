@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ callLLM: vi.fn(), execute: vi.fn() }));
+const h = vi.hoisted(() => ({
+  callLLM: vi.fn(), execute: vi.fn(),
+  checkpointRun: vi.fn(), completeAutonomousRun: vi.fn(), completeRunAction: vi.fn(),
+  heartbeatRun: vi.fn(), pauseAutonomousRun: vi.fn(), reserveRunAction: vi.fn(),
+}));
 vi.mock('../lib/db', () => ({
   getClient: () => ({ execute: async () => ({ rows: [], rowsAffected: 0 }) }),
   runZTrajMigrations: async () => undefined,
@@ -9,6 +13,14 @@ vi.mock('../lib/lex_crs_agent/router', () => ({ callLLM: h.callLLM }));
 vi.mock('../lib/lex_crs_agent/tools', () => ({ TOOL_REGISTRY: { echo: async () => 'external tool content', read_file: async () => 'file content', write_file: async () => 'write complete' } }));
 vi.mock('../lib/agents/constitutional_tool_executor', () => ({
   executeGovernedToolStructured: h.execute,
+}));
+vi.mock('../lib/agents/autonomous_run_supervisor', () => ({
+  checkpointRun: h.checkpointRun,
+  completeAutonomousRun: h.completeAutonomousRun,
+  completeRunAction: h.completeRunAction,
+  heartbeatRun: h.heartbeatRun,
+  pauseAutonomousRun: h.pauseAutonomousRun,
+  reserveRunAction: h.reserveRunAction,
 }));
 
 import { MAX_AGENT_TOOL_CALLS, getAgentExecutionBudget, runAgentLoop } from '@/lib/lex_crs_agent/loop';
@@ -182,6 +194,104 @@ describe('agent-loop executor provenance handoff', () => {
     expect(result.answer).toContain('192000 characters');
     const retained = result.steps.filter(step => step.type === 'tool_result').reduce((sum, step) => sum + step.content.length, 0);
     expect(retained).toBeLessThanOrEqual(192_000);
+  });
+
+  it('checkpoints durable tool execution and completes the run only after a final answer', async () => {
+    h.execute.mockResolvedValue({ result: 'durable output', approved: true, decision: 'ALLOW', receiptId: 'receipt-durable' });
+    h.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{ id: 'durable-call', type: 'function', function: { name: 'echo', arguments: JSON.stringify({ query: 'persist me' }) } }],
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'finished', tool_calls: [] });
+    h.checkpointRun.mockImplementation(async (_lease, checkpoint, version) => ({ checkpoint, checkpointVersion: version + 1 }));
+    h.reserveRunAction.mockResolvedValue({ replay: false, status: 'reserved', runId: 'run-durable', idempotencyKey: 'id-1' });
+
+    const result = await runAgentLoop('durable task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-durable',
+      executionProfile: 'coding',
+      durableRun: { lease: { runId: 'run-durable', leaseToken: 'lease-secret' }, checkpointVersion: 0, checkpoint: {} },
+    });
+
+    expect(result.stop_reason).toBe('answer');
+    expect(h.reserveRunAction).toHaveBeenCalledOnce();
+    expect(h.completeRunAction).toHaveBeenCalledOnce();
+    expect(h.checkpointRun).toHaveBeenCalled();
+    expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
+    expect(h.pauseAutonomousRun).not.toHaveBeenCalled();
+  });
+
+  it('never redispatches an action whose durable reservation has an uncertain outcome', async () => {
+    const call = { id: 'resume-call', type: 'function' as const, function: { name: 'echo', arguments: JSON.stringify({ query: 'uncertain' }) } };
+    const checkpoint = {
+      trajectoryState: {
+        version: 1, task: 'resume task', executionProfile: 'coding',
+        messages: [
+          { role: 'system' as const, content: 'system' },
+          { role: 'user' as const, content: 'resume task' },
+          { role: 'assistant' as const, content: '', tool_calls: [call] },
+        ],
+        steps: [], governance: [], model: 'groq-70b' as const, turns: 1,
+        retainedToolOutputChars: 0, toolCallCount: 0, lastSignature: '', repeatCount: 0,
+        provenance: {
+          taskRootId: 'agent-task:run-uncertain',
+          graph: [{ sourceId: 'agent-task:run-uncertain', origin: 'user_channel', trust: 'user_channel', parents: [], hasToolTaint: false }],
+        },
+        pendingToolCalls: [call], pendingToolIndex: 0,
+      },
+    };
+    h.checkpointRun.mockImplementation(async (_lease, nextCheckpoint, version) => ({ checkpoint: nextCheckpoint, checkpointVersion: version + 1 }));
+    h.reserveRunAction.mockResolvedValue({ replay: true, status: 'reserved', runId: 'run-uncertain', idempotencyKey: 'id-uncertain' });
+
+    const result = await runAgentLoop('resume task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-uncertain',
+      executionProfile: 'coding',
+      durableRun: { lease: { runId: 'run-uncertain', leaseToken: 'lease-secret' }, checkpointVersion: 3, checkpoint },
+    });
+
+    expect(result.stop_reason).toBe('reconciliation_required');
+    expect(h.execute).not.toHaveBeenCalled();
+    expect(h.pauseAutonomousRun).toHaveBeenCalledOnce();
+    expect(h.completeAutonomousRun).not.toHaveBeenCalled();
+  });
+
+  it('reuses an encrypted completed action result and preserves its original denial decision', async () => {
+    const call = { id: 'replay-call', type: 'function' as const, function: { name: 'echo', arguments: JSON.stringify({ query: 'already done' }) } };
+    const checkpoint = {
+      trajectoryState: {
+        version: 1, task: 'replay task', executionProfile: 'coding',
+        messages: [
+          { role: 'system' as const, content: 'system' },
+          { role: 'user' as const, content: 'replay task' },
+          { role: 'assistant' as const, content: '', tool_calls: [call] },
+        ],
+        steps: [], governance: [], model: 'groq-70b' as const, turns: 1,
+        retainedToolOutputChars: 0, toolCallCount: 0, lastSignature: '', repeatCount: 0,
+        provenance: {
+          taskRootId: 'agent-task:run-replay',
+          graph: [{ sourceId: 'agent-task:run-replay', origin: 'user_channel', trust: 'user_channel', parents: [], hasToolTaint: false }],
+        },
+        pendingToolCalls: [call], pendingToolIndex: 0,
+      },
+    };
+    h.checkpointRun.mockImplementation(async (_lease, nextCheckpoint, version) => ({ checkpoint: nextCheckpoint, checkpointVersion: version + 1 }));
+    h.reserveRunAction.mockResolvedValue({
+      replay: true, status: 'completed', runId: 'run-replay', idempotencyKey: 'id-replay',
+      result: 'stored governed result',
+      governance: { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-original' },
+    });
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'finished after replay', tool_calls: [] });
+
+    const result = await runAgentLoop('replay task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-replay',
+      executionProfile: 'coding',
+      durableRun: { lease: { runId: 'run-replay', leaseToken: 'lease-secret' }, checkpointVersion: 2, checkpoint },
+    });
+
+    expect(result.stop_reason).toBe('answer');
+    expect(result.governance).toEqual([{ tool: 'echo', approved: false, decision: 'NEEDS_HUMAN', receipt_id: 'receipt-original' }]);
+    expect(h.execute).not.toHaveBeenCalled();
+    expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
   });
 
   it('stops before dispatching a tool call beyond the per-run provenance bound', async () => {
