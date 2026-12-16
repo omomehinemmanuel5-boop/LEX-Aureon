@@ -236,6 +236,65 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.pauseAutonomousRun).not.toHaveBeenCalled();
   });
 
+  it('pauses on a blocked action and re-evaluates CRS and approval when the same run resumes', async () => {
+    const call = {
+      id: 'approval-call', type: 'function' as const,
+      function: { name: 'echo', arguments: JSON.stringify({ query: 'write after approval' }) },
+    };
+    h.callLLM
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [call] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed after approval', tool_calls: [] });
+    h.execute
+      .mockResolvedValueOnce({ result: 'approval required', approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-denied' })
+      .mockResolvedValueOnce({ result: 'write completed', approved: true, decision: 'ALLOW', receiptId: 'receipt-approved' });
+    h.reserveRunAction
+      .mockResolvedValueOnce({
+        replay: false, retry: false, status: 'reserved', runId: 'run-approval',
+        idempotencyKey: 'approval-idempotency', actionsUsed: 1, attempt: 1,
+      });
+
+    const firstContext = {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-approval',
+      executionProfile: 'coding' as const,
+      durableRun: { lease: { runId: 'run-approval', leaseToken: 'lease-one' }, checkpointVersion: 0, checkpoint: {} },
+    };
+    const first = await runAgentLoop('approval task', undefined, undefined, firstContext);
+    expect(first.stop_reason).toBe('approval_pending');
+    expect(h.execute).toHaveBeenCalledTimes(1);
+    expect(h.completeRunAction.mock.calls[0][2]).toBe(false);
+    expect(h.completeRunAction.mock.calls[0][11]).toBe(true);
+    const firstCheckpoint = firstContext.durableRun.checkpoint;
+    expect((firstCheckpoint.trajectoryState as { pendingToolIndex: number }).pendingToolIndex).toBe(0);
+    expect(h.pauseAutonomousRun).toHaveBeenCalledOnce();
+
+    const priorActionState = h.completeRunAction.mock.calls[0][8];
+    h.reserveRunAction.mockResolvedValueOnce({
+      replay: false, retry: true, status: 'reserved', runId: 'run-approval',
+      idempotencyKey: 'approval-idempotency', actionsUsed: 1, attempt: 2,
+      previousResult: 'approval required',
+      previousGovernance: { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-denied' },
+      previousActionState: priorActionState,
+    });
+    const secondContext = {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-approval',
+      executionProfile: 'coding' as const,
+      durableRun: {
+        lease: { runId: 'run-approval', leaseToken: 'lease-two' },
+        checkpointVersion: firstContext.durableRun.checkpointVersion,
+        checkpoint: firstCheckpoint,
+      },
+    };
+    const second = await runAgentLoop('approval task', undefined, undefined, secondContext);
+
+    expect(second.stop_reason).toBe('answer');
+    expect(h.execute).toHaveBeenCalledTimes(2);
+    expect(h.completeRunAction).toHaveBeenCalledTimes(2);
+    expect(h.completeRunAction.mock.calls[1][2]).toBe(true);
+    expect(h.completeRunAction.mock.calls[1][11]).toBe(false);
+    expect(second.governance?.map(item => item.decision)).toEqual(['NEEDS_HUMAN', 'ALLOW']);
+    expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
+  });
+
   it('never redispatches an action whose durable reservation has an uncertain outcome', async () => {
     const call = { id: 'resume-call', type: 'function' as const, function: { name: 'echo', arguments: JSON.stringify({ query: 'uncertain' }) } };
     const checkpoint = {
