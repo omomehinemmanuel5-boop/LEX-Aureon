@@ -309,6 +309,7 @@ async function runAgentLoopBody(
 
   const persist = async () => {
     if (!context.durableRun) return;
+    state.governance = [...governance];
     const savedRun = await checkpointRun(
       context.durableRun.lease,
       { trajectoryState: state },
@@ -337,7 +338,7 @@ async function runAgentLoopBody(
       state.pendingToolIndex = 0;
       if (state.turns >= budget.maxTurns) break;
       state.turns++;
-      const response = await callLLM(state.messages, model ?? state.model);
+      const response = await callLLM(state.messages, state.model);
       state.model = response.model;
       if (!response.tool_calls.length) {
         const answer = response.content ?? 'No response generated.';
