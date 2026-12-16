@@ -331,7 +331,7 @@ export async function reserveRunAction(
       const status = String(existing.rows[0].status) as ReservedAction['status'];
       const attempt = Number(existing.rows[0].attempts ?? 1);
       const storedResult = existing.rows[0].result_json == null ? undefined : String(existing.rows[0].result_json);
-      const payload = (status === 'completed' || status === 'blocked') && storedResult
+      const payload = (status === 'completed' || status === 'blocked' || (status === 'reserved' && attempt > 1)) && storedResult
         ? decryptJson<{
             result: string; resultTruncated?: boolean; governance?: ReservedAction['governance'];
             actionState?: unknown;
@@ -340,8 +340,7 @@ export async function reserveRunAction(
 
       if (status === 'blocked' && attempt < MAX_BLOCKED_ACTION_ATTEMPTS) {
         const retry = await tx.execute({
-          sql: `UPDATE autonomous_actions SET status = 'reserved', result_hash = NULL,
-                receipt_id = NULL, result_json = NULL, completed_at = NULL, attempts = attempts + 1
+          sql: `UPDATE autonomous_actions SET status = 'reserved', attempts = attempts + 1
                 WHERE run_id = ? AND idempotency_key = ? AND status = 'blocked' AND attempts = ?`,
           args: [lease.runId, idempotencyKey, attempt],
         });
@@ -358,14 +357,25 @@ export async function reserveRunAction(
       }
 
       await tx.commit();
+      const common = {
+        runId: lease.runId, idempotencyKey, status, actionsUsed: run!.actionsUsed, attempt, retry: false,
+        ...(existing.rows[0].receipt_id ? { receiptId: String(existing.rows[0].receipt_id) } : {}),
+      };
+      if (status === 'reserved') {
+        return {
+          ...common, replay: true,
+          ...(payload ? {
+            previousResult: payload.result, previousResultTruncated: payload.resultTruncated,
+            previousGovernance: payload.governance, previousActionState: payload.actionState,
+          } : {}),
+        };
+      }
       return {
-        runId: lease.runId, idempotencyKey, status, replay: true,
-        actionsUsed: run!.actionsUsed, attempt, retry: false,
+        ...common, replay: true,
         ...(payload ? {
           result: payload.result, resultTruncated: payload.resultTruncated,
           governance: payload.governance, actionState: payload.actionState,
         } : {}),
-        ...(existing.rows[0].receipt_id ? { receiptId: String(existing.rows[0].receipt_id) } : {}),
       };
     }
     if (Math.max(run!.actionsUsed, profileActionsUsed) >= run!.actionBudget) {
