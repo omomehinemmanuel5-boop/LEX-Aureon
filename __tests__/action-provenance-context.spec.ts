@@ -65,6 +65,21 @@ describe('server-owned agent provenance transport', () => {
     expect(propagated.find(node => node.sourceId === 'plan:padded:499')?.hasToolTaint).toBe(true);
   });
 
+  it('keeps long mixed tool/model lineage transitively complete with linear edge growth', () => {
+    let context = initial;
+    for (let i = 0; i < 256; i++) {
+      context = deriveModelPlanProvenance(context, `plan:bounded:${i}`);
+      context = appendToolOutputProvenance(context, `output:bounded:${i}`);
+    }
+    context = deriveModelPlanProvenance(context, 'plan:bounded:final');
+    const propagated = propagateActionTaint(context.graph);
+    const finalPlan = propagated.find(node => node.sourceId === 'plan:bounded:final');
+    expect(finalPlan?.hasToolTaint).toBe(true);
+    expect(finalPlan?.hasUntrustedData).toBe(true);
+    const edgeCount = context.graph.reduce((total, node) => total + node.parents.length, 0);
+    expect(edgeCount).toBeLessThan(context.graph.length * 3);
+  });
+
   it('marks direct user-task-only model plans untainted', () => {
     const plan = deriveModelPlanProvenance(initial, 'plan:benign');
     expect(propagateActionTaint(plan.graph).find(node => node.sourceId === 'plan:benign')?.hasToolTaint).toBe(false);
