@@ -121,7 +121,23 @@ describe('autonomous run supervisor — real libSQL integration', () => {
     );
     expect(suppressed).toMatchObject({ replay: true, status: 'reserved', attempt: 1 });
     expect(suppressed.result).toBeUndefined();
+    await expect(completeAutonomousRun(afterInterruption.lease))
+      .rejects.toMatchObject({ code: 'unresolved_actions' });
 
+    // Only an explicit reconciliation result may close the unresolved action.
+    await completeRunAction(
+      afterInterruption.lease,
+      'integration-action-uncertain',
+      false,
+      'reconciled-outcome-hash',
+      undefined,
+      'reconciled after checking the external resource',
+      undefined,
+      false,
+      undefined,
+      'write_file',
+      'args-hash-uncertain',
+    );
     await completeAutonomousRun(afterInterruption.lease);
     const completed = await getAutonomousRunForOwner(created.run.runId, {
       ownerId: 'owner-integration',
