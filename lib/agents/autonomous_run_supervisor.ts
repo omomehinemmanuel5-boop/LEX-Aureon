@@ -292,7 +292,7 @@ export async function resumeAutonomousRun(
   return { run: (await readRun(runId))!, lease: { runId, leaseToken } };
 }
 
-export async function reserveRunAction(
+async function reserveRunActionAttempt(
   lease: RunLease,
   idempotencyKey: string,
   toolName: string,
@@ -406,6 +406,48 @@ export async function reserveRunAction(
     await tx.rollback().catch(() => undefined);
     throw error;
   }
+}
+
+
+function isSqliteBusyError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
+    const candidate = current as { code?: unknown; message?: unknown; cause?: unknown };
+    const code = typeof candidate.code === 'string' ? candidate.code : '';
+    const message = typeof candidate.message === 'string' ? candidate.message : '';
+    if (code === 'SQLITE_BUSY' || /SQLITE_BUSY|database is locked/i.test(message)) return true;
+    current = candidate.cause;
+  }
+  return typeof error === 'string' && /SQLITE_BUSY|database is locked/i.test(error);
+}
+
+/**
+ * libSQL can return SQLITE_BUSY while acquiring a write transaction even
+ * though the reservation itself is safe to retry. Each attempt rolls back
+ * before returning; the unique action key and transactional budget update
+ * remain the source of truth. Never retry governance/lease/budget failures.
+ */
+export async function reserveRunAction(
+  lease: RunLease,
+  idempotencyKey: string,
+  toolName: string,
+  argsHash: string,
+  riskCost: number,
+  profileActionsUsed = 0,
+): Promise<ReservedAction> {
+  const maxAttempts = 8;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      return await reserveRunActionAttempt(
+        lease, idempotencyKey, toolName, argsHash, riskCost, profileActionsUsed,
+      );
+    } catch (error) {
+      if (!isSqliteBusyError(error) || attempt === maxAttempts - 1) throw error;
+      const backoffMs = Math.min(25 * (2 ** attempt), 400);
+      await new Promise<void>(resolve => setTimeout(resolve, backoffMs));
+    }
+  }
+  throw new RunGovernanceError('reservation_contention', 'Action reservation could not acquire the database write lock.');
 }
 
 export async function completeRunAction(
