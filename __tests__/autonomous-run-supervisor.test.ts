@@ -159,6 +159,7 @@ describe('autonomous run supervisor', () => {
     await completeRunAction(
       { runId: 'run-1', leaseToken: 'secret' }, 'id-replay', true, 'hash-result', 'write_file', 'hash', 'receipt-replay',
       'stored result', { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-replay' },
+      true, { taskRootId: 'agent-task:run-1', graph: [{ sourceId: 'agent-task:run-1' }] },
     );
     const encryptedResult = execute.mock.calls[0][0].args[3];
     const tx = {
@@ -176,6 +177,8 @@ describe('autonomous run supervisor', () => {
     );
     expect(replay.replay).toBe(true);
     expect(replay.result).toBe('stored result');
+    expect(replay.resultTruncated).toBe(true);
+    expect(replay.actionState).toEqual({ taskRootId: 'agent-task:run-1', graph: [{ sourceId: 'agent-task:run-1' }] });
     expect(replay.governance).toEqual({
       approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-replay',
     });
