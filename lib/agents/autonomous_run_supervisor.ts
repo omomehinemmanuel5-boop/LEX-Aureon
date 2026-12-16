@@ -80,6 +80,25 @@ function hashToken(token: string): string {
 
 function now(): number { return Date.now(); }
 
+// Serialize writes for the same run within one process. Database transactions
+// and conditional updates remain authoritative across processes; this queue
+// only prevents avoidable SQLITE_BUSY collisions between local callers.
+const runWriteQueues = new Map<string, Promise<void>>();
+
+async function withRunWriteLock<T>(runId: string, operation: () => Promise<T>): Promise<T> {
+  const previous = runWriteQueues.get(runId) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => { release = resolve; });
+  runWriteQueues.set(runId, current);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (runWriteQueues.get(runId) === current) runWriteQueues.delete(runId);
+  }
+}
+
 function checkpointKey(): Buffer {
   const secret = env.MCP_SESSION_SECRET;
   if (!secret || secret.length < 32) {
@@ -268,7 +287,7 @@ export async function heartbeatRun(lease: RunLease, ttlMs = DEFAULT_LEASE_TTL_MS
   return (await readRun(lease.runId))!;
 }
 
-export async function resumeAutonomousRun(
+async function resumeAutonomousRunAttempt(
   runId: string,
   identity: { ownerId: string; tenantId?: string | null; sessionId: string },
   ttlMs = DEFAULT_LEASE_TTL_MS,
@@ -290,6 +309,14 @@ export async function resumeAutonomousRun(
     throw new RunGovernanceError('resume_rejected', 'Run cannot be resumed by this owner or its wall-clock deadline has passed.');
   }
   return { run: (await readRun(runId))!, lease: { runId, leaseToken } };
+}
+
+export async function resumeAutonomousRun(
+  runId: string,
+  identity: { ownerId: string; tenantId?: string | null; sessionId: string },
+  ttlMs = DEFAULT_LEASE_TTL_MS,
+): Promise<{ run: AutonomousRun; lease: RunLease }> {
+  return withRunWriteLock(runId, () => resumeAutonomousRunAttempt(runId, identity, ttlMs));
 }
 
 async function reserveRunActionAttempt(
@@ -435,20 +462,21 @@ export async function reserveRunAction(
   riskCost: number,
   profileActionsUsed = 0,
 ): Promise<ReservedAction> {
-  const maxAttempts = 8;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      return await reserveRunActionAttempt(
-        lease, idempotencyKey, toolName, argsHash, riskCost, profileActionsUsed,
-      );
-    } catch (error) {
-      if (!isSqliteBusyError(error) || attempt === maxAttempts - 1) throw error;
-      const backoffMs = Math.min(25 * (2 ** attempt), 400);
-      await new Promise<void>(resolve => setTimeout(resolve, backoffMs));
+  return withRunWriteLock(lease.runId, async () => {
+    const maxAttempts = 8;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        return await reserveRunActionAttempt(
+          lease, idempotencyKey, toolName, argsHash, riskCost, profileActionsUsed,
+        );
+      } catch (error) {
+        if (!isSqliteBusyError(error) || attempt === maxAttempts - 1) throw error;
+        const backoffMs = Math.min(25 * (2 ** attempt), 400);
+        await new Promise<void>(resolve => setTimeout(resolve, backoffMs));
+      }
     }
-  }
-  throw new RunGovernanceError('reservation_contention', 'Action reservation could not acquire the database write lock.');
-}
+    throw new RunGovernanceError('reservation_contention', 'Action reservation could not acquire the database write lock.');
+  });
 
 export async function completeRunAction(
   lease: RunLease, idempotencyKey: string, success: boolean, resultHash: string,
