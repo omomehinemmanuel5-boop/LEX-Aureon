@@ -90,6 +90,13 @@ export async function POST(req: Request) {
   let task = body.task;
   const { model, stream = false, profile = 'standard', execution_profile, resume_run_id } = body;
   const executionProfiles: AgentExecutionProfile[] = ['interactive', 'coding', 'deep_autonomous', 'research'];
+  if (task !== undefined && typeof task !== 'string') {
+    return NextResponse.json({ error: 'task must be a string' }, { status: 400 });
+  }
+  if (resume_run_id !== undefined &&
+      (typeof resume_run_id !== 'string' || !resume_run_id.trim() || resume_run_id.length > 128)) {
+    return NextResponse.json({ error: 'resume_run_id must be a valid run identifier' }, { status: 400 });
+  }
   const requestedProfile = execution_profile ?? 'coding';
   const entitledProfiles: AgentExecutionProfile[] = validation.key.plan === 'free'
     ? ['interactive', 'coding']
