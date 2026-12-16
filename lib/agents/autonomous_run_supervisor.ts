@@ -51,6 +51,7 @@ export interface ReservedAction {
   resultTruncated?: boolean;
   receiptId?: string;
   governance?: { approved: boolean; decision: string; receiptId?: string };
+  actionState?: unknown;
 }
 
 export class RunGovernanceError extends Error {
@@ -307,13 +308,16 @@ export async function reserveRunAction(
       const status = String(existing.rows[0].status) as ReservedAction['status'];
       const storedResult = existing.rows[0].result_json == null ? undefined : String(existing.rows[0].result_json);
       const payload = status === 'completed' && storedResult
-        ? decryptJson<{ result: string; resultTruncated?: boolean; governance?: ReservedAction['governance'] }>(
+        ? decryptJson<{ result: string; resultTruncated?: boolean; governance?: ReservedAction['governance']; actionState?: unknown }>(
             storedResult, `run:${lease.runId}:action:${idempotencyKey}:${toolName}:${argsHash}`,
           )
         : undefined;
       return {
         runId: lease.runId, idempotencyKey, status, replay: true,
-        ...(payload ? { result: payload.result, resultTruncated: payload.resultTruncated, governance: payload.governance } : {}),
+        ...(payload ? {
+          result: payload.result, resultTruncated: payload.resultTruncated,
+          governance: payload.governance, actionState: payload.actionState,
+        } : {}),
         ...(existing.rows[0].receipt_id ? { receiptId: String(existing.rows[0].receipt_id) } : {}),
       };
     }
@@ -347,6 +351,7 @@ export async function completeRunAction(
   toolName: string, argsHash: string, receiptId?: string, resultText?: string,
   governance?: ReservedAction['governance'],
   resultTruncated = false,
+  actionState?: unknown,
 ): Promise<void> {
   if (!idempotencyKey.trim() || !resultHash.trim() || (success && resultText === undefined)) {
     throw new RunGovernanceError('invalid_action_completion', 'Action completion requires an idempotency key, result hash, and confirmed result.');
@@ -360,7 +365,7 @@ export async function completeRunAction(
                         WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
                           AND lease_expires_at > ? AND wall_deadline > ?)`,
     args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson(
-        { result: resultText, governance, resultTruncated },
+        { result: resultText, governance, resultTruncated, actionState },
         `run:${lease.runId}:action:${idempotencyKey}:${toolName}:${argsHash}`,
       ), timestamp,
       lease.runId, idempotencyKey, toolName, argsHash, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
