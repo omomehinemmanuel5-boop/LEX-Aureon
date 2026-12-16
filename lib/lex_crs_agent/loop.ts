@@ -428,7 +428,7 @@ async function runAgentLoopBody(
               const latest = governance[governance.length - 1];
               await completeRunAction(
                 context.durableRun.lease, idempotencyKey, true,
-                resultHash,
+                resultHash, toolName, argsHash,
                 latest?.receipt_id ?? undefined, boundedActionResult.text,
                 latest ? {
                   approved: latest.approved,
