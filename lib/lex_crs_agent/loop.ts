@@ -410,7 +410,10 @@ async function runAgentLoopBody(
               result = reservation.result;
               replayed = true;
               governance.push({
-                tool: toolName, approved: true, decision: 'REPLAY_COMPLETED', receipt_id: reservation.receiptId ?? null,
+                tool: toolName,
+                approved: reservation.governance?.approved ?? false,
+                decision: reservation.governance?.decision ?? 'REPLAY_COMPLETED',
+                receipt_id: reservation.governance?.receiptId ?? reservation.receiptId ?? null,
               });
             } else {
               const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${argsHash}`;
@@ -421,6 +424,11 @@ async function runAgentLoopBody(
                 context.durableRun.lease, idempotencyKey, true,
                 hashGovernedAction('tool-result', { result }),
                 latest?.receipt_id ?? undefined, result,
+                latest ? {
+                  approved: latest.approved,
+                  decision: latest.decision,
+                  receiptId: latest.receipt_id ?? undefined,
+                } : undefined,
               );
             }
           } else {
