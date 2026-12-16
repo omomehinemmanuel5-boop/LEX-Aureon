@@ -86,7 +86,7 @@ describe('POST /api/agent authentication', () => {
   });
 
   it('derives actor and session from the authenticated key, ignoring body identity fields', async () => {
-    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own' } });
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
     const res = await POST(req(
       { task: 'x', session_id: 'key_victim:mcp-abc', actor_id: 'api_key:key_victim', owner_id: 'key_victim' },
       { 'x-lex-api-key': 'own' },
@@ -100,7 +100,7 @@ describe('POST /api/agent authentication', () => {
   });
 
   it('returns 429 with Retry-After when the per-key rate limit is reached, without running the agent', async () => {
-    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own' } });
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
     h.checkRateLimit.mockResolvedValue({ allowed: false, remaining: 0, retryAfter: 42 });
     const res = await POST(req({ task: 'x' }, { 'x-lex-api-key': 'own' }));
     expect(res.status).toBe(429);
@@ -109,7 +109,7 @@ describe('POST /api/agent authentication', () => {
   });
 
   it('fails closed when the rate limiter storage is unavailable', async () => {
-    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own' } });
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
     h.checkRateLimit.mockResolvedValue({ allowed: true, remaining: 0, retryAfter: 0, storageError: true });
     const res = await POST(req({ task: 'x' }, { 'x-lex-api-key': 'own' }));
     expect(res.status).toBe(503);
@@ -117,7 +117,7 @@ describe('POST /api/agent authentication', () => {
   });
 
   it('returns 429 when the key has no quota left, without running the agent', async () => {
-    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own' } });
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
     h.consumeApiKeyById.mockResolvedValue({ valid: false, error: 'quota' });
     const res = await POST(req({ task: 'x' }, { 'x-lex-api-key': 'own' }));
     expect(res.status).toBe(429);
@@ -125,7 +125,7 @@ describe('POST /api/agent authentication', () => {
   });
 
   it('consumes one run from the authenticated key before running the agent', async () => {
-    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own' } });
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
     const res = await POST(req({ task: 'x' }, { 'x-lex-api-key': 'own' }));
     expect(res.status).toBe(200);
     expect(h.consumeApiKeyById).toHaveBeenCalledWith('key_own');
@@ -134,7 +134,7 @@ describe('POST /api/agent authentication', () => {
   });
 
   it('gives each request its own run identity and returns it to the caller', async () => {
-    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own' } });
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
     const first = await POST(req({ task: 'x' }, { 'x-lex-api-key': 'own' }));
     const second = await POST(req({ task: 'x' }, { 'x-lex-api-key': 'own' }));
     const runA = h.runAgentLoop.mock.calls[0][3].runId;
@@ -212,13 +212,13 @@ describe('POST /api/agent authentication', () => {
   });
 
   it('passes the client abort signal into the run', async () => {
-    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own' } });
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
     await POST(req({ task: 'x' }, { 'x-lex-api-key': 'own' }));
     expect(h.runAgentLoop.mock.calls[0][3].signal).toBeDefined();
   });
 
   it('compact profile returns status, per-call governance, and next action, without the full steps', async () => {
-    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own' } });
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
     h.runAgentLoop.mockResolvedValue({
       answer: 'ok', turns: 2, stop_reason: 'answer', steps: [{ type: 'thought', content: 'long' }],
       governance: [{ tool: 'echo', approved: false, decision: 'DENIED_BLOCKED', receipt_id: 'R2' }],
