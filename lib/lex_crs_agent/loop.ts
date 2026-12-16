@@ -299,10 +299,15 @@ async function runAgentLoopBody(
     lastSignature: '', repeatCount: 0, provenance: initialProvenance,
     pendingToolCalls: [], pendingToolIndex: 0,
   };
-  if (state.pendingToolIndex < 0 || state.pendingToolIndex > state.pendingToolCalls.length ||
-      state.turns < 0 || state.toolCallCount < 0 || state.retainedToolOutputChars < 0 ||
+  if (!Number.isSafeInteger(state.pendingToolIndex) || state.pendingToolIndex < 0 ||
+      state.pendingToolIndex > state.pendingToolCalls.length ||
+      !Number.isSafeInteger(state.turns) || state.turns < 0 ||
+      !Number.isSafeInteger(state.toolCallCount) || state.toolCallCount < 0 ||
+      !Number.isSafeInteger(state.retainedToolOutputChars) || state.retainedToolOutputChars < 0 ||
+      !Number.isSafeInteger(state.repeatCount) || state.repeatCount < 0 ||
       state.toolCallCount > budget.maxToolCalls || state.turns > budget.maxTurns ||
-      state.retainedToolOutputChars > budget.maxRetainedOutputChars) {
+      state.retainedToolOutputChars > budget.maxRetainedOutputChars ||
+      state.provenance.graph.length > budget.maxProvenanceNodes) {
     throw new Error('Durable run checkpoint exceeds the selected execution profile bounds.');
   }
   governance.splice(0, governance.length, ...state.governance);
@@ -330,6 +335,9 @@ async function runAgentLoopBody(
     return { answer, steps: state.steps, model: state.model, turns: state.turns, stop_reason: reason };
   };
 
+  if (state.provenance.graph.length > budget.maxProvenanceNodes) {
+    return stop('Stopped: checkpoint provenance graph already exceeds its profile-derived safety bound.', 'max_tool_calls');
+  }
   if (context.durableRun && !saved) await persist();
 
   while (state.turns < budget.maxTurns || state.pendingToolIndex < state.pendingToolCalls.length) {
