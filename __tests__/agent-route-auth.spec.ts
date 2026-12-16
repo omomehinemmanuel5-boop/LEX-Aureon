@@ -181,6 +181,14 @@ describe('POST /api/agent authentication', () => {
     expect(context.durableRun.lease.leaseToken).toBe('resumed-lease');
   });
 
+  it('rejects a null JSON body without consuming quota or starting a run', async () => {
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
+    const res = await POST(req(null, { 'x-lex-api-key': 'own' }));
+    expect(res.status).toBe(400);
+    expect(h.consumeApiKeyById).not.toHaveBeenCalled();
+    expect(h.createAutonomousRun).not.toHaveBeenCalled();
+  });
+
   it('rejects malformed resume identifiers before consuming quota or reading run state', async () => {
     h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
     const res = await POST(req({ resume_run_id: { run_id: 'victim' } }, { 'x-lex-api-key': 'own' }));
