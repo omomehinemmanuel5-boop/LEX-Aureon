@@ -103,7 +103,26 @@ describe('autonomous run supervisor — real libSQL integration', () => {
       actionState,
     });
 
-    await completeAutonomousRun(created.lease);
+    // Simulate process interruption after the durable reservation but before
+    // the external handler outcome is recorded. A resumed lease must observe
+    // the unresolved reservation and suppress dispatch rather than retry it.
+    const uncertain = await reserveRunAction(
+      created.lease, 'integration-action-uncertain', 'write_file', 'args-hash-uncertain', 1,
+    );
+    expect(uncertain).toMatchObject({ replay: false, status: 'reserved', attempt: 1 });
+    await pauseAutonomousRun(created.lease);
+    const afterInterruption = await resumeAutonomousRun(created.run.runId, {
+      ownerId: 'owner-integration',
+      tenantId: 'tenant-integration',
+      sessionId: 'owner-integration:session-a',
+    });
+    const suppressed = await reserveRunAction(
+      afterInterruption.lease, 'integration-action-uncertain', 'write_file', 'args-hash-uncertain', 1,
+    );
+    expect(suppressed).toMatchObject({ replay: true, status: 'reserved', attempt: 1 });
+    expect(suppressed.result).toBeUndefined();
+
+    await completeAutonomousRun(afterInterruption.lease);
     const completed = await getAutonomousRunForOwner(created.run.runId, {
       ownerId: 'owner-integration',
       tenantId: 'tenant-integration',
