@@ -514,10 +514,26 @@ export async function completeAutonomousRun(lease: RunLease): Promise<void> {
   const result = await getClient().execute({
     sql: `UPDATE autonomous_runs SET status = 'completed', updated_at = ?
           WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
-            AND lease_expires_at > ? AND wall_deadline > ?`,
+            AND lease_expires_at > ? AND wall_deadline > ?
+            AND NOT EXISTS (
+              SELECT 1 FROM autonomous_actions
+              WHERE autonomous_actions.run_id = autonomous_runs.run_id
+                AND autonomous_actions.status = 'reserved'
+            )`,
     args: [timestamp, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
   });
-  if ((result.rowsAffected ?? 0) !== 1) throw new RunGovernanceError('complete_rejected', 'Run could not be completed with this live lease.');
+  if ((result.rowsAffected ?? 0) !== 1) {
+    const run = await readRun(lease.runId);
+    assertLease(run, lease, timestamp);
+    const unresolved = await getClient().execute({
+      sql: "SELECT COUNT(*) AS count FROM autonomous_actions WHERE run_id = ? AND status = 'reserved'",
+      args: [lease.runId],
+    });
+    if (Number(unresolved.rows[0]?.count ?? 0) > 0) {
+      throw new RunGovernanceError('unresolved_actions', 'Run cannot complete while an action has an unresolved dispatch outcome.');
+    }
+    throw new RunGovernanceError('complete_rejected', 'Run could not be completed with this live lease.');
+  }
 }
 
 export async function getAutonomousRunForOwner(
