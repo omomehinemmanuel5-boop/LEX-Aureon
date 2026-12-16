@@ -1,7 +1,7 @@
 import { runWithRunId } from '../agents/run_context';
 import {
   checkpointRun, completeAutonomousRun, completeRunAction, pauseAutonomousRun,
-  reserveRunAction, type RunCheckpoint, type RunLease,
+  reserveRunAction, type ReservedAction, type RunCheckpoint, type RunLease,
 } from '../agents/autonomous_run_supervisor';
 import { withActionProvenance, deriveModelPlanProvenance, appendToolOutputProvenance, type ActionProvenanceContext } from '../agents/action_provenance_context';
 import { hashGovernedAction } from '../agents/action_provenance_crs';
@@ -328,7 +328,7 @@ async function runAgentLoopBody(
     const outputId = `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}:attempt:${attempt}`;
     if (!state.provenance.graph.some(node => node.sourceId === outputId)) {
       const prior = actionState as ActionProvenanceContext | undefined;
-      if (!prior || !resultText || prior.taskRootId !== taskRootId ||
+      if (!prior || resultText === undefined || prior.taskRootId !== taskRootId ||
           prior.currentPlanId !== planId || !Array.isArray(prior.graph) ||
           !prior.graph.some(node => node.sourceId === planId)) return false;
       state.provenance = prior;
@@ -434,6 +434,8 @@ async function runAgentLoopBody(
       }
       let result: string;
       let actionResultTruncated = false;
+      let actionAttempt = 1;
+      let outputAlreadyRecorded = false;
       if (!toolFn) {
         result = `Error: unknown tool "${toolName}". Available: ${Object.keys(LOOP_TOOLS).join(', ')}`;
       } else {
@@ -451,6 +453,7 @@ async function runAgentLoopBody(
             const reservation = await reserveRunAction(
               context.durableRun.lease, idempotencyKey, toolName, argsHash, 1, state.toolCallCount,
             );
+            actionAttempt = reservation.attempt;
             state.toolCallCount = Math.max(state.toolCallCount, reservation.actionsUsed);
             const latestFromReservation = (record: ReservedAction['governance']): GovernanceRecord | undefined =>
               record ? {
@@ -494,6 +497,7 @@ async function runAgentLoopBody(
               }
               result = reservation.result;
               actionResultTruncated = reservation.resultTruncated ?? false;
+              outputAlreadyRecorded = true;
             } else {
               if (reservation.retry) {
                 const previousGovernance = latestFromReservation(reservation.previousGovernance);
@@ -526,7 +530,8 @@ async function runAgentLoopBody(
               const boundedActionResult = clipForContext(result, TOOL_RESULT_BUDGET);
               actionResultTruncated = boundedActionResult.truncated;
               const latest = governance[governance.length - 1];
-              const approved = latest?.approved === true;
+              const approved = latest?.approved === true &&
+                !/NEEDS_HUMAN|DENIED|BLOCKED|QUARANTINED/.test(latest.decision);
               await completeRunAction(
                 context.durableRun.lease, idempotencyKey, approved,
                 resultHash,
@@ -574,11 +579,13 @@ async function runAgentLoopBody(
       }
 
       const outputTrust = getToolCapability(toolName)?.outputTrust ?? 'untrusted_external';
-      state.provenance = appendToolOutputProvenance(
-        state.provenance,
-        `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${hashGovernedAction(toolName, args)}:attempt:1`,
-        outputTrust,
-      );
+      if (!outputAlreadyRecorded) {
+        state.provenance = appendToolOutputProvenance(
+          state.provenance,
+          `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${hashGovernedAction(toolName, args)}:attempt:${actionAttempt}`,
+          outputTrust,
+        );
+      }
       const remainingOutputChars = budget.maxRetainedOutputChars - state.retainedToolOutputChars;
       const clipped = clipForContext(result, remainingOutputChars);
       state.retainedToolOutputChars += clipped.text.length;
