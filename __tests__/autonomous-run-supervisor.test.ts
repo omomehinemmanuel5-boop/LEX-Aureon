@@ -139,7 +139,7 @@ describe('autonomous run supervisor', () => {
     const saved = await checkpointRun({ runId: 'run-1', leaseToken: 'secret' }, { cursor: 'private-progress' }, 0);
     expect(saved.checkpointVersion).toBe(0); // mocked read returns the unchanged fixture
     const update = execute.mock.calls[0][0];
-    expect(update.args[0]).toMatch(/^v1\\./);
+    expect(update.args[0]).toMatch(/^v1\./);
     expect(update.args[0]).not.toContain('private-progress');
   });
 
@@ -150,7 +150,7 @@ describe('autonomous run supervisor', () => {
     );
     const update = execute.mock.calls[0][0];
     expect(update.sql).toContain('result_json');
-    expect(update.args[3]).toMatch(/^v1\\./);
+    expect(update.args[3]).toMatch(/^v1\./);
     expect(update.args[3]).not.toContain('private tool output');
   });
 
