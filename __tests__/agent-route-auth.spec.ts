@@ -171,7 +171,9 @@ describe('POST /api/agent authentication', () => {
     const res = await POST(req({ resume_run_id: 'run-existing' }, { 'x-lex-api-key': 'own' }));
     expect(res.status).toBe(200);
     expect(h.validateApiKey).toHaveBeenCalledWith('own', { allowExhaustedQuota: true });
-    expect(h.getAutonomousRunForOwner).toHaveBeenCalledWith('run-existing', { ownerId: 'key_own', tenantId: 'tenant_own' });
+    expect(h.getAutonomousRunForOwner).toHaveBeenCalledWith('run-existing', {
+      ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:mcp-2e3223623f4b',
+    });
     expect(h.resumeAutonomousRun).toHaveBeenCalledWith('run-existing', {
       ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:mcp-2e3223623f4b',
     });
