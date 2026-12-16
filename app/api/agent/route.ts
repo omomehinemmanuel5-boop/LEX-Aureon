@@ -2,7 +2,7 @@
  * Lex CRS Agent — Direct API endpoint
  * POST /api/agent
  * Headers: x-lex-api-key (required)
- * Body: { task: string, model?: 'groq-70b' | 'groq-8b' | 'gemini-flash', stream?: boolean, execution_profile?: 'interactive' | 'coding' | 'deep_autonomous' | 'research' }
+ * Body: { task?: string, resume_run_id?: string, model?: 'groq-70b' | 'groq-8b' | 'gemini-flash', stream?: boolean, execution_profile?: 'interactive' | 'coding' | 'deep_autonomous' | 'research' }
  *
  * Authentication happens before the body is read, so an unauthenticated request
  * never reaches a model call or a tool call. Identity comes only from the key:
@@ -172,6 +172,10 @@ export async function POST(req: Request) {
     }
   }
 
+  if (typeof task !== 'string' || !task.trim()) {
+    return NextResponse.json({ error: 'task required or resume_run_id is invalid' }, { status: 400 });
+  }
+
   const validModels: ModelId[] = ['groq-70b', 'groq-8b', 'gemini-flash'];
   const selectedModel = validModels.includes(model as ModelId) ? (model as ModelId) : undefined;
 
@@ -197,6 +201,7 @@ export async function POST(req: Request) {
         'Content-Type':  'text/event-stream',
         'Cache-Control': 'no-cache',
         'Connection':    'keep-alive',
+        'X-Lex-Run-Id': context.runId,
       },
     });
   }
