@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getClient } from '../db';
+import { env } from '../env';
 
 export type AutonomousRunStatus = 'active' | 'paused' | 'completed' | 'failed' | 'expired';
 
@@ -12,6 +13,7 @@ export interface RunCheckpoint {
 export interface AutonomousRun {
   runId: string;
   ownerId: string;
+  tenantId: string;
   sessionId: string;
   status: AutonomousRunStatus;
   checkpoint: RunCheckpoint;
@@ -31,6 +33,7 @@ export interface RunLease {
 
 export interface CreateRunInput {
   ownerId: string;
+  tenantId?: string | null;
   sessionId: string;
   actionBudget?: number;
   riskBudget?: number;
@@ -44,6 +47,8 @@ export interface ReservedAction {
   idempotencyKey: string;
   status: 'reserved' | 'completed' | 'failed';
   replay: boolean;
+  result?: string;
+  receiptId?: string;
 }
 
 export class RunGovernanceError extends Error {
@@ -64,11 +69,45 @@ function hashToken(token: string): string {
 
 function now(): number { return Date.now(); }
 
+function checkpointKey(): Buffer {
+  const secret = env.MCP_SESSION_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new RunGovernanceError('checkpoint_encryption_unavailable', 'Durable run encryption is unavailable; checkpoint persistence is denied.');
+  }
+  return crypto.createHash('sha256').update('lex-agent-run-checkpoint:v1:' + secret).digest();
+}
+
+function encryptJson(value: unknown): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', checkpointKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
+  return 'v1.' + iv.toString('base64url') + '.' + cipher.getAuthTag().toString('base64url') + '.' + ciphertext.toString('base64url');
+}
+
+function decryptJson<T>(value: string): T {
+  if (!value.startsWith('v1.')) return JSON.parse(value) as T;
+  const parts = value.split('.');
+  if (parts.length !== 4 || !parts[1] || !parts[2]) {
+    throw new RunGovernanceError('checkpoint_corrupt', 'Stored run checkpoint is malformed.');
+  }
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', checkpointKey(), Buffer.from(parts[1], 'base64url'));
+    decipher.setAuthTag(Buffer.from(parts[2], 'base64url'));
+    const plaintext = Buffer.concat([
+      decipher.update(Buffer.from(parts[3], 'base64url')),
+      decipher.final(),
+    ]).toString('utf8');
+    return JSON.parse(plaintext) as T;
+  } catch {
+    throw new RunGovernanceError('checkpoint_decryption_failed', 'Stored run checkpoint could not be authenticated.');
+  }
+}
+
 function rowToRun(row: Record<string, unknown>): AutonomousRun {
   return {
-    runId: String(row.run_id), ownerId: String(row.owner_id), sessionId: String(row.session_id),
+    runId: String(row.run_id), ownerId: String(row.owner_id), tenantId: String(row.tenant_id ?? ''), sessionId: String(row.session_id),
     status: String(row.status) as AutonomousRunStatus,
-    checkpoint: JSON.parse(String(row.checkpoint_json ?? '{}')) as RunCheckpoint,
+    checkpoint: decryptJson<RunCheckpoint>(String(row.checkpoint_json ?? '{}')),
     checkpointVersion: Number(row.checkpoint_version ?? 0),
     actionsUsed: Number(row.actions_used ?? 0), actionBudget: Number(row.action_budget),
     riskUsed: Number(row.risk_used ?? 0), riskBudget: Number(row.risk_budget),
@@ -80,7 +119,7 @@ async function ensureSchema(): Promise<void> {
   const db = getClient();
   await db.batch([
     { sql: `CREATE TABLE IF NOT EXISTS autonomous_runs (
-      run_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, session_id TEXT NOT NULL,
+      run_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, tenant_id TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL,
       status TEXT NOT NULL, lease_token_hash TEXT NOT NULL, lease_expires_at INTEGER NOT NULL,
       heartbeat_at INTEGER NOT NULL, wall_deadline INTEGER NOT NULL, checkpoint_json TEXT NOT NULL,
       checkpoint_version INTEGER NOT NULL DEFAULT 0, actions_used INTEGER NOT NULL DEFAULT 0,
@@ -90,11 +129,29 @@ async function ensureSchema(): Promise<void> {
     { sql: `CREATE TABLE IF NOT EXISTS autonomous_actions (
       run_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, tool_name TEXT NOT NULL,
       args_hash TEXT NOT NULL, status TEXT NOT NULL, result_hash TEXT,
-      receipt_id TEXT, created_at INTEGER NOT NULL, completed_at INTEGER,
+      receipt_id TEXT, result_json TEXT, created_at INTEGER NOT NULL, completed_at INTEGER,
       PRIMARY KEY (run_id, idempotency_key)
     )`, args: [] },
     { sql: 'CREATE INDEX IF NOT EXISTS idx_autonomous_runs_status ON autonomous_runs(status, lease_expires_at)', args: [] },
   ], 'write');
+  const runColumns = await db.execute({ sql: 'PRAGMA table_info(autonomous_runs)', args: [] });
+  if (!runColumns.rows.some(row => String(row.name) === 'tenant_id')) {
+    try {
+      await db.execute({ sql: "ALTER TABLE autonomous_runs ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''", args: [] });
+    } catch (error) {
+      const refreshed = await db.execute({ sql: 'PRAGMA table_info(autonomous_runs)', args: [] });
+      if (!refreshed.rows.some(row => String(row.name) === 'tenant_id')) throw error;
+    }
+  }
+  const actionColumns = await db.execute({ sql: 'PRAGMA table_info(autonomous_actions)', args: [] });
+  if (!actionColumns.rows.some(row => String(row.name) === 'result_json')) {
+    try {
+      await db.execute({ sql: 'ALTER TABLE autonomous_actions ADD COLUMN result_json TEXT', args: [] });
+    } catch (error) {
+      const refreshed = await db.execute({ sql: 'PRAGMA table_info(autonomous_actions)', args: [] });
+      if (!refreshed.rows.some(row => String(row.name) === 'result_json')) throw error;
+    }
+  }
 }
 
 async function readRun(runId: string): Promise<AutonomousRun | undefined> {
@@ -120,7 +177,7 @@ export async function createAutonomousRun(input: CreateRunInput): Promise<{ run:
   const leaseToken = crypto.randomBytes(32).toString('base64url');
   const leaseTtlMs = input.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS;
   const run: AutonomousRun = {
-    runId, ownerId: input.ownerId, sessionId: input.sessionId, status: 'active',
+    runId, ownerId: input.ownerId, tenantId: input.tenantId ?? '', sessionId: input.sessionId, status: 'active',
     checkpoint: input.checkpoint ?? {}, checkpointVersion: 0, actionsUsed: 0,
     actionBudget: input.actionBudget ?? DEFAULT_ACTION_BUDGET, riskUsed: 0,
     riskBudget: input.riskBudget ?? DEFAULT_RISK_BUDGET,
@@ -131,12 +188,12 @@ export async function createAutonomousRun(input: CreateRunInput): Promise<{ run:
   }
   await getClient().execute({
     sql: `INSERT INTO autonomous_runs
-      (run_id, owner_id, session_id, status, lease_token_hash, lease_expires_at,
+      (run_id, owner_id, tenant_id, session_id, status, lease_token_hash, lease_expires_at,
        heartbeat_at, wall_deadline, checkpoint_json, checkpoint_version, actions_used,
        action_budget, risk_used, risk_budget, created_at, updated_at)
-      VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, 0, ?, 0, ?, ?, ?)`,
-    args: [runId, input.ownerId, input.sessionId, hashToken(leaseToken), run.leaseExpiresAt,
-      timestamp, run.wallDeadline, JSON.stringify(run.checkpoint), run.actionBudget,
+      VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, 0, ?, 0, ?, ?, ?)`,
+    args: [runId, input.ownerId, run.tenantId, input.sessionId, hashToken(leaseToken), run.leaseExpiresAt,
+      timestamp, run.wallDeadline, encryptJson(run.checkpoint), run.actionBudget,
       run.riskBudget, timestamp, timestamp],
   });
   return { run, lease: { runId, leaseToken } };
@@ -161,7 +218,7 @@ export async function heartbeatRun(lease: RunLease, ttlMs = DEFAULT_LEASE_TTL_MS
 
 export async function resumeAutonomousRun(
   runId: string,
-  ownerId: string,
+  identity: { ownerId: string; tenantId?: string | null; sessionId: string },
   ttlMs = DEFAULT_LEASE_TTL_MS,
 ): Promise<{ run: AutonomousRun; lease: RunLease }> {
   await ensureSchema();
@@ -170,8 +227,9 @@ export async function resumeAutonomousRun(
   const result = await getClient().execute({
     sql: `UPDATE autonomous_runs SET status = 'active', lease_token_hash = ?,
           lease_expires_at = ?, heartbeat_at = ?, updated_at = ?
-          WHERE run_id = ? AND owner_id = ? AND status = 'paused' AND wall_deadline > ?`,
-    args: [hashToken(leaseToken), timestamp + ttlMs, timestamp, timestamp, runId, ownerId, timestamp],
+          WHERE run_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ?
+            AND status = 'paused' AND wall_deadline > ?`,
+    args: [hashToken(leaseToken), timestamp + ttlMs, timestamp, timestamp, runId, identity.ownerId, identity.tenantId ?? '', identity.sessionId, timestamp],
   });
   if ((result.rowsAffected ?? 0) !== 1) {
     throw new RunGovernanceError('resume_rejected', 'Run cannot be resumed by this owner or its wall-clock deadline has passed.');
@@ -194,10 +252,14 @@ export async function reserveRunAction(
   const timestamp = now();
   try {
     const rows = await tx.execute({ sql: 'SELECT * FROM autonomous_runs WHERE run_id = ?', args: [lease.runId] });
-    const run = rows.rows.length ? rowToRun(rows.rows[0] as Record<string, unknown>) : undefined;
+    const runRow = rows.rows[0] as Record<string, unknown> | undefined;
+    const run = runRow ? rowToRun(runRow) : undefined;
+    if (!runRow || String(runRow.lease_token_hash) !== hashToken(lease.leaseToken)) {
+      throw new RunGovernanceError('lease_rejected', 'Action reservation requires the current run lease.');
+    }
     assertLease(run, lease, timestamp);
     const existing = await tx.execute({
-      sql: 'SELECT status, tool_name, args_hash FROM autonomous_actions WHERE run_id = ? AND idempotency_key = ?',
+      sql: 'SELECT status, tool_name, args_hash, result_json, receipt_id FROM autonomous_actions WHERE run_id = ? AND idempotency_key = ?',
       args: [lease.runId, idempotencyKey],
     });
     if (existing.rows.length) {
@@ -205,7 +267,13 @@ export async function reserveRunAction(
         throw new RunGovernanceError('idempotency_key_reused', 'Idempotency key cannot be reused for different tool arguments.');
       }
       await tx.commit();
-      return { runId: lease.runId, idempotencyKey, status: String(existing.rows[0].status) as ReservedAction['status'], replay: true };
+      const status = String(existing.rows[0].status) as ReservedAction['status'];
+      const storedResult = existing.rows[0].result_json == null ? undefined : String(existing.rows[0].result_json);
+      return {
+        runId: lease.runId, idempotencyKey, status, replay: true,
+        ...(status === 'completed' && storedResult ? { result: decryptJson<string>(storedResult) } : {}),
+        ...(existing.rows[0].receipt_id ? { receiptId: String(existing.rows[0].receipt_id) } : {}),
+      };
     }
     if (run!.actionsUsed >= run!.actionBudget) throw new RunGovernanceError('action_budget_exhausted', 'Autonomous action budget exhausted.');
     if (run!.riskUsed + riskCost > run!.riskBudget) throw new RunGovernanceError('risk_budget_exhausted', 'Autonomous risk budget exhausted.');
@@ -233,16 +301,16 @@ export async function reserveRunAction(
 }
 
 export async function completeRunAction(
-  lease: RunLease, idempotencyKey: string, success: boolean, resultHash: string, receiptId?: string,
+  lease: RunLease, idempotencyKey: string, success: boolean, resultHash: string, receiptId?: string, resultText?: string,
 ): Promise<void> {
   await ensureSchema();
   const timestamp = now();
   const result = await getClient().execute({
-    sql: `UPDATE autonomous_actions SET status = ?, result_hash = ?, receipt_id = ?, completed_at = ?
+    sql: `UPDATE autonomous_actions SET status = ?, result_hash = ?, receipt_id = ?, result_json = ?, completed_at = ?
           WHERE run_id = ? AND idempotency_key = ? AND status = 'reserved'
             AND EXISTS (SELECT 1 FROM autonomous_runs
                         WHERE run_id = ? AND lease_token_hash = ? AND status = 'active')`,
-    args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, timestamp,
+    args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson(resultText), timestamp,
       lease.runId, idempotencyKey, lease.runId, hashToken(lease.leaseToken)],
   });
   if ((result.rowsAffected ?? 0) !== 1) {
@@ -262,7 +330,7 @@ export async function checkpointRun(
           heartbeat_at = ?, updated_at = ?
           WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
             AND checkpoint_version = ? AND lease_expires_at > ? AND wall_deadline > ?`,
-    args: [JSON.stringify(checkpoint), timestamp, timestamp, lease.runId, hashToken(lease.leaseToken), expectedVersion, timestamp, timestamp],
+    args: [encryptJson(checkpoint), timestamp, timestamp, lease.runId, hashToken(lease.leaseToken), expectedVersion, timestamp, timestamp],
   });
   if ((result.rowsAffected ?? 0) !== 1) throw new RunGovernanceError('checkpoint_conflict', 'Checkpoint rejected because the run is stale, expired, or concurrently updated.');
   return (await readRun(lease.runId))!;
