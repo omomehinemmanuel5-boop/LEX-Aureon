@@ -289,7 +289,12 @@ export async function reserveRunAction(
   const tx = await db.transaction('write');
   const timestamp = now();
   try {
-    const rows = await tx.execute({ sql: 'SELECT * FROM autonomous_runs WHERE run_id = ?', args: [lease.runId] });
+    const rows = await tx.execute({
+      sql: `SELECT run_id, owner_id, tenant_id, session_id, status, lease_token_hash,
+                   lease_expires_at, wall_deadline, actions_used, action_budget, risk_used, risk_budget
+            FROM autonomous_runs WHERE run_id = ?`,
+      args: [lease.runId],
+    });
     const runRow = rows.rows[0] as Record<string, unknown> | undefined;
     const run = runRow ? rowToRun(runRow) : undefined;
     if (!runRow || String(runRow.lease_token_hash) !== hashToken(lease.leaseToken)) {
@@ -373,6 +378,9 @@ export async function completeRunAction(
     }
     actionToolName = actionToolName ?? String(identity.rows[0].tool_name);
     actionArgsHash = actionArgsHash ?? String(identity.rows[0].args_hash);
+  }
+  if (!actionToolName || !actionArgsHash) {
+    throw new RunGovernanceError('action_identity_required', 'Action completion identity is incomplete.');
   }
   const result = await getClient().execute({
     sql: `UPDATE autonomous_actions SET status = ?, result_hash = ?, receipt_id = ?, result_json = ?, completed_at = ?
