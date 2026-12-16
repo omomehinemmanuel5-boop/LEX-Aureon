@@ -146,9 +146,9 @@ describe('agent-loop executor provenance handoff', () => {
       id: `coding-${index + 1}`,
       function: { name: 'echo', arguments: JSON.stringify({ query: `coding-${index + 1}` }) },
     }));
-    h.callLLM
-      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls })
-      .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed', tool_calls: [] });
+    // The run stops inside this single response at its 128-call ceiling; do not
+    // enqueue an unreachable follow-up response that can leak into the next test.
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
     const result = await runAgentLoop('large coding task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-coding-budget', executionProfile: 'coding',
     });
