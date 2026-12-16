@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   callLLM: vi.fn(), execute: vi.fn(),
@@ -22,6 +22,17 @@ vi.mock('../lib/agents/autonomous_run_supervisor', () => ({
   pauseAutonomousRun: h.pauseAutonomousRun,
   reserveRunAction: h.reserveRunAction,
 }));
+
+beforeEach(() => {
+  h.callLLM.mockReset();
+  h.execute.mockReset();
+  h.checkpointRun.mockReset().mockImplementation(async (_lease, checkpoint, version) => ({ checkpoint, checkpointVersion: version + 1 }));
+  h.completeAutonomousRun.mockReset().mockResolvedValue(undefined);
+  h.completeRunAction.mockReset().mockResolvedValue(undefined);
+  h.heartbeatRun.mockReset().mockResolvedValue(undefined);
+  h.pauseAutonomousRun.mockReset().mockResolvedValue(undefined);
+  h.reserveRunAction.mockReset().mockResolvedValue({ replay: false, status: 'reserved', runId: 'run-default', idempotencyKey: 'id-default' });
+});
 
 import { MAX_AGENT_TOOL_CALLS, getAgentExecutionBudget, runAgentLoop } from '@/lib/lex_crs_agent/loop';
 import { currentActionProvenance, recordExecutorActionProvenance } from '@/lib/agents/action_provenance_context';
