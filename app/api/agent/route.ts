@@ -94,9 +94,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'resume_run_id must be a valid run identifier' }, { status: 400 });
   }
   const requestedProfile = execution_profile ?? 'coding';
-  const entitledProfiles: AgentExecutionProfile[] = validation.key.plan === 'free'
-    ? ['interactive', 'coding']
-    : executionProfiles;
+  const entitledProfiles: AgentExecutionProfile[] =
+    validation.key.plan === 'sovereign' || validation.key.plan === 'private_test'
+      ? executionProfiles
+      : validation.key.plan === 'free'
+        ? ['interactive', 'coding']
+        : ['interactive'];
   if (!executionProfiles.includes(requestedProfile as AgentExecutionProfile)) {
     return NextResponse.json({ error: 'execution_profile must be interactive, coding, deep_autonomous, or research' }, { status: 400 });
   }
