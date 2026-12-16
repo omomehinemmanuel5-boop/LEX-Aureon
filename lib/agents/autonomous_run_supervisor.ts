@@ -83,6 +83,9 @@ const MAX_ENCRYPTED_CHECKPOINT_BYTES = 1_000_000;
 
 function encryptJson(value: unknown, aad: string): string {
   const serialized = JSON.stringify(value);
+  if (typeof serialized !== 'string') {
+    throw new RunGovernanceError('checkpoint_serialization_failed', 'Durable run state could not be serialized safely.');
+  }
   if (Buffer.byteLength(serialized, 'utf8') > MAX_ENCRYPTED_CHECKPOINT_BYTES) {
     throw new RunGovernanceError('checkpoint_too_large', 'Durable run checkpoint exceeds the 1 MB safety limit.');
   }
