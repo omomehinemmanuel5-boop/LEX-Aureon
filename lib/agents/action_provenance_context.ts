@@ -29,7 +29,11 @@ export function appendToolOutputProvenance(
   sourceId: string,
   trust: 'untrusted_data' | 'untrusted_external' = 'untrusted_external',
 ): ActionProvenanceContext {
-  const parent = context.currentActionId ?? context.currentPlanId ?? context.taskRootId;
+  // Keep the causal chain compact: after a model plan exists, subsequent
+  // tool outputs descend from that plan rather than duplicating the full
+  // conversation ancestry on every output node.
+  const latestPlanId = [...context.graph].reverse().find(node => node.origin === 'model_plan')?.sourceId;
+  const parent = context.currentActionId ?? context.currentPlanId ?? latestPlanId ?? context.taskRootId;
   const output: ActionProvenanceNode = {
     sourceId,
     origin: 'tool_output',
@@ -50,14 +54,27 @@ export function deriveModelPlanProvenance(
   context: ActionProvenanceContext,
   sourceId: string,
 ): ActionProvenanceContext {
-  const parents = context.graph
+  // A plan depends on the previous plan plus outputs produced since that
+  // plan. Each output already descends from the previous plan, so this keeps
+  // the DAG transitively complete with O(nodes + edges) growth instead of
+  // attaching every historical output to every new plan.
+  const previousPlanIndex = context.graph.map(node => node.origin).lastIndexOf('model_plan');
+  const previousPlanId = previousPlanIndex >= 0
+    ? context.graph[previousPlanIndex].sourceId
+    : undefined;
+  const recentOutputs = context.graph
+    .slice(previousPlanIndex + 1)
     .filter(node => node.origin === 'tool_output')
     .map(node => node.sourceId);
   const plan: ActionProvenanceNode = {
     sourceId,
     origin: 'model_plan',
     trust: 'trusted_internal',
-    parents: [context.taskRootId, ...parents],
+    parents: [...new Set([
+      context.taskRootId,
+      ...(previousPlanId ? [previousPlanId] : []),
+      ...recentOutputs,
+    ])],
     hasToolTaint: false,
   };
   return { ...context, graph: [...context.graph, plan], currentPlanId: sourceId };
