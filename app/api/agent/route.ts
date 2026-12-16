@@ -108,7 +108,7 @@ export async function POST(req: Request) {
   if (resume_run_id) {
     let existing;
     try {
-      existing = await getAutonomousRunForOwner(resume_run_id, identity);
+      existing = await getAutonomousRunForOwner(resume_run_id, { ...identity, sessionId: context.sessionId });
     } catch {
       return NextResponse.json({ error: 'Run state unavailable' }, { status: 503 });
     }
