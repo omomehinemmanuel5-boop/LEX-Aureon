@@ -213,6 +213,32 @@ describe('POST /api/agent authentication', () => {
     expect(h.runAgentLoop).not.toHaveBeenCalled();
   });
 
+  it('rejects a resumed run when the caller attempts to change its execution profile', async () => {
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'sovereign', tenant_id: 'tenant_own' } });
+    h.getAutonomousRunForOwner.mockResolvedValue({
+      runId: 'run-existing', ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:mcp-2e3223623f4b',
+      status: 'paused', leaseExpiresAt: Date.now() - 1, checkpointVersion: 1,
+      checkpoint: { trajectoryState: { task: 'original task', executionProfile: 'deep_autonomous' } },
+    });
+    const res = await POST(req({ resume_run_id: 'run-existing', execution_profile: 'coding' }, { 'x-lex-api-key': 'own' }));
+    expect(res.status).toBe(409);
+    expect(h.resumeAutonomousRun).not.toHaveBeenCalled();
+    expect(h.runAgentLoop).not.toHaveBeenCalled();
+  });
+
+  it('rejects a resumed run if the authenticated plan no longer entitles its saved profile', async () => {
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
+    h.getAutonomousRunForOwner.mockResolvedValue({
+      runId: 'run-existing', ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:mcp-2e3223623f4b',
+      status: 'paused', leaseExpiresAt: Date.now() - 1, checkpointVersion: 1,
+      checkpoint: { trajectoryState: { task: 'original task', executionProfile: 'deep_autonomous' } },
+    });
+    const res = await POST(req({ resume_run_id: 'run-existing' }, { 'x-lex-api-key': 'own' }));
+    expect(res.status).toBe(403);
+    expect(h.resumeAutonomousRun).not.toHaveBeenCalled();
+    expect(h.runAgentLoop).not.toHaveBeenCalled();
+  });
+
   it('rejects a resumed run when its original task is changed', async () => {
     h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'sovereign', tenant_id: 'tenant_own' } });
     h.getAutonomousRunForOwner.mockResolvedValue({
