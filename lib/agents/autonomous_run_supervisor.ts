@@ -115,7 +115,10 @@ function rowToRun(row: Record<string, unknown>): AutonomousRun {
   };
 }
 
+let schemaReady = false;
+
 async function ensureSchema(): Promise<void> {
+  if (schemaReady) return;
   const db = getClient();
   await db.batch([
     { sql: `CREATE TABLE IF NOT EXISTS autonomous_runs (
@@ -152,6 +155,7 @@ async function ensureSchema(): Promise<void> {
       if (!refreshed.rows.some(row => String(row.name) === 'result_json')) throw error;
     }
   }
+  schemaReady = true;
 }
 
 async function readRun(runId: string): Promise<AutonomousRun | undefined> {
@@ -309,9 +313,10 @@ export async function completeRunAction(
     sql: `UPDATE autonomous_actions SET status = ?, result_hash = ?, receipt_id = ?, result_json = ?, completed_at = ?
           WHERE run_id = ? AND idempotency_key = ? AND status = 'reserved'
             AND EXISTS (SELECT 1 FROM autonomous_runs
-                        WHERE run_id = ? AND lease_token_hash = ? AND status = 'active')`,
+                        WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
+                          AND lease_expires_at > ? AND wall_deadline > ?)`,
     args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson(resultText), timestamp,
-      lease.runId, idempotencyKey, lease.runId, hashToken(lease.leaseToken)],
+      lease.runId, idempotencyKey, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
   });
   if ((result.rowsAffected ?? 0) !== 1) {
     const run = await readRun(lease.runId);
