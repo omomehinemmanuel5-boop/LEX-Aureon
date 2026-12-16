@@ -36,7 +36,7 @@ beforeEach(() => {
 
 import { MAX_AGENT_TOOL_CALLS, getAgentExecutionBudget, runAgentLoop } from '@/lib/lex_crs_agent/loop';
 import { currentActionProvenance, recordExecutorActionProvenance } from '@/lib/agents/action_provenance_context';
-import { propagateActionTaint } from '@/lib/agents/action_provenance_crs';
+import { hashGovernedAction, propagateActionTaint } from '@/lib/agents/action_provenance_crs';
 
 describe('agent-loop executor provenance handoff', () => {
   it('defines bounded workload profiles with provenance capacity scaled to the call budget', () => {
@@ -286,10 +286,21 @@ describe('agent-loop executor provenance handoff', () => {
       },
     };
     h.checkpointRun.mockImplementation(async (_lease, nextCheckpoint, version) => ({ checkpoint: nextCheckpoint, checkpointVersion: version + 1 }));
+    const replayPlanId = `agent-plan:run-replay:1:0:${hashGovernedAction('echo', { query: 'already done' })}`;
     h.reserveRunAction.mockResolvedValue({
       replay: true, status: 'completed', runId: 'run-replay', idempotencyKey: 'id-replay',
       result: 'stored governed result',
       governance: { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-original' },
+      actionState: {
+        taskRootId: 'agent-task:run-replay',
+        currentPlanId: replayPlanId,
+        currentActionId: 'executor-action-replayed',
+        graph: [
+          { sourceId: 'agent-task:run-replay', origin: 'user_channel', trust: 'user_channel', parents: [], hasToolTaint: false },
+          { sourceId: replayPlanId, origin: 'model_plan', trust: 'trusted_internal', parents: ['agent-task:run-replay'], hasToolTaint: false },
+          { sourceId: 'executor-action-replayed', origin: 'tool_action', trust: 'trusted_internal', parents: [replayPlanId], hasToolTaint: false },
+        ],
+      },
     });
     h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'finished after replay', tool_calls: [] });
 
