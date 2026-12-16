@@ -208,7 +208,7 @@ describe('agent-loop executor provenance handoff', () => {
   });
 
   it('checkpoints durable tool execution and completes the run only after a final answer', async () => {
-    h.execute.mockResolvedValue({ result: 'durable output', approved: true, decision: 'ALLOW', receiptId: 'receipt-durable' });
+    h.execute.mockResolvedValue({ result: 'x'.repeat(20_000), approved: true, decision: 'ALLOW', receiptId: 'receipt-durable' });
     h.callLLM
       .mockResolvedValueOnce({
         model: 'groq-70b', content: null,
@@ -227,6 +227,10 @@ describe('agent-loop executor provenance handoff', () => {
     expect(result.stop_reason).toBe('answer');
     expect(h.reserveRunAction).toHaveBeenCalledOnce();
     expect(h.completeRunAction).toHaveBeenCalledOnce();
+    const completion = h.completeRunAction.mock.calls[0];
+    expect(completion[7].length).toBeLessThanOrEqual(12_000);
+    expect(completion[9]).toBe(true);
+    expect(result.steps.find(step => step.type === 'tool_result')?.truncated).toBe(true);
     expect(h.checkpointRun).toHaveBeenCalled();
     expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
     expect(h.pauseAutonomousRun).not.toHaveBeenCalled();
