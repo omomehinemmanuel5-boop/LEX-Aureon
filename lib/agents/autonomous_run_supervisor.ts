@@ -230,8 +230,8 @@ export async function heartbeatRun(lease: RunLease, ttlMs = DEFAULT_LEASE_TTL_MS
   const result = await getClient().execute({
     sql: `UPDATE autonomous_runs SET lease_expires_at = ?, heartbeat_at = ?, updated_at = ?
           WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
-            AND wall_deadline > ?`,
-    args: [timestamp + ttlMs, timestamp, timestamp, lease.runId, hashToken(lease.leaseToken), timestamp],
+            AND lease_expires_at > ? AND wall_deadline > ?`,
+    args: [timestamp + ttlMs, timestamp, timestamp, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
   });
   if ((result.rowsAffected ?? 0) !== 1) {
     const run = await readRun(lease.runId);
