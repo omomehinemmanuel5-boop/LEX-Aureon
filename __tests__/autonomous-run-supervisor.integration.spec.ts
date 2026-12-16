@@ -113,6 +113,13 @@ describe('autonomous run supervisor — real libSQL integration', () => {
       actionState,
     });
 
+    await expect(reserveRunAction(
+      created.lease, 'integration-action-1', 'write_file', 'different-args-hash', 1,
+    )).rejects.toMatchObject({ code: 'idempotency_key_reused' });
+    await expect(reserveRunAction(
+      created.lease, 'integration-action-3', 'write_file', 'args-hash-3', 1,
+    )).rejects.toMatchObject({ code: 'action_budget_exhausted' });
+
     // Simulate process interruption after the durable reservation but before
     // the external handler outcome is recorded. A resumed lease must observe
     // the unresolved reservation and suppress dispatch rather than retry it.
