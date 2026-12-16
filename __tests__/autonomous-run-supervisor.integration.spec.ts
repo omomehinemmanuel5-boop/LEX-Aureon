@@ -13,6 +13,7 @@ import {
   completeRunAction,
   createAutonomousRun,
   getAutonomousRunForOwner,
+  pauseAutonomousRun,
   recoverExpiredRun,
   reserveRunAction,
   resumeAutonomousRun,
@@ -128,6 +129,7 @@ describe('autonomous run supervisor — real libSQL integration', () => {
     });
     expect(resumed.run.status).toBe('active');
     expect(resumed.lease.leaseToken).not.toBe(expiring.lease.leaseToken);
+    await pauseAutonomousRun(resumed.lease);
 
     await expect(resumeAutonomousRun(expiring.run.runId, {
       ownerId: 'owner-expiry',
