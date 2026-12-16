@@ -422,7 +422,10 @@ async function runAgentLoopBody(
                 );
               }
               const replayedProvenance = reservation.actionState as ActionProvenanceContext | undefined;
-              if (!replayedProvenance || replayedProvenance.taskRootId !== taskRootId || !Array.isArray(replayedProvenance.graph)) {
+              if (!replayedProvenance || replayedProvenance.taskRootId !== taskRootId ||
+                  replayedProvenance.currentPlanId !== planId ||
+                  !Array.isArray(replayedProvenance.graph) ||
+                  !replayedProvenance.graph.some(node => node.sourceId === planId)) {
                 return stop(
                   `Stopped safely: completed action ${toolName} is missing authenticated provenance state. Reconcile its receipt before continuing.`,
                   'reconciliation_required',
