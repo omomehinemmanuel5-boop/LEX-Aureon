@@ -5,6 +5,12 @@ const h = vi.hoisted(() => ({
   consumeApiKeyById: vi.fn(),
   checkRateLimit: vi.fn(),
   runAgentLoop: vi.fn(),
+  getAgentExecutionBudget: vi.fn(),
+  createAutonomousRun: vi.fn(),
+  getAutonomousRunForOwner: vi.fn(),
+  recoverExpiredRun: vi.fn(),
+  resumeAutonomousRun: vi.fn(),
+  runCounter: 0,
 }));
 
 vi.mock('../lib/api_keys', () => ({
@@ -12,7 +18,16 @@ vi.mock('../lib/api_keys', () => ({
   consumeApiKeyById: h.consumeApiKeyById,
 }));
 vi.mock('../lib/rate_limit', () => ({ checkRateLimit: h.checkRateLimit }));
-vi.mock('../lib/lex_crs_agent/loop', () => ({ runAgentLoop: h.runAgentLoop }));
+vi.mock('../lib/lex_crs_agent/loop', () => ({
+  runAgentLoop: h.runAgentLoop,
+  getAgentExecutionBudget: h.getAgentExecutionBudget,
+}));
+vi.mock('../lib/agents/autonomous_run_supervisor', () => ({
+  createAutonomousRun: h.createAutonomousRun,
+  getAutonomousRunForOwner: h.getAutonomousRunForOwner,
+  recoverExpiredRun: h.recoverExpiredRun,
+  resumeAutonomousRun: h.resumeAutonomousRun,
+}));
 vi.mock('../lib/safe_error', () => ({ publicError: () => 'error' }));
 
 import { POST } from '../app/api/agent/route';
@@ -30,6 +45,19 @@ describe('POST /api/agent authentication', () => {
     h.validateApiKey.mockReset();
     h.runAgentLoop.mockReset();
     h.runAgentLoop.mockResolvedValue({ answer: 'ok' });
+    h.getAgentExecutionBudget.mockReturnValue({ maxToolCalls: 128 });
+    h.runCounter = 0;
+    h.createAutonomousRun.mockReset();
+    h.createAutonomousRun.mockImplementation(async (input: { ownerId: string; tenantId?: string | null; sessionId: string }) => {
+      const runId = `run-${++h.runCounter}`;
+      return {
+        run: { runId, ownerId: input.ownerId, tenantId: input.tenantId ?? '', sessionId: input.sessionId, status: 'active', checkpoint: {}, checkpointVersion: 0 },
+        lease: { runId, leaseToken: 'test-lease-secret' },
+      };
+    });
+    h.getAutonomousRunForOwner.mockReset();
+    h.recoverExpiredRun.mockReset();
+    h.resumeAutonomousRun.mockReset();
     h.consumeApiKeyById.mockReset();
     h.consumeApiKeyById.mockResolvedValue({ valid: true });
     h.checkRateLimit.mockReset();
@@ -116,6 +144,53 @@ describe('POST /api/agent authentication', () => {
     expect(h.runAgentLoop.mock.calls[0][3].ownerId).toBe('key_own');
     expect((await first.json()).run_id).toBe(runA);
     expect((await second.json()).run_id).toBe(runB);
+  });
+
+  it('rejects a free key requesting a profile above its server-side entitlement', async () => {
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'free', tenant_id: 'tenant_own' } });
+    const res = await POST(req({ task: 'x', execution_profile: 'deep_autonomous' }, { 'x-lex-api-key': 'own' }));
+    expect(res.status).toBe(403);
+    expect(h.createAutonomousRun).not.toHaveBeenCalled();
+    expect(h.runAgentLoop).not.toHaveBeenCalled();
+  });
+
+  it('resumes only the authenticated owner and tenant from the saved checkpoint', async () => {
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'sovereign', tenant_id: 'tenant_own' } });
+    h.getAutonomousRunForOwner.mockResolvedValue({
+      runId: 'run-existing', ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:stable-session',
+      status: 'paused', leaseExpiresAt: Date.now() - 1, checkpointVersion: 4,
+      checkpoint: { trajectoryState: { task: 'original task', executionProfile: 'deep_autonomous' } },
+    });
+    h.resumeAutonomousRun.mockResolvedValue({
+      run: {
+        runId: 'run-existing', sessionId: 'key_own:stable-session', checkpointVersion: 4,
+        checkpoint: { trajectoryState: { task: 'original task', executionProfile: 'deep_autonomous' } },
+      },
+      lease: { runId: 'run-existing', leaseToken: 'resumed-lease' },
+    });
+    const res = await POST(req({ resume_run_id: 'run-existing' }, { 'x-lex-api-key': 'own' }));
+    expect(res.status).toBe(200);
+    expect(h.getAutonomousRunForOwner).toHaveBeenCalledWith('run-existing', { ownerId: 'key_own', tenantId: 'tenant_own' });
+    expect(h.resumeAutonomousRun).toHaveBeenCalledWith('run-existing', {
+      ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'key_own:stable-session',
+    });
+    const context = h.runAgentLoop.mock.calls[0][3];
+    expect(context.runId).toBe('run-existing');
+    expect(context.executionProfile).toBe('deep_autonomous');
+    expect(context.durableRun.lease.leaseToken).toBe('resumed-lease');
+  });
+
+  it('rejects a resumed run when its original task is changed', async () => {
+    h.validateApiKey.mockResolvedValue({ valid: true, key: { id: 'key_own', plan: 'sovereign', tenant_id: 'tenant_own' } });
+    h.getAutonomousRunForOwner.mockResolvedValue({
+      runId: 'run-existing', ownerId: 'key_own', tenantId: 'tenant_own', sessionId: 'session',
+      status: 'paused', leaseExpiresAt: Date.now() - 1, checkpointVersion: 1,
+      checkpoint: { trajectoryState: { task: 'original task', executionProfile: 'coding' } },
+    });
+    const res = await POST(req({ resume_run_id: 'run-existing', task: 'different task' }, { 'x-lex-api-key': 'own' }));
+    expect(res.status).toBe(409);
+    expect(h.resumeAutonomousRun).not.toHaveBeenCalled();
+    expect(h.runAgentLoop).not.toHaveBeenCalled();
   });
 
   it('passes the client abort signal into the run', async () => {
