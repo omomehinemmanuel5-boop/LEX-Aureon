@@ -48,6 +48,7 @@ export interface ReservedAction {
   status: 'reserved' | 'completed' | 'failed';
   replay: boolean;
   result?: string;
+  resultTruncated?: boolean;
   receiptId?: string;
   governance?: { approved: boolean; decision: string; receiptId?: string };
 }
@@ -299,11 +300,11 @@ export async function reserveRunAction(
       const status = String(existing.rows[0].status) as ReservedAction['status'];
       const storedResult = existing.rows[0].result_json == null ? undefined : String(existing.rows[0].result_json);
       const payload = status === 'completed' && storedResult
-        ? decryptJson<{ result: string; governance?: ReservedAction['governance'] }>(storedResult)
+        ? decryptJson<{ result: string; resultTruncated?: boolean; governance?: ReservedAction['governance'] }>(storedResult)
         : undefined;
       return {
         runId: lease.runId, idempotencyKey, status, replay: true,
-        ...(payload ? { result: payload.result, governance: payload.governance } : {}),
+        ...(payload ? { result: payload.result, resultTruncated: payload.resultTruncated, governance: payload.governance } : {}),
         ...(existing.rows[0].receipt_id ? { receiptId: String(existing.rows[0].receipt_id) } : {}),
       };
     }
@@ -335,6 +336,7 @@ export async function reserveRunAction(
 export async function completeRunAction(
   lease: RunLease, idempotencyKey: string, success: boolean, resultHash: string, receiptId?: string, resultText?: string,
   governance?: ReservedAction['governance'],
+  resultTruncated = false,
 ): Promise<void> {
   if (!idempotencyKey.trim() || !resultHash.trim() || (success && resultText === undefined)) {
     throw new RunGovernanceError('invalid_action_completion', 'Action completion requires an idempotency key, result hash, and confirmed result.');
@@ -347,7 +349,7 @@ export async function completeRunAction(
             AND EXISTS (SELECT 1 FROM autonomous_runs
                         WHERE run_id = ? AND lease_token_hash = ? AND status = 'active'
                           AND lease_expires_at > ? AND wall_deadline > ?)`,
-    args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson({ result: resultText, governance }), timestamp,
+    args: [success ? 'completed' : 'failed', resultHash, receiptId ?? null, resultText === undefined ? null : encryptJson({ result: resultText, governance, resultTruncated }), timestamp,
       lease.runId, idempotencyKey, lease.runId, hashToken(lease.leaseToken), timestamp, timestamp],
   });
   if ((result.rowsAffected ?? 0) !== 1) {
