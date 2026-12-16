@@ -252,7 +252,12 @@ describe('autonomous run supervisor — real libSQL integration', () => {
       reserveRunAction(created.lease, 'concurrent-action-b', 'write_file', 'hash-b', 1),
       reserveRunAction(created.lease, 'concurrent-action-c', 'write_file', 'hash-c', 1),
     ]);
-    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(2);
+    expect(
+      attempts.filter(result => result.status === 'fulfilled'),
+      JSON.stringify(attempts.map(result => result.status === 'rejected'
+        ? { status: result.status, code: (result.reason as { code?: string })?.code, message: String(result.reason) }
+        : { status: result.status })),
+    ).toHaveLength(2);
     const rejected = attempts.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
     expect(rejected).toHaveLength(1);
     expect(rejected[0].reason).toMatchObject({ code: 'action_budget_exhausted' });
