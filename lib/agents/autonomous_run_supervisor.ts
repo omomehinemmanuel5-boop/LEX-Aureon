@@ -78,10 +78,16 @@ function checkpointKey(): Buffer {
   return crypto.createHash('sha256').update('lex-agent-run-checkpoint:v1:' + secret).digest();
 }
 
+const MAX_ENCRYPTED_CHECKPOINT_BYTES = 1_000_000;
+
 function encryptJson(value: unknown): string {
+  const serialized = JSON.stringify(value);
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_ENCRYPTED_CHECKPOINT_BYTES) {
+    throw new RunGovernanceError('checkpoint_too_large', 'Durable run checkpoint exceeds the 1 MB safety limit.');
+  }
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', checkpointKey(), iv);
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
+  const ciphertext = Buffer.concat([cipher.update(serialized, 'utf8'), cipher.final()]);
   return 'v1.' + iv.toString('base64url') + '.' + cipher.getAuthTag().toString('base64url') + '.' + ciphertext.toString('base64url');
 }
 
@@ -184,12 +190,22 @@ export async function createAutonomousRun(input: CreateRunInput): Promise<{ run:
   const runId = `run_${crypto.randomUUID()}`;
   const leaseToken = crypto.randomBytes(32).toString('base64url');
   const leaseTtlMs = input.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS;
+  const maxRuntimeMs = input.maxRuntimeMs ?? DEFAULT_RUNTIME_MS;
+  if (!input.ownerId.trim() || !input.sessionId.trim() ||
+      !Number.isSafeInteger(input.actionBudget ?? DEFAULT_ACTION_BUDGET) ||
+      (input.actionBudget ?? DEFAULT_ACTION_BUDGET) <= 0 ||
+      !Number.isFinite(input.riskBudget ?? DEFAULT_RISK_BUDGET) ||
+      (input.riskBudget ?? DEFAULT_RISK_BUDGET) < 0 ||
+      !Number.isFinite(leaseTtlMs) || leaseTtlMs <= 0 ||
+      !Number.isFinite(maxRuntimeMs) || maxRuntimeMs <= 0) {
+    throw new RunGovernanceError('invalid_run_budget', 'Run identity, budgets, and lease/runtime bounds must be valid.');
+  }
   const run: AutonomousRun = {
     runId, ownerId: input.ownerId, tenantId: input.tenantId ?? '', sessionId: input.sessionId, status: 'active',
     checkpoint: input.checkpoint ?? {}, checkpointVersion: 0, actionsUsed: 0,
     actionBudget: input.actionBudget ?? DEFAULT_ACTION_BUDGET, riskUsed: 0,
     riskBudget: input.riskBudget ?? DEFAULT_RISK_BUDGET,
-    leaseExpiresAt: timestamp + leaseTtlMs, wallDeadline: timestamp + (input.maxRuntimeMs ?? DEFAULT_RUNTIME_MS),
+    leaseExpiresAt: timestamp + leaseTtlMs, wallDeadline: timestamp + maxRuntimeMs,
   };
   if (run.actionBudget <= 0 || run.riskBudget < 0 || run.wallDeadline <= timestamp) {
     throw new RunGovernanceError('invalid_run_budget', 'Run budgets and runtime must be positive.');
@@ -208,6 +224,7 @@ export async function createAutonomousRun(input: CreateRunInput): Promise<{ run:
 }
 
 export async function heartbeatRun(lease: RunLease, ttlMs = DEFAULT_LEASE_TTL_MS): Promise<AutonomousRun> {
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new RunGovernanceError('invalid_lease_ttl', 'Lease TTL must be positive and finite.');
   const timestamp = now();
   await ensureSchema();
   const result = await getClient().execute({
@@ -229,6 +246,9 @@ export async function resumeAutonomousRun(
   identity: { ownerId: string; tenantId?: string | null; sessionId: string },
   ttlMs = DEFAULT_LEASE_TTL_MS,
 ): Promise<{ run: AutonomousRun; lease: RunLease }> {
+  if (!identity.ownerId.trim() || !identity.sessionId.trim() || !Number.isFinite(ttlMs) || ttlMs <= 0) {
+    throw new RunGovernanceError('invalid_resume_identity', 'Resume identity and lease TTL must be valid.');
+  }
   await ensureSchema();
   const timestamp = now();
   const leaseToken = crypto.randomBytes(32).toString('base64url');
@@ -252,7 +272,8 @@ export async function reserveRunAction(
   argsHash: string,
   riskCost: number,
 ): Promise<ReservedAction> {
-  if (!idempotencyKey.trim()) throw new RunGovernanceError('idempotency_required', 'Every autonomous action requires an idempotency key.');
+  if (!idempotencyKey.trim() || idempotencyKey.length > 512) throw new RunGovernanceError('idempotency_required', 'Every autonomous action requires a bounded idempotency key.');
+  if (!toolName.trim() || !argsHash.trim()) throw new RunGovernanceError('action_identity_required', 'Every autonomous action requires a tool name and argument hash.');
   if (!Number.isFinite(riskCost) || riskCost < 0) throw new RunGovernanceError('invalid_risk_cost', 'Risk cost must be a non-negative finite number.');
   await ensureSchema();
   const db = getClient();
@@ -336,6 +357,9 @@ export async function completeRunAction(
 export async function checkpointRun(
   lease: RunLease, checkpoint: RunCheckpoint, expectedVersion: number,
 ): Promise<AutonomousRun> {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+    throw new RunGovernanceError('invalid_checkpoint_version', 'Checkpoint version must be a non-negative safe integer.');
+  }
   await ensureSchema();
   const timestamp = now();
   const result = await getClient().execute({
