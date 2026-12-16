@@ -64,6 +64,16 @@ describe('autonomous run supervisor — real libSQL integration', () => {
     });
     expect(await getAutonomousRunForOwner(created.run.runId, {
       ownerId: 'owner-integration',
+      tenantId: 'tenant-integration',
+      sessionId: 'owner-integration:session-a',
+    })).toBeDefined();
+    expect(await getAutonomousRunForOwner(created.run.runId, {
+      ownerId: 'owner-integration',
+      tenantId: 'tenant-integration',
+      sessionId: 'owner-integration:other-session',
+    })).toBeUndefined();
+    expect(await getAutonomousRunForOwner(created.run.runId, {
+      ownerId: 'owner-integration',
       tenantId: 'another-tenant',
     })).toBeUndefined();
 
