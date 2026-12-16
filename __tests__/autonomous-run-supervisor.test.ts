@@ -39,6 +39,7 @@ describe('autonomous run supervisor', () => {
     execute
       .mockResolvedValueOnce({ rows: [{ name: 'tenant_id' }] })
       .mockResolvedValueOnce({ rows: [{ name: 'result_json' }] })
+      .mockResolvedValueOnce({ rows: [{ name: 'attempts' }] })
       .mockResolvedValueOnce({ rowsAffected: 1 });
     const created = await createAutonomousRun({ ownerId: 'owner', tenantId: 'tenant', sessionId: 'session', actionBudget: 4, riskBudget: 3 });
     expect(created.run.runId).toMatch(/^run_/);
@@ -84,6 +85,69 @@ describe('autonomous run supervisor', () => {
     const replay = await reserveRunAction({ runId: 'run-1', leaseToken: 'secret' }, 'id-1', 'write_file', 'hash', 1);
     expect(replay.replay).toBe(true);
     expect(replay.status).toBe('completed');
+  });
+
+  it('re-reserves a blocked action without spending its logical action budget again', async () => {
+    execute.mockResolvedValueOnce({ rowsAffected: 1 });
+    await completeRunAction(
+      { runId: 'run-1', leaseToken: 'secret' }, 'id-blocked', false, 'blocked-hash',
+      'receipt-blocked', 'approval required',
+      { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-blocked' },
+      false, { taskRootId: 'agent-task:run-1', graph: [{ sourceId: 'plan-1' }] },
+      'write_file', 'blocked-args-hash', true,
+    );
+    const encryptedResult = execute.mock.calls[0][0].args[3];
+    const tx = {
+      execute: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ ...runRow, actions_used: 1 }] })
+        .mockResolvedValueOnce({ rows: [{
+          status: 'blocked', tool_name: 'write_file', args_hash: 'blocked-args-hash',
+          result_json: encryptedResult, receipt_id: 'receipt-blocked', attempts: 1,
+        }] })
+        .mockResolvedValueOnce({ rowsAffected: 1 }),
+      commit: vi.fn(async () => undefined), rollback: vi.fn(async () => undefined),
+    };
+    transaction.mockResolvedValueOnce(tx);
+    const retry = await reserveRunAction(
+      { runId: 'run-1', leaseToken: 'secret' }, 'id-blocked', 'write_file', 'blocked-args-hash', 1, 1,
+    );
+    expect(retry).toMatchObject({
+      replay: false, retry: true, status: 'reserved', actionsUsed: 1, attempt: 2,
+      previousResult: 'approval required',
+      previousGovernance: { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-blocked' },
+    });
+    expect(retry.previousActionState).toEqual({
+      taskRootId: 'agent-task:run-1', graph: [{ sourceId: 'plan-1' }],
+    });
+    expect(tx.execute).toHaveBeenCalledTimes(3);
+    expect(tx.commit).toHaveBeenCalledOnce();
+  });
+
+  it('does not retry a blocked action beyond the bounded re-evaluation limit', async () => {
+    execute.mockResolvedValueOnce({ rowsAffected: 1 });
+    await completeRunAction(
+      { runId: 'run-1', leaseToken: 'secret' }, 'id-blocked-cap', false, 'blocked-hash',
+      'receipt-blocked-cap', 'approval required',
+      { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-blocked-cap' },
+      false, { taskRootId: 'agent-task:run-1', graph: [{ sourceId: 'plan-cap' }] },
+      'write_file', 'blocked-cap-args', true,
+    );
+    const tx = {
+      execute: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ ...runRow, actions_used: 1 }] })
+        .mockResolvedValueOnce({ rows: [{
+          status: 'blocked', tool_name: 'write_file', args_hash: 'blocked-cap-args',
+          result_json: execute.mock.calls[0][0].args[3], receipt_id: 'receipt-blocked-cap', attempts: 3,
+        }] }),
+      commit: vi.fn(async () => undefined), rollback: vi.fn(async () => undefined),
+    };
+    transaction.mockResolvedValueOnce(tx);
+    const blocked = await reserveRunAction(
+      { runId: 'run-1', leaseToken: 'secret' }, 'id-blocked-cap', 'write_file', 'blocked-cap-args', 1, 1,
+    );
+    expect(blocked).toMatchObject({ replay: true, retry: false, status: 'blocked', attempt: 3, actionsUsed: 1 });
+    expect(blocked.governance?.decision).toBe('NEEDS_HUMAN');
+    expect(tx.execute).toHaveBeenCalledTimes(2);
   });
 
   it('rejects an action that exceeds the risk budget before side effects', async () => {
