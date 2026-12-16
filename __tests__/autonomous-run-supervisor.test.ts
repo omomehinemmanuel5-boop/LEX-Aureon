@@ -55,6 +55,7 @@ describe('autonomous run supervisor', () => {
     execute.mockResolvedValueOnce({ rows: [runRow] });
     await expect(heartbeatRun({ runId: 'run-1', leaseToken: 'wrong' }))
       .rejects.toMatchObject({ code: 'lease_rejected' });
+    expect(execute.mock.calls[0][0].sql).toContain('lease_expires_at > ?');
   });
 
   it('reserves an action transactionally and suppresses duplicate reservations', async () => {
@@ -151,6 +152,41 @@ describe('autonomous run supervisor', () => {
     expect(update.sql).toContain('result_json');
     expect(update.args[3]).toMatch(/^v1\\./);
     expect(update.args[3]).not.toContain('private tool output');
+  });
+
+  it('decrypts completed action results for replay without changing the stored governance outcome', async () => {
+    execute.mockResolvedValueOnce({ rowsAffected: 1 });
+    await completeRunAction(
+      { runId: 'run-1', leaseToken: 'secret' }, 'id-replay', true, 'hash-result', 'receipt-replay',
+      'stored result', { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-replay' },
+    );
+    const encryptedResult = execute.mock.calls[0][0].args[3];
+    const tx = {
+      execute: vi.fn()
+        .mockResolvedValueOnce({ rows: [runRow] })
+        .mockResolvedValueOnce({ rows: [{
+          status: 'completed', tool_name: 'write_file', args_hash: 'hash',
+          result_json: encryptedResult, receipt_id: 'receipt-replay',
+        }] }),
+      commit: vi.fn(async () => undefined), rollback: vi.fn(async () => undefined),
+    };
+    transaction.mockResolvedValueOnce(tx);
+    const replay = await reserveRunAction(
+      { runId: 'run-1', leaseToken: 'secret' }, 'id-replay', 'write_file', 'hash', 1,
+    );
+    expect(replay.replay).toBe(true);
+    expect(replay.result).toBe('stored result');
+    expect(replay.governance).toEqual({
+      approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-replay',
+    });
+  });
+
+  it('rejects resume when the authenticated tenant or session does not match', async () => {
+    execute.mockResolvedValueOnce({ rowsAffected: 0 });
+    await expect(resumeAutonomousRun('run-1', {
+      ownerId: 'owner', tenantId: 'other-tenant', sessionId: 'other-session',
+    })).rejects.toMatchObject({ code: 'resume_rejected' });
+    expect(execute.mock.calls[0][0].sql).toContain('tenant_id = ? AND session_id = ?');
   });
 
   it('fails closed when checkpoint encryption secret is absent', async () => {
