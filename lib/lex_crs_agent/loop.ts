@@ -42,7 +42,7 @@ export interface AgentResult {
   steps: AgentStep[];
   model: ModelId;
   turns: number;
-  stop_reason?: 'answer' | 'max_turns' | 'max_tool_calls' | 'max_output_budget' | 'repeated_tool_call' | 'cancelled' | 'reconciliation_required';
+  stop_reason?: 'answer' | 'max_turns' | 'max_tool_calls' | 'max_output_budget' | 'repeated_tool_call' | 'cancelled' | 'reconciliation_required' | 'approval_pending';
   /** One structured governance record per tool call, in order. The full record stays in receipts. */
   governance?: GovernanceRecord[];
 }
@@ -316,6 +316,36 @@ async function runAgentLoopBody(
     state.steps.pop();
   }
 
+  const restoreActionEvidence = (
+    actionState: unknown,
+    resultText: string | undefined,
+    governanceRecord: GovernanceRecord | undefined,
+    attempt: number,
+    toolName: string,
+    planId: string,
+    argsHash: string,
+  ): boolean => {
+    const outputId = `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}:attempt:${attempt}`;
+    if (!state.provenance.graph.some(node => node.sourceId === outputId)) {
+      const prior = actionState as ActionProvenanceContext | undefined;
+      if (!prior || !resultText || prior.taskRootId !== taskRootId ||
+          prior.currentPlanId !== planId || !Array.isArray(prior.graph) ||
+          !prior.graph.some(node => node.sourceId === planId)) return false;
+      state.provenance = prior;
+      state.provenance = appendToolOutputProvenance(
+        state.provenance, outputId, getToolCapability(toolName)?.outputTrust ?? 'untrusted_external',
+      );
+    }
+    state.provenance = { ...state.provenance, currentPlanId: planId, currentActionId: undefined };
+    if (governanceRecord && !governance.some(record =>
+      record.tool === toolName &&
+      record.decision === governanceRecord.decision &&
+      record.receipt_id === (governanceRecord.receipt_id ?? null))) {
+      governance.push(governanceRecord);
+    }
+    return true;
+  };
+
   const persist = async () => {
     if (!context.durableRun) return;
     state.governance = [...governance];
@@ -370,9 +400,6 @@ async function runAgentLoopBody(
     }
 
     while (state.pendingToolIndex < state.pendingToolCalls.length) {
-      if (state.toolCallCount >= budget.maxToolCalls) {
-        return stop(`Stopped: reached the ${budget.maxToolCalls}-tool-call ceiling for the ${profile} profile. The task is incomplete; no further tool was dispatched.`, 'max_tool_calls');
-      }
       if (state.retainedToolOutputChars >= budget.maxRetainedOutputChars) {
         return stop(`Stopped: reached the ${budget.maxRetainedOutputChars}-character retained tool-output budget. The task is incomplete; no further tool was dispatched.`, 'max_output_budget');
       }
@@ -384,24 +411,27 @@ async function runAgentLoopBody(
       try { args = JSON.parse(tc.function.arguments); } catch { /* governed tool reports malformed args */ }
 
       const signature = `${toolName}:${JSON.stringify(args)}`;
-      if (signature === state.lastSignature) state.repeatCount++;
-      else { state.lastSignature = signature; state.repeatCount = 0; }
-      if (state.repeatCount >= MAX_REPEATED_CALLS) {
-        return stop(
-          `Stopped: the same call was issued ${state.repeatCount + 1} times in a row without the result changing — ${toolName}(${JSON.stringify(args)}). This is a loop, not progress, so the remaining turns were not spent re-confirming it.`,
-          'repeated_tool_call',
-        );
-      }
-
       const callStep: AgentStep = {
         type: 'tool_call', content: `${toolName}(${JSON.stringify(args)})`, tool: toolName, model: state.model,
       };
       const lastStep = state.steps[state.steps.length - 1];
-      if (lastStep?.type !== 'tool_call' || lastStep.content !== callStep.content) {
+      const resumingSamePendingCall = lastStep?.type === 'tool_call' && lastStep.content === callStep.content;
+      if (!resumingSamePendingCall) {
+        if (signature === state.lastSignature) state.repeatCount++;
+        else { state.lastSignature = signature; state.repeatCount = 0; }
+        if (state.repeatCount >= MAX_REPEATED_CALLS) {
+          return stop(
+            `Stopped: the same call was issued ${state.repeatCount + 1} times in a row without the result changing — ${toolName}(${JSON.stringify(args)}). This is a loop, not progress, so the remaining turns were not spent re-confirming it.`,
+            'repeated_tool_call',
+          );
+        }
         state.steps.push(callStep);
         onStep?.(callStep);
       }
       const toolFn = LOOP_TOOLS[toolName];
+      if (state.toolCallCount >= budget.maxToolCalls && (!context.durableRun || !toolFn)) {
+        return stop(`Stopped: reached the ${budget.maxToolCalls}-tool-call ceiling for the ${profile} profile. The task is incomplete; no further tool was dispatched.`, 'max_tool_calls');
+      }
       let result: string;
       let actionResultTruncated = false;
       if (!toolFn) {
@@ -419,42 +449,86 @@ async function runAgentLoopBody(
             }
             idempotencyKey = `turn:${state.turns}:call:${state.pendingToolIndex}:action:${argsHash}`;
             const reservation = await reserveRunAction(
-              context.durableRun.lease, idempotencyKey, toolName, argsHash, 1,
+              context.durableRun.lease, idempotencyKey, toolName, argsHash, 1, state.toolCallCount,
             );
-            if (reservation.replay) {
-              if (reservation.status !== 'completed' || reservation.result === undefined) {
+            state.toolCallCount = Math.max(state.toolCallCount, reservation.actionsUsed);
+            const latestFromReservation = (record: ReservedAction['governance']): GovernanceRecord | undefined =>
+              record ? {
+                tool: toolName, approved: record.approved, decision: record.decision,
+                receipt_id: record.receiptId ?? null,
+              } : undefined;
+
+            if (reservation.replay && reservation.status === 'blocked') {
+              const previous = latestFromReservation(reservation.governance);
+              if (!restoreActionEvidence(
+                reservation.actionState, reservation.result, previous,
+                reservation.attempt, toolName, planId, argsHash,
+              )) {
                 return stop(
-                  `Stopped safely: action ${toolName} has a durable reservation but no confirmed result. It was not dispatched again. Reconcile receipt ${reservation.receiptId ?? 'pending'} before resuming.`,
+                  `Stopped safely: blocked action ${toolName} reached its re-evaluation limit without authenticated provenance evidence. Reconcile its governance receipt.`,
                   'reconciliation_required',
                 );
               }
-              const replayedProvenance = reservation.actionState as ActionProvenanceContext | undefined;
-              if (!replayedProvenance || replayedProvenance.taskRootId !== taskRootId ||
-                  replayedProvenance.currentPlanId !== planId ||
-                  !Array.isArray(replayedProvenance.graph) ||
-                  !replayedProvenance.graph.some(node => node.sourceId === planId)) {
+              return stop(
+                `Action ${toolName} remains blocked after ${reservation.attempt} governance evaluations. It was not dispatched. Resolve the existing approval or policy condition before starting a new run.`,
+                'approval_pending',
+              );
+            }
+
+            if (reservation.replay) {
+              if (reservation.status !== 'completed' || reservation.result === undefined) {
+                return stop(
+                  `Stopped safely: action ${toolName} has a durable reservation with an uncertain dispatch outcome. It was not dispatched again. Reconcile receipt ${reservation.receiptId ?? 'pending'} before resuming.`,
+                  'reconciliation_required',
+                );
+              }
+              const replayedGovernance = latestFromReservation(reservation.governance);
+              if (!restoreActionEvidence(
+                reservation.actionState, reservation.result, replayedGovernance,
+                reservation.attempt, toolName, planId, argsHash,
+              )) {
                 return stop(
                   `Stopped safely: completed action ${toolName} is missing authenticated provenance state. Reconcile its receipt before continuing.`,
                   'reconciliation_required',
                 );
               }
-              state.provenance = replayedProvenance;
               result = reservation.result;
               actionResultTruncated = reservation.resultTruncated ?? false;
-              governance.push({
-                tool: toolName,
-                approved: reservation.governance?.approved ?? false,
-                decision: reservation.governance?.decision ?? 'REPLAY_COMPLETED',
-                receipt_id: reservation.governance?.receiptId ?? reservation.receiptId ?? null,
-              });
             } else {
+              if (reservation.retry) {
+                const previousGovernance = latestFromReservation(reservation.previousGovernance);
+                const previousOutputId = `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}:attempt:${reservation.attempt - 1}`;
+                if (!state.provenance.graph.some(node => node.sourceId === previousOutputId)) {
+                  const previousState = reservation.previousActionState as ActionProvenanceContext | undefined;
+                  if (!previousState || previousState.taskRootId !== taskRootId ||
+                      previousState.currentPlanId !== planId ||
+                      !Array.isArray(previousState.graph) ||
+                      !previousState.graph.some(node => node.sourceId === planId)) {
+                    return stop(
+                      `Stopped safely: blocked action ${toolName} is missing authenticated prior-attempt provenance. Reconcile its receipt before retrying.`,
+                      'reconciliation_required',
+                    );
+                  }
+                  state.provenance = previousState;
+                  state.provenance = appendToolOutputProvenance(
+                    state.provenance, previousOutputId,
+                    getToolCapability(toolName)?.outputTrust ?? 'untrusted_external',
+                  );
+                }
+                state.provenance = { ...state.provenance, currentPlanId: planId, currentActionId: undefined };
+                if (previousGovernance && !governance.some(record =>
+                  record.tool === toolName && record.decision === previousGovernance.decision &&
+                  record.receipt_id === previousGovernance.receipt_id)) governance.push(previousGovernance);
+              }
+
               result = await withActionProvenance(state.provenance, () => toolFn(args));
               const resultHash = hashGovernedAction('tool-result', { result });
               const boundedActionResult = clipForContext(result, TOOL_RESULT_BUDGET);
               actionResultTruncated = boundedActionResult.truncated;
               const latest = governance[governance.length - 1];
+              const approved = latest?.approved === true;
               await completeRunAction(
-                context.durableRun.lease, idempotencyKey, true,
+                context.durableRun.lease, idempotencyKey, approved,
                 resultHash,
                 latest?.receipt_id ?? undefined, boundedActionResult.text,
                 latest ? {
@@ -464,9 +538,20 @@ async function runAgentLoopBody(
                 } : undefined,
                 boundedActionResult.truncated,
                 state.provenance,
-                toolName, argsHash,
+                toolName, argsHash, !approved,
               );
               result = boundedActionResult.text;
+              if (!approved) {
+                state.provenance = appendToolOutputProvenance(
+                  state.provenance,
+                  `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}:attempt:${reservation.attempt}`,
+                  getToolCapability(toolName)?.outputTrust ?? 'untrusted_external',
+                );
+                return stop(
+                  `Action ${toolName} was not dispatched because current governance or approval conditions did not permit it. Complete the existing owner approval flow if applicable, then resume this run using its run_id. Lex will re-evaluate current CRS and approval conditions; this checkpoint does not grant authority.`,
+                  'approval_pending',
+                );
+              }
             }
           } else {
             const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${hashGovernedAction(toolName, args)}`;
@@ -475,6 +560,10 @@ async function runAgentLoopBody(
           }
         } catch (error) {
           if (context.durableRun) {
+            const code = (error as { code?: string })?.code;
+            if (code === 'action_budget_exhausted' || code === 'risk_budget_exhausted') {
+              return stop(`Stopped: the durable ${profile} action/risk budget is exhausted. Resume will not reset the cumulative budget.`, 'max_tool_calls');
+            }
             return stop(
               `Stopped safely: the outcome of ${toolName} is uncertain. The durable action reservation prevents redispatch; reconcile its governance receipt before retrying. Error: ${String(error)}`,
               'reconciliation_required',
@@ -487,7 +576,7 @@ async function runAgentLoopBody(
       const outputTrust = getToolCapability(toolName)?.outputTrust ?? 'untrusted_external';
       state.provenance = appendToolOutputProvenance(
         state.provenance,
-        `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${hashGovernedAction(toolName, args)}`,
+        `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${hashGovernedAction(toolName, args)}:attempt:1`,
         outputTrust,
       );
       const remainingOutputChars = budget.maxRetainedOutputChars - state.retainedToolOutputChars;
@@ -500,7 +589,7 @@ async function runAgentLoopBody(
       state.steps.push(resultStep);
       onStep?.(resultStep);
       state.messages.push({ role: 'tool', content: clipped.text, name: tc.id });
-      state.toolCallCount++;
+      if (!context.durableRun || !toolFn) state.toolCallCount++;
       state.pendingToolIndex++;
       await persist();
 
