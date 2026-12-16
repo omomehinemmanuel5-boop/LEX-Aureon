@@ -45,7 +45,7 @@ export interface CreateRunInput {
 export interface ReservedAction {
   runId: string;
   idempotencyKey: string;
-  status: 'reserved' | 'completed' | 'failed';
+  status: 'reserved' | 'completed' | 'failed' | 'blocked';
   replay: boolean;
   result?: string;
   resultTruncated?: boolean;
