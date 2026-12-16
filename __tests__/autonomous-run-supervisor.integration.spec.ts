@@ -238,4 +238,61 @@ describe('autonomous run supervisor — real libSQL integration', () => {
     await pauseAutonomousRun(tampered.lease);
   });
 
+
+  it('serializes concurrent reservations against the cumulative action budget', async () => {
+    const created = await createAutonomousRun({
+      ownerId: 'owner-concurrent-budget',
+      tenantId: 'tenant-concurrent-budget',
+      sessionId: 'owner-concurrent-budget:session',
+      actionBudget: 2,
+      riskBudget: 2,
+    });
+    const attempts = await Promise.allSettled([
+      reserveRunAction(created.lease, 'concurrent-action-a', 'write_file', 'hash-a', 1),
+      reserveRunAction(created.lease, 'concurrent-action-b', 'write_file', 'hash-b', 1),
+      reserveRunAction(created.lease, 'concurrent-action-c', 'write_file', 'hash-c', 1),
+    ]);
+    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(2);
+    const rejected = attempts.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason).toMatchObject({ code: 'action_budget_exhausted' });
+    const stored = await getAutonomousRunForOwner(created.run.runId, {
+      ownerId: 'owner-concurrent-budget',
+      tenantId: 'tenant-concurrent-budget',
+      sessionId: 'owner-concurrent-budget:session',
+    });
+    expect(stored?.actionsUsed).toBe(2);
+    await pauseAutonomousRun(created.lease);
+  });
+
+  it('allows only one concurrent resume to acquire a paused run lease', async () => {
+    const created = await createAutonomousRun({
+      ownerId: 'owner-concurrent-resume',
+      tenantId: 'tenant-concurrent-resume',
+      sessionId: 'owner-concurrent-resume:session',
+      actionBudget: 1,
+      riskBudget: 1,
+    });
+    await pauseAutonomousRun(created.lease);
+    const attempts = await Promise.allSettled([
+      resumeAutonomousRun(created.run.runId, {
+        ownerId: 'owner-concurrent-resume',
+        tenantId: 'tenant-concurrent-resume',
+        sessionId: 'owner-concurrent-resume:session',
+      }),
+      resumeAutonomousRun(created.run.runId, {
+        ownerId: 'owner-concurrent-resume',
+        tenantId: 'tenant-concurrent-resume',
+        sessionId: 'owner-concurrent-resume:session',
+      }),
+    ]);
+    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const rejected = attempts.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason).toMatchObject({ code: 'resume_rejected' });
+    const winner = attempts.find((result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof resumeAutonomousRun>>> => result.status === 'fulfilled');
+    expect(winner?.value.run.status).toBe('active');
+    await pauseAutonomousRun(winner!.value.lease);
+  });
+
 });
