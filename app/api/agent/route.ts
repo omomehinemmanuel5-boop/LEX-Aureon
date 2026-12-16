@@ -71,18 +71,7 @@ export async function POST(req: Request) {
     );
   }
 
-  // 3. Consume one run from the key's quota before any model call.
-  let consumption;
-  try {
-    consumption = await consumeApiKeyById(ownerId);
-  } catch {
-    return NextResponse.json({ error: 'Quota unavailable' }, { status: 503 });
-  }
-  if (!consumption.valid) {
-    return NextResponse.json({ error: 'Run quota exhausted for this key' }, { status: 429 });
-  }
-
-  // 4. Parse the body. Any identity field in it is ignored by design.
+  // 3. Parse the body. Any identity field in it is ignored by design.
   let body: { task?: string; model?: string; stream?: boolean; profile?: string; execution_profile?: string; resume_run_id?: string };
   try { body = await req.json(); }
   catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }); }
@@ -156,6 +145,15 @@ export async function POST(req: Request) {
     if (!task?.trim()) return NextResponse.json({ error: 'task required' }, { status: 400 });
     if (!entitledProfiles.includes(requestedProfile as AgentExecutionProfile)) {
       return NextResponse.json({ error: 'The authenticated key is not entitled to this execution profile' }, { status: 403 });
+    }
+    let consumption;
+    try {
+      consumption = await consumeApiKeyById(ownerId);
+    } catch {
+      return NextResponse.json({ error: 'Quota unavailable' }, { status: 503 });
+    }
+    if (!consumption.valid) {
+      return NextResponse.json({ error: 'Run quota exhausted for this key' }, { status: 429 });
     }
     const selectedProfile = requestedProfile as AgentExecutionProfile;
     const budget = getAgentExecutionBudget(selectedProfile);
