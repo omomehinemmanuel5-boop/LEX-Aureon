@@ -31,7 +31,7 @@ beforeEach(() => {
   h.completeRunAction.mockReset().mockResolvedValue(undefined);
   h.heartbeatRun.mockReset().mockResolvedValue(undefined);
   h.pauseAutonomousRun.mockReset().mockResolvedValue(undefined);
-  h.reserveRunAction.mockReset().mockResolvedValue({ replay: false, status: 'reserved', runId: 'run-default', idempotencyKey: 'id-default' });
+  h.reserveRunAction.mockReset().mockResolvedValue({ replay: false, status: 'reserved', runId: 'run-default', idempotencyKey: 'id-default', actionsUsed: 1, attempt: 1, retry: false });
 });
 
 import { MAX_AGENT_TOOL_CALLS, getAgentExecutionBudget, runAgentLoop } from '@/lib/lex_crs_agent/loop';
@@ -216,7 +216,7 @@ describe('agent-loop executor provenance handoff', () => {
       })
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'finished', tool_calls: [] });
     h.checkpointRun.mockImplementation(async (_lease, checkpoint, version) => ({ checkpoint, checkpointVersion: version + 1 }));
-    h.reserveRunAction.mockResolvedValue({ replay: false, status: 'reserved', runId: 'run-durable', idempotencyKey: 'id-1' });
+    h.reserveRunAction.mockResolvedValue({ replay: false, status: 'reserved', runId: 'run-durable', idempotencyKey: 'id-1', actionsUsed: 1, attempt: 1, retry: false });
 
     const result = await runAgentLoop('durable task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-durable',
@@ -256,7 +256,7 @@ describe('agent-loop executor provenance handoff', () => {
       },
     };
     h.checkpointRun.mockImplementation(async (_lease, nextCheckpoint, version) => ({ checkpoint: nextCheckpoint, checkpointVersion: version + 1 }));
-    h.reserveRunAction.mockResolvedValue({ replay: true, status: 'reserved', runId: 'run-uncertain', idempotencyKey: 'id-uncertain' });
+    h.reserveRunAction.mockResolvedValue({ replay: true, status: 'reserved', runId: 'run-uncertain', idempotencyKey: 'id-uncertain', actionsUsed: 1, attempt: 1, retry: false });
 
     const result = await runAgentLoop('resume task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-uncertain',
@@ -293,6 +293,7 @@ describe('agent-loop executor provenance handoff', () => {
     const replayPlanId = `agent-plan:run-replay:1:0:${hashGovernedAction('echo', { query: 'already done' })}`;
     h.reserveRunAction.mockResolvedValue({
       replay: true, status: 'completed', runId: 'run-replay', idempotencyKey: 'id-replay',
+      actionsUsed: 1, attempt: 1, retry: false,
       result: 'stored governed result',
       governance: { approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-original' },
       actionState: {
