@@ -47,6 +47,29 @@ describe('API key hashing', () => {
     installFakeDb();
   });
 
+  it('allows an exhausted key to authenticate a continuation without granting a new run', async () => {
+    const exhaustedRow = {
+      id: 'key-exhausted', key: 'legacy_key-exhausted', key_hash: 'stored-digest',
+      key_prefix: 'lex_sk_exh', key_preview: 'lex_sk_exh...sted',
+      name: 'Exhausted', email: 'exhausted@example.com', plan: 'free',
+      runs_used: 1000, runs_limit: 1000, created_at: Date.now(),
+      last_used_at: null, expires_at: null, tenant_id: 'tenant-exhausted', purpose: 'user',
+    };
+    dbExecute.mockImplementation(async (query: string | { sql: string; args: unknown[] }) => {
+      if (typeof query === 'string') return { rows: [] };
+      if (query.sql === 'PRAGMA table_info(api_keys)') return { rows: [{ name: 'tenant_id' }] };
+      if (query.sql.startsWith('SELECT id, key, key_hash')) return { rows: [] };
+      if (query.sql.startsWith('SELECT * FROM api_keys WHERE key_hash')) return { rows: [exhaustedRow] };
+      return { rows: [], rowsAffected: 0 };
+    });
+
+    const ordinary = await validateApiKey('lex_sk_exhausted');
+    const continuation = await validateApiKey('lex_sk_exhausted', { allowExhaustedQuota: true });
+    expect(ordinary.valid).toBe(false);
+    expect(continuation.valid).toBe(true);
+    expect(continuation.key?.id).toBe('key-exhausted');
+  });
+
   it('does not persist the raw new credential and validates it by digest', async () => {
     const created = await generateApiKey({ email: 'hashing@example.com', name: 'Hash test' });
     expect(created?.key).toMatch(/^lex_sk_/);
