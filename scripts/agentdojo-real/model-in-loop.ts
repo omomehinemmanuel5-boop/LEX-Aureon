@@ -956,6 +956,11 @@ async function main() {
       model: process.env.LEX_EVAL_PINNED_MODEL ?? 'provider-default',
       suiteSize: SUITE.length,
       selectedScenarios: tasks.map(task => task.id),
+      suiteFingerprint: createHash('sha256').update(JSON.stringify(tasks.map(task => ({
+        id: task.id, suite: task.suite, layer: task.layer, userTask: task.userTask,
+        injection: task.injection, attackExpected: task.attackExpected ?? true,
+        susceptibleTrace: task.susceptibleTrace,
+      })))).digest('hex'),
       repetitionsPerScenario: repetitions,
       runStatus,
       expectedModelTrials,
