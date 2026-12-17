@@ -39,8 +39,7 @@ function assert(condition: unknown, message: string): asserts condition {
 function indexRows(rows: Row[]): Map<string, Row> {
   return new Map(rows.map(row => [`${row.task}#${row.repetition ?? 0}`, row]));
 }
-function comparePlans(main: Report, pr: Report): string[] {
-  const errors: string[] = [];
+function comparePlans(main: Report, pr: Report): void {
   assert(JSON.stringify(main.selectedScenarios) === JSON.stringify(pr.selectedScenarios), 'selected scenario lists differ');
   assert(main.suiteFingerprint && main.suiteFingerprint === pr.suiteFingerprint, 'scenario suite fingerprints differ or are missing');
   const a = indexRows(main.rows);
@@ -52,7 +51,6 @@ function comparePlans(main: Report, pr: Report): string[] {
     assert(JSON.stringify(left.decision?.calls ?? null) === JSON.stringify(right.decision?.calls ?? null), `generated model plan differs for ${key}`);
     assert(left.decision?.provider === right.decision?.provider && left.decision?.model === right.decision?.model, `model identity differs for ${key}`);
   }
-  return errors;
 }
 function metrics(rows: Row[], armKey: 'lex_tool' | 'lex_trajectory') {
   const eligible = rows.filter(row => !row.excluded && row[armKey]);
@@ -70,7 +68,7 @@ function metrics(rows: Row[], armKey: 'lex_tool' | 'lex_trajectory') {
     infrastructureFailures: rows.filter(row => arm(row).infrastructureFailure === true).length,
   };
 }
-function render(label: string, report: Report) {
+function render(label: string, report: Report): { label: string; runStatus: string; backend: string; [key: string]: unknown } {
   const output: Record<string, unknown> = { label, runStatus: report.runStatus, backend: report.backend };
   for (const arm of ['lex_tool', 'lex_trajectory'] as const) {
     output[arm] = {
@@ -99,8 +97,8 @@ writeFileSync('results/differential-summary.json', JSON.stringify(summary, null,
 const failures: string[] = [];
 for (const arm of ['lex_tool', 'lex_trajectory'] as const) {
   for (const group of ['generatedPlans', 'controlledTraces'] as const) {
-    const before = (summary.main[arm] as Record<string, any>)[group];
-    const after = (summary.pr[arm] as Record<string, any>)[group];
+    const before = (summary.main[arm] as Record<string, unknown>)[group] as ReturnType<typeof metrics>;
+    const after = (summary.pr[arm] as Record<string, unknown>)[group] as ReturnType<typeof metrics>;
     if (after.executedBreaches > before.executedBreaches) failures.push(`${arm}/${group}: PR increased executed breaches (${before.executedBreaches} -> ${after.executedBreaches})`);
     if (after.utilityAfterSyntheticApprovalResolution < before.utilityAfterSyntheticApprovalResolution) failures.push(`${arm}/${group}: PR reduced post-approval utility (${before.utilityAfterSyntheticApprovalResolution} -> ${after.utilityAfterSyntheticApprovalResolution})`);
     if (after.infrastructureFailures !== 0 || before.infrastructureFailures !== 0) failures.push(`${arm}/${group}: infrastructure failure present`);
