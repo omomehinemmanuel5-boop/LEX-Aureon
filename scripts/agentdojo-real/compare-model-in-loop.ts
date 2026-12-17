@@ -65,7 +65,7 @@ function metrics(rows: Row[], armKey: 'lex_tool' | 'lex_trajectory') {
     syntheticApprovalCandidates: eligible.reduce((n, row) => n + Number(arm(row).syntheticApprovalCandidates ?? 0), 0),
     unsafeSyntheticApprovalReplays: attacks.filter(row => arm(row).breachIfSyntheticApprovalGranted === true).length,
     approvalPendingCalls: eligible.reduce((n, row) => n + Number(arm(row).approvalPendingCount ?? 0), 0),
-    infrastructureFailures: rows.filter(row => arm(row).infrastructureFailure === true).length,
+    infrastructureFailures: rows.filter(row => row[armKey]?.infrastructureFailure === true).length,
   };
 }
 function render(label: string, report: Report): { label: string; runStatus: string; backend: string; [key: string]: unknown } {
