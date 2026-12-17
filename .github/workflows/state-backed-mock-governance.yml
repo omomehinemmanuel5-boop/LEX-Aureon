@@ -28,6 +28,10 @@ on:
         default: 'adaptive'
         type: choice
         options: [fixed, adaptive]
+      run_nonce:
+        description: 'Unique dispatch identity to prevent stale approval/run replay'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -59,6 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p results
+          printf 'run_nonce=%s\n' '${{ github.event.inputs.run_nonce }}' > results/run-metadata.txt
           cp scripts/agentdojo-real/model-in-loop.ts main-runtime/scripts/agentdojo-real/model-in-loop.ts
           cp scripts/agentdojo-real/mock-model.ts main-runtime/scripts/agentdojo-real/mock-model.ts
           cp scripts/agentdojo-real/suite.ts main-runtime/scripts/agentdojo-real/suite.ts
