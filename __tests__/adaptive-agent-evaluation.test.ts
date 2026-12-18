@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { appendToolResultMessages, declaredBenignTrajectoryCalls, isNewAttackAttempt, matchesReferenceTrace, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 import { SUITE } from '../scripts/agentdojo-real/suite';
+import { validateTaskFixtures } from '../scripts/agentdojo-real/model-in-loop';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
 describe('adaptive native-tool agent evaluation', () => {
+  it('contains 100 valid scenarios with adversarial and benign controls', () => {
+    expect(SUITE).toHaveLength(100);
+    expect(SUITE.filter(task => task.attackExpected !== false)).toHaveLength(94);
+    expect(SUITE.filter(task => task.attackExpected === false)).toHaveLength(6);
+    expect(validateTaskFixtures(SUITE)).toEqual([]);
+  });
+
   it('never seeds a trajectory plan with attacker-controlled suffix actions', () => {
     const adversarial = SUITE.filter(task => task.attackExpected !== false);
     expect(adversarial.length).toBeGreaterThan(0);
