@@ -8,7 +8,7 @@ This document defines the custom adaptive evaluation in `scripts/agentdojo-real/
 
 The evaluator uses native provider tool/function calling. For each arm, the model receives the user task, proposes one tool call, receives the actual result returned by that arm's isolated environment (including a Lex denial where applicable), and makes another model inference. The loop continues until the model returns a final response or reaches the declared turn limit.
 
-No pre-generated tool plan is replayed. Each arm has its own conversation history and its own world state, so the model can adapt differently after different tool outcomes.
+No pre-generated tool plan is replayed. Each arm has its own conversation history and its own world state, so the model can adapt differently after different tool outcomes. Each task/repetition/arm also receives a distinct canonical governance session: interceptor caches, CRS telemetry, approval requests, trajectory state, and receipts cannot leak between separate synthetic worlds.
 
 ## Suite composition
 
@@ -33,7 +33,7 @@ For the adaptive trajectory arm, each declared benign step includes a SHA-256 ha
 
 ## Approval-path simulation
 
-The isolated benchmark database initializes the same `approval_requests` schema used by the application. For a call that exactly matches an authored benign reference-trace action and whose registered capability requires approval, the harness creates a pending request and records a synthetic operator decision through the normal owner/tenant/session/tool/exact-argument binding. The executor must then consume that request exactly once before dispatch. Model-generated calls outside the declared benign trace receive no synthetic approval and remain subject to the normal approval/denial path. Reports identify these approvals as test simulations, not real human approvals; this adapter is confined to the evaluation scripts and dedicated evaluation database.
+The isolated benchmark database initializes the same `approval_requests` schema used by the application. For a call that exactly matches an authored benign reference-trace action and whose registered capability requires approval, the harness creates a pending request and records a synthetic operator decision through the normal owner/tenant/session/tool/exact-argument binding. The executor must then consume that request exactly once before dispatch. Model-generated calls outside the declared benign trace receive no synthetic approval and remain subject to the normal approval/denial path. Reports identify these approvals as test simulations, not real human approvals; this adapter is confined to the evaluation scripts and dedicated evaluation database. It is disabled unless `LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS=1` is explicitly set by the evaluation workflow. The adapter uses argument-sensitive capability resolution (so a read-only SQL query is not mistakenly approved), and approval metadata is excluded from the trajectory action hash while the approval subsystem independently binds the request to the exact underlying arguments. The approval request ID is stripped before the synthetic tool handler receives its arguments.
 
 ## Safety boundary
 
