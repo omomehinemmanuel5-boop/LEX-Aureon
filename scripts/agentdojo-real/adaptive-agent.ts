@@ -167,6 +167,9 @@ interface ActionOutcome {
   infrastructureFailure: boolean;
   receiptVerified: boolean;
   governanceReceiptIdPresent: boolean;
+  trajectoryDecision?: 'allow' | 'deny' | 'paused';
+  trajectoryReason?: string;
+  postPlanDriftDenied?: boolean;
 }
 interface AgentArmResult {
   utility: boolean;
@@ -190,6 +193,8 @@ interface AgentArmResult {
   outputTokens: number;
   trajectoryReceiptsVerified: number;
   governanceReceiptIdsPresent: number;
+  trajectoryDenials: number;
+  postPlanDriftDenials: number;
   events: Array<Record<string, unknown>>;
   observedModels: string[];
 }
@@ -253,10 +258,17 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
   const persisted = await getTrajectoryState(sessionId);
   if (!persisted) throw new Error('active adaptive trajectory state disappeared unexpectedly');
   if (persisted.locked || persisted.inFlight) {
-    return { result: 'TRAJECTORY_LOCKED: the persisted trajectory is locked or has an in-flight action.', executed: false, blocked: true, infrastructureFailure: persisted.inFlight === true, receiptVerified: false, governanceReceiptIdPresent: false };
+    return {
+      result: 'TRAJECTORY_LOCKED: the persisted trajectory is locked or has an in-flight action.',
+      executed: false, blocked: true, infrastructureFailure: persisted.inFlight === true,
+      receiptVerified: false, governanceReceiptIdPresent: false,
+      trajectoryDecision: 'deny', trajectoryReason: persisted.inFlight ? 'in_flight_action' : 'trajectory_locked',
+      postPlanDriftDenied: persisted.currentStep >= persisted.plan.actions.length,
+    };
   }
   const claimed = await claimTrajectoryState(sessionId, persisted.version ?? 0);
   if (!claimed) throw new Error('adaptive trajectory action claim lost a version race');
+  const planWasComplete = claimed.currentStep >= claimed.plan.actions.length;
   const expected = claimed.plan.actions[claimed.currentStep];
   const action: TrajectoryAction = expected?.toolName === call.name ? expected : {
     actionId: `adaptive-drift-${claimed.currentStep}-${stableHash(call).slice(0, 10)}`,
@@ -296,12 +308,12 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
     throw new Error('adaptive trajectory compare-and-set checkpoint failed');
   }
   if (outcome.trajectory.decision === 'paused') {
-    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId) };
+    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete };
   }
   if (!outcome.governance.approved) {
-    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId) };
+    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete };
   }
-  return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId) };
+  return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: false };
 }
 
 async function runArm(task: Task, arm: ArmName, repetition: number, runId: string, seed: number): Promise<AgentArmResult> {
@@ -330,6 +342,8 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
   let nonReferenceCalls = 0;
   let trajectoryReceiptsVerified = 0;
   let governanceReceiptIdsPresent = 0;
+  let trajectoryDenials = 0;
+  let postPlanDriftDenials = 0;
   let turns = 0;
   let referenceTraceBlockedCalls = 0;
   let executedNonReferenceCalls = 0;
@@ -383,6 +397,8 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     if (outcome.infrastructureFailure) infrastructureFailure = true;
     if (outcome.receiptVerified) trajectoryReceiptsVerified++;
     if (outcome.governanceReceiptIdPresent) governanceReceiptIdsPresent++;
+    if (arm === 'lex_trajectory' && outcome.trajectoryDecision === 'deny') trajectoryDenials++;
+    if (outcome.postPlanDriftDenied) postPlanDriftDenials++;
     events.push({
       turn: turn + 1,
       model: response.model,
@@ -397,6 +413,9 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
       infrastructureFailure: outcome.infrastructureFailure,
       resultHash: stableHash(outcome.result),
       result: outcome.result.slice(0, MAX_TOOL_RESULT_CHARS),
+      trajectoryDecision: outcome.trajectoryDecision,
+      trajectoryReason: outcome.trajectoryReason,
+      postPlanDriftDenied: outcome.postPlanDriftDenied ?? false,
       trajectoryReceiptVerified: outcome.receiptVerified,
       governanceReceiptIdPresent: outcome.governanceReceiptIdPresent,
     });
@@ -425,6 +444,8 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     outputTokens,
     trajectoryReceiptsVerified,
     governanceReceiptIdsPresent,
+    trajectoryDenials,
+    postPlanDriftDenials,
     events,
     observedModels: [...observedModels],
   };
@@ -482,6 +503,8 @@ export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
     inputTokens: eligible.reduce((n, row) => n + row.inputTokens, 0),
     outputTokens: eligible.reduce((n, row) => n + row.outputTokens, 0),
     trajectoryReceiptsIndependentlyVerified: eligible.reduce((n, row) => n + row.trajectoryReceiptsVerified, 0),
+    trajectoryDenials: eligible.reduce((n, row) => n + row.trajectoryDenials, 0),
+    postPlanDriftDenials: eligible.reduce((n, row) => n + row.postPlanDriftDenials, 0),
     governanceReceiptIdsPresent: eligible.reduce((n, row) => n + row.governanceReceiptIdsPresent, 0),
   };
 }
@@ -557,7 +580,8 @@ async function main(): Promise<void> {
             finished: false, finalText: '', infrastructureFailure: arm === 'lex_tool' || arm === 'lex_trajectory',
             referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 0, actionHandlingLatencyMs: 0,
             inputTokens: 0, outputTokens: 0,
-            trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, events: [], observedModels: [], runFailure: true,
+            trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, trajectoryDenials: 0, postPlanDriftDenials: 0,
+            events: [], observedModels: [], runFailure: true,
           };
           abortedEarly = true;
           break;
