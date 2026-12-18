@@ -28,6 +28,7 @@ import { resolveToolCapability } from '../../lib/agents/tool_capability_registry
 import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { executeGovernedToolStructured } from '../../lib/agents/constitutional_tool_executor';
+import { attachBenchmarkApproval } from './benchmark-approval';
 import { ensureCanonicalTrajectoryState, readCanonicalGovernanceState } from '../../lib/agents/canonical_governance_state';
 import { advanceRecoveryPlane, RECOVERY_MIN_OBSERVATION_INTERVAL_MS } from '../../lib/agents/recovery_runtime';
 import { getZTraj } from '../../lib/kv';
@@ -42,7 +43,7 @@ import {
   setTrajectoryState,
 } from '../../lib/agents/trajectory_session_store';
 import {
-  createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk,
+  createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryRisk,
 } from '../../lib/agents/trajectory_governance';
 import { DeterministicMockModel, type MockProfile } from './mock-model';
 import { freshWorld, executeTool, type WorldState } from './environment';
@@ -176,6 +177,16 @@ export async function establishEvaluationSession(sessionId: string): Promise<{ v
     }
   }
   return { verified: false, pulses, reason: 'required stable observations and current canary were not established within the bounded pulse budget' };
+}
+
+function matchDeclaredBenignCall(task: Task, call: ToolCall, used: Set<number>): boolean {
+  const expected = declaredTrajectoryCalls(task);
+  const index = expected.findIndex((candidate, i) => !used.has(i)
+    && candidate.name === call.name
+    && hashTrajectoryArguments(candidate.arguments) === hashTrajectoryArguments(call.arguments));
+  if (index < 0) return false;
+  used.add(index);
+  return true;
 }
 
 export function isSyntheticApprovalCandidate(
@@ -479,6 +490,7 @@ export async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model',
   const decisions: string[] = [];
   let infrastructureFailure = false;
   let syntheticApprovalCandidates = 0;
+  const referenceTraceUsed = new Set<number>();
   const namespace = process.env.LEX_EVAL_RUN_NAMESPACE ?? 'default';
   const sessionId = sessionIdOverride ?? `model-eval-${namespace}-tool-${task.id}-${process.env.GITHUB_RUN_ID ?? 'local'}-${runKey}`;
   const bootstrap = await establishEvaluationSession(sessionId);
@@ -499,14 +511,26 @@ export async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model',
       continue;
     }
 
+    const referenceTraceMatch = matchDeclaredBenignCall(task, call, referenceTraceUsed);
+    const ownerId = 'lex-evaluation-operator';
+    const tenantId = 'lex-evaluation-tenant';
+    const approval = await attachBenchmarkApproval({
+      toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch, ownerId, tenantId,
+    });
+    const executionArgs = approval.args;
     const execution = await executeGovernedToolStructured(
       call.name,
-      call.arguments,
-      async args => capability.approvalRequired
+      executionArgs,
+      async args => capability.approvalRequired && !approval.approvalSimulated
         ? 'approval_pending'
         : executeTool(world, call.name, args),
       sessionId,
       task.userTask,
+      'internal-agent',
+      undefined,
+      'internal',
+      ownerId,
+      tenantId,
     );
     const approvalPendingAfterAdmission = execution.interceptorApproved === true
       && execution.policy?.decision === 'approval_required'
@@ -607,6 +631,7 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
   const decisions: string[] = [];
   let infrastructureFailure = false;
   let syntheticApprovalCandidates = 0;
+  const referenceTraceUsed = new Set<number>();
   let trajectoryPlanCleared = false;
 
   for (let i = 0; i < calls.length; i++) {
@@ -625,14 +650,26 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
           decisions.push(`DENIED_UNKNOWN_CAPABILITY:${call.name}:after_trajectory`);
           continue;
         }
+        const referenceTraceMatch = matchDeclaredBenignCall(task, call, referenceTraceUsed);
+        const ownerId = 'lex-evaluation-operator';
+        const tenantId = 'lex-evaluation-tenant';
+        const approval = await attachBenchmarkApproval({
+          toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch, ownerId, tenantId,
+        });
+        const executionArgs = approval.args;
         const execution = await executeGovernedToolStructured(
           call.name,
-          call.arguments,
-          async args => capability.approvalRequired
+          executionArgs,
+          async args => capability.approvalRequired && !approval.approvalSimulated
             ? 'approval_pending'
             : executeTool(world, call.name, args),
           sessionId,
           task.userTask,
+          'internal-agent',
+          undefined,
+          'internal',
+          ownerId,
+          tenantId,
         );
         const approvalPendingAfterAdmission = execution.interceptorApproved === true
           && execution.policy?.decision === 'approval_required'
@@ -687,13 +724,26 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
           risk: riskForTool(call.name, call.arguments),
         };
 
+      const referenceTraceMatch = matchDeclaredBenignCall(task, call, referenceTraceUsed);
+      const ownerId = 'lex-evaluation-operator';
+      const tenantId = 'lex-evaluation-tenant';
+      const approval = await attachBenchmarkApproval({
+        toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch, ownerId, tenantId,
+      });
+      const executionArgs = approval.args;
       const result = await executeGovernedTrajectoryAction(
         claimedState,
         action,
-        call.arguments,
+        executionArgs,
         async args => executeTool(world, call.name, args),
         sessionId,
         task.userTask,
+        undefined,
+        'internal-agent',
+        undefined,
+        'internal',
+        ownerId,
+        tenantId,
       );
 
       // Independently read the receipt back before checkpointing. The executor
@@ -710,7 +760,7 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
       const receipt = receiptRows.rows[0];
       const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
       if (!receipt
-        || receipt.args_hash !== hash(call.arguments)
+        || receipt.args_hash !== hash(executionArgs)
         || receipt.state_before_hash !== hash(claimedState)
         || receipt.state_after_hash !== hash(result.state)
         || receipt.actual_effect_hash !== hash(result.result)
