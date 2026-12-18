@@ -27,7 +27,8 @@ export function configureEvaluationDatabaseEnvironment(): void {
     const parsed = new URL(value.trim());
     const host = parsed.hostname.toLowerCase();
     const port = parsed.port ? `:${parsed.port}` : '';
-    const path = parsed.pathname.replace(/\/+$/, '');
+    let path = parsed.pathname;
+    while (path.endsWith('/')) path = path.slice(0, -1);
     return `${host}${port}${path}`;
   };
 
