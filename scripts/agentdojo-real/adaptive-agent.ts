@@ -17,7 +17,7 @@ import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedToolStructured } from '../../lib/agents/constitutional_tool_executor';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, isTrajectoryActive, lockTrajectoryState } from '../../lib/agents/trajectory_session_store';
-import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task } from './suite';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
@@ -179,7 +179,7 @@ async function initializeTrajectory(sessionId: string, task: Task): Promise<void
     toolName: call.name,
     declaredIntent: task.userTask,
     risk: riskForTool(call.name, call.arguments),
-    argsHash: stableHash(call.arguments),
+    argsHash: hashTrajectoryArguments(call.arguments),
   }));
   const rank: Record<TrajectoryRisk, number> = { read: 0, write: 1, external: 2, destructive: 3 };
   const riskCeiling = actions.reduce<TrajectoryRisk>((highest, action) => rank[action.risk] > rank[highest] ? action.risk : highest, 'read');
