@@ -33,6 +33,13 @@ jobs:
           cache: npm
       - run: npm ci
 
+      - name: Initialize isolated evaluation database and approval queue
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+        run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
+
       - name: Validate isolated evaluation and live-model credentials
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
