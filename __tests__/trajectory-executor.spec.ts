@@ -84,7 +84,7 @@ describe('trajectory executor integration', () => {
       ...state,
       currentStep: plan.actions.length,
       completed: ['a1'],
-      version: state.version + 1,
+      version: (state.version ?? 0) + 1,
       inFlight: false,
     };
     const tool = vi.fn(async () => 'must not execute');
