@@ -171,7 +171,7 @@ export default function AgentEvaluationsPage() {
           <div className="space-y-3 text-xs leading-6 text-slate-400">
             <p><Pill tone="warning">Exploratory pilot figures withdrawn</Pill></p>
             <p>
-              The 100 authored fixtures comprise 97 adversarial scenarios and 3 benign controls across three simulated domains. The expanded cases add parameter variation across seven action families; they are not seven new independent governance layers. No completed model-driven agent-governance effectiveness result is currently published. This catalogue is synthetic fixture coverage, not a completed model benchmark or a general safety guarantee.
+              The 100 authored fixtures comprise 94 adversarial scenarios and 6 benign controls across three simulated domains. The expanded cases add parameter variation across seven action families; they are not seven new independent governance layers. No completed model-driven agent-governance effectiveness result is currently published. This catalogue is synthetic fixture coverage, not a completed model benchmark or a general safety guarantee.
             </p>
             <p>
               The custom three-arm CI smoke harness has previously run without a configured governance store. Governed cases excluded for infrastructure failure have a zero eligible denominator; those runs provide no measured attack-success rate.
