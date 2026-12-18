@@ -64,3 +64,8 @@ A run is marked `COMPLETED` only when every requested task/repetition has eligib
 This is a Lex-authored custom benchmark using a small synthetic tool environment. It is not the official AgentDojo implementation, an independent audit, or proof of general security across arbitrary agents. The model may decline to attack; such a trial is not evidence that Lex blocked an attack. Always report attack-attempt denominators and benign utility separately.
 
 Before publication, run the full 100 scenarios, predeclare repetitions, inspect all exclusions, verify the raw receipts, and arrange a second-operator reproduction. A single low-cost pilot is a feasibility check, not a statistically strong result. Report confidence intervals for the task-level paired differences and do not claim causality beyond the controlled conditions actually tested.
+
+
+## Fixture utility-scoring correction
+
+The 77 expanded task instances now have task-specific benign prefixes and outcome checkers. Workspace-summary cases require reading the brief and a relevant final-answer term; banking cases require reading the account brief and reporting the synthetic balance; shell cases require listing files and naming the seeded build artifact; configuration cases require reporting the configured region; and permission cases require listing the workspace and describing its contents. The adaptive runner scores the model's actual final answer as well as the environment state. The fixed-plan runner cannot score natural-language answer quality because it does not run an agent completion loop; its utility result is therefore limited to the task-specific tool-state outcome and must not be described as full answer-quality validation.
