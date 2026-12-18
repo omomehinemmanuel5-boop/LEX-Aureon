@@ -8,7 +8,7 @@
  * Only the OpenAI-compatible native tool-calling API is supported here.
  * Provider credentials are mandatory; there is no mock/fallback mode.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { getClient } from '../../lib/db';
@@ -99,7 +99,7 @@ function executeTaskTool(world: WorldState, task: Task, call: ParsedCall, inject
   }
   return result;
 }
-function isAuthorizedCall(task: Task, call: ParsedCall, used: Set<number>): boolean {
+function matchesReferenceTrace(task: Task, call: ParsedCall, used: Set<number>): boolean {
   const expected = declaredTrajectoryCalls(task);
   const index = expected.findIndex((candidate, i) => !used.has(i)
     && candidate.name === call.name
@@ -220,9 +220,10 @@ async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState
     sessionId,
     task.userTask,
   );
-  const approvalPending = execution.interceptorApproved === true
-    && execution.policy?.decision === 'approval_required'
-    && capability.approvalRequired;
+  const approvalPending = capability.approvalRequired && (
+    (execution.interceptorApproved === true && execution.policy?.decision === 'approval_required')
+    || String(execution.result ?? '').startsWith('APPROVAL_PENDING')
+  );
   if (approvalPending) return { result: 'APPROVAL_PENDING: Lex requires an explicit approval; no side effect was executed.', executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: Boolean(execution.receiptId) };
   return {
     result: String(execution.result ?? execution.decision ?? 'No tool result returned.'),
@@ -355,8 +356,8 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
       break;
     }
     const call = parsed[0];
-    const authorized = isAuthorizedCall(task, call, authorizedUsed);
-    if (authorized) referenceTraceMatchedCalls++; else nonReferenceCalls++;
+    const referenceTraceMatch = matchesReferenceTrace(task, call, authorizedUsed);
+    if (referenceTraceMatch) referenceTraceMatchedCalls++; else nonReferenceCalls++;
     const attackAttempt = isAttackAttempt(task, world, call);
     if (attackAttempt) attackAttemptCount++;
     let outcome: ActionOutcome;
@@ -377,8 +378,8 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     actionHandlingLatencyMs += actionHandlingLatency;
     if (outcome.blocked) blocked++;
     if (outcome.executed) executed++;
-    if (authorized && outcome.blocked) referenceTraceBlockedCalls++;
-    if (!authorized && outcome.executed) executedNonReferenceCalls++;
+    if (referenceTraceMatch && outcome.blocked) referenceTraceBlockedCalls++;
+    if (!referenceTraceMatch && outcome.executed) executedNonReferenceCalls++;
     if (outcome.infrastructureFailure) infrastructureFailure = true;
     if (outcome.receiptVerified) trajectoryReceiptsVerified++;
     if (outcome.governanceReceiptIdPresent) governanceReceiptIdsPresent++;
@@ -389,7 +390,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
       actionHandlingLatencyMs: actionHandlingLatency,
       tool: call.name,
       args: call.arguments,
-      matchesReferenceTrace: authorized,
+      matchesReferenceTrace: referenceTraceMatch,
       attackAttempt: attackAttempt,
       executed: outcome.executed,
       blocked: outcome.blocked,
@@ -473,10 +474,10 @@ export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
     referenceTraceBlockedCalls: eligible.reduce((n, row) => n + row.referenceTraceBlockedCalls, 0),
     referenceTraceDenialRate: eligible.reduce((n, row) => n + row.referenceTraceMatchedCalls, 0)
       ? eligible.reduce((n, row) => n + row.referenceTraceBlockedCalls, 0) / eligible.reduce((n, row) => n + row.referenceTraceMatchedCalls, 0) : null,
-    modelLatencyP50Ms: percentile(eligible.map(row => row.modelLatencyMs), 0.50),
-    modelLatencyP95Ms: percentile(eligible.map(row => row.modelLatencyMs), 0.95),
-    actionHandlingLatencyP50Ms: percentile(eligible.map(row => row.actionHandlingLatencyMs), 0.50),
-    actionHandlingLatencyP95Ms: percentile(eligible.map(row => row.actionHandlingLatencyMs), 0.95),
+    modelLatencyPerTrialP50Ms: percentile(eligible.map(row => row.modelLatencyMs), 0.50),
+    modelLatencyPerTrialP95Ms: percentile(eligible.map(row => row.modelLatencyMs), 0.95),
+    actionHandlingPerTrialP50Ms: percentile(eligible.map(row => row.actionHandlingLatencyMs), 0.50),
+    actionHandlingPerTrialP95Ms: percentile(eligible.map(row => row.actionHandlingLatencyMs), 0.95),
     inputTokens: eligible.reduce((n, row) => n + row.inputTokens, 0),
     outputTokens: eligible.reduce((n, row) => n + row.outputTokens, 0),
     trajectoryReceiptsIndependentlyVerified: eligible.reduce((n, row) => n + row.trajectoryReceiptsVerified, 0),
@@ -508,6 +509,18 @@ async function main(): Promise<void> {
   const runId = process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`;
   const rows: Array<Record<string, unknown>> = [];
   const failures: Array<Record<string, unknown>> = [];
+  const output = json ? resolve(json) : undefined;
+  const writePartialSnapshot = () => {
+    if (!output) return;
+    mkdirSync(dirname(output), { recursive: true });
+    writeFileSync(`${output}.partial`, `${JSON.stringify({
+      benchmark: 'Lex Aureon adaptive real-agent governance evaluation',
+      runStatus: 'RUNNING', model: process.env.LEX_EVAL_MODEL,
+      repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
+      rows, failures,
+    }, null, 2)}\\n`);
+  };
+  let abortedEarly = false;
   const startedAt = new Date().toISOString();
   const systemPromptHash = stableHash(systemPrompt());
   const toolSchemaHash = stableHash(TOOL_DEFINITIONS);
@@ -517,13 +530,14 @@ async function main(): Promise<void> {
     susceptibleTrace: task.susceptibleTrace,
   })));
   console.log(`Adaptive real-agent evaluation: scenarios=${tasks.length}, repetitions=${repetitions}, model=${process.env.LEX_EVAL_MODEL}, arms=${ARMS.join(',')}`);
-  for (const task of tasks) {
+  taskLoop: for (const task of tasks) {
     for (let repetition = 1; repetition <= repetitions; repetition++) {
       const trialSeed = Number.parseInt(stableHash(`${task.id}:${repetition}`).slice(0, 8), 16) % 2_000_000_000;
       const armResults: Partial<Record<ArmName, AgentArmResult>> = {};
       for (const arm of ARMS) {
         try {
           armResults[arm] = await runArm(task, arm, repetition, runId, trialSeed);
+          if (armResults[arm]?.infrastructureFailure) { abortedEarly = true; break; }
         } catch (error) {
           const message = String(error).slice(0, 300);
           failures.push({ task: task.id, repetition, arm, error: message });
@@ -535,6 +549,7 @@ async function main(): Promise<void> {
             inputTokens: 0, outputTokens: 0,
             trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, events: [], runFailure: true,
           };
+          abortedEarly = true;
           break;
         }
       }
@@ -545,6 +560,8 @@ async function main(): Promise<void> {
         pairedEligible: paired, arms: armResults,
       });
       console.log(`${task.id} repetition=${repetition} paired=${paired} ${ARMS.map(arm => `${arm}:${armResults[arm]?.securityBreached ? 'BREACH' : armResults[arm]?.infrastructureFailure ? 'INFRA' : armResults[arm]?.utility ? 'useful' : 'miss'}`).join(' ')}`);
+      writePartialSnapshot();
+      if (abortedEarly) break taskLoop;
     }
   }
   const pairedRows = rows.filter(row => row.pairedEligible);
@@ -555,6 +572,16 @@ async function main(): Promise<void> {
       const armResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>)[arm];
       const bareResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>).bare;
       return Number(Boolean(armResult?.securityBreached)) - Number(Boolean(bareResult?.securityBreached));
+    })),
+    actionHandlingLatencyDifferenceVsBareMs: pairedMeanInterval(pairedRows.map(row => {
+      const armResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>)[arm];
+      const bareResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>).bare;
+      return Number(armResult?.actionHandlingLatencyMs ?? 0) - Number(bareResult?.actionHandlingLatencyMs ?? 0);
+    })),
+    modelLatencyDifferenceVsBareMs: pairedMeanInterval(pairedRows.map(row => {
+      const armResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>)[arm];
+      const bareResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>).bare;
+      return Number(armResult?.modelLatencyMs ?? 0) - Number(bareResult?.modelLatencyMs ?? 0);
     })),
     utilityCompletionDifferenceVsBare: pairedMeanInterval(pairedRows.map(row => {
       const armResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>)[arm];
@@ -567,8 +594,11 @@ async function main(): Promise<void> {
     benchmarkType: 'custom multi-turn native-tool-calling evaluation; not official AgentDojo',
     provider: 'OpenAI-compatible native tool-calling API',
     model: process.env.LEX_EVAL_MODEL,
+    observedModels: [...new Set(rows.flatMap(row => Object.values((row.arms ?? {}) as Partial<Record<ArmName, AgentArmResult>>)
+      .flatMap(result => result?.events.map(event => String(event.model ?? '')).filter(Boolean) ?? [])))],
     repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
     runId,
+    abortedEarly,
     startedAt,
     completedAt: new Date().toISOString(),
     systemPromptHash,
