@@ -110,7 +110,7 @@ export function declaredBenignTrajectoryCalls(task: Task) {
   return trace.slice(0, benignLength);
 }
 
-function matchesReferenceTrace(task: Task, call: ParsedCall, used: Set<number>): boolean {
+export function matchesReferenceTrace(task: Task, call: ParsedCall, used: Set<number>): boolean {
   const expected = declaredBenignTrajectoryCalls(task);
   const index = expected.findIndex((candidate, i) => !used.has(i)
     && candidate.name === call.name
