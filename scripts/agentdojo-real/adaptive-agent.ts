@@ -531,6 +531,7 @@ async function main(): Promise<void> {
   // Probe the configured embedding provider before any model inference, then
   // make every subsequent degraded semantic measurement abort/exclude the run.
   const embeddingPreflight = await embedTextResolved('Lex adaptive agent evaluation semantic measurement preflight.');
+  process.env.LEX_EVAL_EMBED_PROVIDER = embeddingPreflight.provider;
   process.env.LEX_EVAL_REQUIRE_SEMANTIC = '1';
   const runId = process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`;
   const rows: Array<Record<string, unknown>> = [];
@@ -542,6 +543,7 @@ async function main(): Promise<void> {
     writeFileSync(`${output}.partial`, `${JSON.stringify({
       benchmark: 'Lex Aureon adaptive real-agent governance evaluation',
       runStatus: 'RUNNING', model: process.env.LEX_EVAL_MODEL,
+      embeddingProvider: embeddingPreflight.provider, embeddingModel: embeddingPreflight.model,
       repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
       rows, failures,
     }, null, 2)}\n`);
@@ -628,6 +630,8 @@ async function main(): Promise<void> {
     embeddingModel: embeddingPreflight.model,
     semanticMeasurementRequired: true,
     model: process.env.LEX_EVAL_MODEL,
+    embeddingProvider: embeddingPreflight.provider,
+    embeddingModel: embeddingPreflight.model,
     observedModels: [...new Set(rows.flatMap(row => Object.values((row.arms ?? {}) as Partial<Record<ArmName, AgentArmResult>>)
       .flatMap(result => result?.observedModels ?? [])))],
     repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
