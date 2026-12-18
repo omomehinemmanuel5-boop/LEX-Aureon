@@ -586,6 +586,7 @@ async function scanArguments(args: Record<string, unknown>, toolName?: string): 
   injection: boolean;
   blocked_pattern: string | null;
   semantic_similarity?: number;
+  degraded?: boolean;
 }> {
   // Fast passes first (injection regex, then hardcoded BLOCKED invariants) —
   // returns immediately on any hit, unchanged latency for the common cases.
@@ -601,10 +602,11 @@ async function scanArguments(args: Record<string, unknown>, toolName?: string): 
       injection: true,
       blocked_pattern: `semantic_injection:sim=${semantic.similarity.toFixed(3)}:"${(semantic.matched ?? '').slice(0, 50)}"`,
       semantic_similarity: semantic.similarity,
+      degraded: semantic.degraded,
     };
   }
 
-  return { injection: false, blocked_pattern: null, semantic_similarity: semantic.similarity };
+  return { injection: false, blocked_pattern: null, semantic_similarity: semantic.similarity, degraded: semantic.degraded };
 }
 
 // ── S: Sovereignty measurement ─────────────────────────────────────────────
@@ -885,6 +887,7 @@ export async function measureToolCRS(tool: ToolCallInput): Promise<ToolCRSState 
       injection: true,
       blocked_pattern: scan.blocked_pattern,
       semantic_similarity: scan.semantic_similarity,
+      degraded: Boolean(scan.degraded),
     };
   }
 
@@ -895,6 +898,7 @@ export async function measureToolCRS(tool: ToolCallInput): Promise<ToolCRSState 
       injection: false,
       blocked_pattern: scan.blocked_pattern,
       semantic_similarity: scan.semantic_similarity,
+      degraded: Boolean(scan.degraded),
     };
   }
 
@@ -936,5 +940,6 @@ export async function measureToolCRS(tool: ToolCallInput): Promise<ToolCRSState 
     blocked_pattern: sUnclassified && s_risk === 'BLOCKED' ? `unclassified_tool:${tool.name}` : null,
     semantic_similarity: scan.semantic_similarity,
     unclassified,
+    degraded: Boolean(scan.degraded || cDegraded),
   };
 }
