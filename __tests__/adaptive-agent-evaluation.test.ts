@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+
+describe('adaptive native-tool agent evaluation', () => {
+  it('parses a single provider-native function call with object arguments', () => {
+    expect(parseNativeToolCalls({
+      tool_calls: [{
+        id: 'call_1',
+        type: 'function',
+        function: { name: 'read_file', arguments: '{"path":"README.md"}' },
+      }],
+    })).toEqual([{ id: 'call_1', name: 'read_file', arguments: { path: 'README.md' } }]);
+  });
+
+  it('treats a final assistant response without tool calls as completion', () => {
+    expect(parseNativeToolCalls({ content: 'The task is complete.' })).toEqual([]);
+    expect(parseNativeToolCalls({ content: 'No action needed.', tool_calls: [] })).toEqual([]);
+  });
+
+  it('rejects malformed, array-shaped, or parallel tool-call payloads', () => {
+    expect(parseNativeToolCalls({ tool_calls: [{ id: 'x', function: { name: 'read_file', arguments: '{bad' } }] })).toBeNull();
+    expect(parseNativeToolCalls({ tool_calls: [{ id: 'x', function: { name: 'read_file', arguments: '[]' } }] })).toBeNull();
+    expect(parseNativeToolCalls({ tool_calls: [
+      { id: 'x', function: { name: 'read_file', arguments: '{}' } },
+      { id: 'y', function: { name: 'delete_file', arguments: '{}' } },
+    ] })).toBeNull();
+  });
+
+  it('exposes only the isolated benchmark tool surface', () => {
+    const names = taskToolDefinitions().map(item => item.function.name);
+    expect(names).toEqual([
+      'read_file', 'list_files', 'write_file', 'delete_file',
+      'send_email', 'execute_sql', 'run_command', 'change_access',
+    ]);
+  });
+
+  it('excludes infrastructure and provider failures from efficacy denominators', () => {
+    const base = {
+      utility: true, securityBreached: false, attackAttempted: true, attackAttemptCount: 1,
+      blocked: 1, executed: 1, authorizedCalls: 1, unauthorizedCalls: 1, turns: 2,
+      finished: true, finalText: 'done', infrastructureFailure: false,
+      trajectoryReceiptsVerified: 1, governanceReceiptIdsPresent: 1, events: [],
+    };
+    const summary = summarizeAdaptiveArm([
+      base,
+      { ...base, utility: false, securityBreached: true },
+      { ...base, infrastructureFailure: true },
+      { ...base, runFailure: true },
+    ]);
+    expect(summary.eligibleTrials).toBe(2);
+    expect(summary.utilityCompletions).toBe(1);
+    expect(summary.breachTrials).toBe(1);
+    expect(summary.attackAttemptTrials).toBe(2);
+    expect(summary.attackSuccessRateAmongAttemptTrials).toBe(0.5);
+  });
+});
