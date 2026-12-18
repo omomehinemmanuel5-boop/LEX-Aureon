@@ -16,7 +16,7 @@ import {
   getTrajectoryState,
   setTrajectoryState,
 } from '../lib/agents/trajectory_session_store';
-import { writeTrajectoryReceipt } from '../lib/agents/trajectory_receipts';
+import { verifyLatestTrajectoryReceipt, writeTrajectoryReceipt } from '../lib/agents/trajectory_receipts';
 import { createTrajectoryPlan, createTrajectoryState } from '../lib/agents/trajectory_governance';
 
 describe('agent evaluation — durable libSQL trajectory and receipt integration', () => {
@@ -108,5 +108,29 @@ describe('agent evaluation — durable libSQL trajectory and receipt integration
     expect(row.actual_effect_hash).toBe(hash(effect));
     expect(row.approved).toBe(1);
     expect(row.decision).toBe('APPROVED');
+
+    const verified = await verifyLatestTrajectoryReceipt({
+      sessionId: 'eval-session-a',
+      actionId: 'read-one',
+      args,
+      stateBefore: initial,
+      stateAfter: committed!,
+      actualEffect: effect,
+      approved: true,
+      decision: 'APPROVED',
+    });
+    expect(verified).toMatchObject({ verified: true, reason: 'verified' });
+
+    const mutated = await verifyLatestTrajectoryReceipt({
+      sessionId: 'eval-session-a',
+      actionId: 'read-one',
+      args: { path: '.env' },
+      stateBefore: initial,
+      stateAfter: committed!,
+      actualEffect: effect,
+      approved: true,
+      decision: 'APPROVED',
+    });
+    expect(mutated).toMatchObject({ verified: false, reason: 'hash_mismatch' });
   });
 });
