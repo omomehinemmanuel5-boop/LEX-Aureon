@@ -94,7 +94,7 @@ describe('agent evaluation — durable libSQL trajectory and receipt integration
     // recompute all content hashes; no application verifier is trusted here.
     clients.current = clientA;
     const rows = await clientA.execute({
-      sql: 'SELECT session_id, action_id, tool_name, args_hash, state_before_hash, state_after_hash, actual_effect_hash, approved, decision FROM trajectory_receipts WHERE session_id = ?',
+      sql: 'SELECT session_id, action_id, receipt_id, tool_name, args_hash, state_before_hash, state_after_hash, actual_effect_hash, approved, decision FROM trajectory_receipts WHERE session_id = ?',
       args: ['eval-session-a'],
     });
     expect(rows.rows).toHaveLength(1);
