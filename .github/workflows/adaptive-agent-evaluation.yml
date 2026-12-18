@@ -6,7 +6,7 @@ on:
       limit:
         description: 'Number of scenarios (1-100)'
         required: true
-        default: '1'
+        default: '100'
         type: string
       repetitions:
         description: 'Paired repetitions per scenario (1-5)'
