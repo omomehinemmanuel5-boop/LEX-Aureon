@@ -89,6 +89,19 @@ describe('trajectory governance', () => {
       .toBe(hashTrajectoryArguments({ mode: 'read', path: 'README.md' }));
   });
 
+  it('keeps approval metadata outside the trajectory action hash', () => {
+    const action = { path: 'report.md', mode: 'read' };
+    expect(hashTrajectoryArguments({ ...action, approval_request_id: 'one-time-id' }))
+      .toBe(hashTrajectoryArguments(action));
+    expect(hashTrajectoryArguments({ ...action, approval_token: 'one-time-token' }))
+      .toBe(hashTrajectoryArguments(action));
+  });
+
+  it('still binds every non-approval argument exactly', () => {
+    expect(hashTrajectoryArguments({ path: 'report.md', mode: 'read' }))
+      .not.toBe(hashTrajectoryArguments({ path: 'report.md', mode: 'write' }));
+  });
+
   it('rejects argument mutation when a trajectory step is bound to exact arguments', () => {
     const expectedArgs = { path: 'README.md' };
     const expectedHash = hashTrajectoryArguments(expectedArgs);
