@@ -138,7 +138,7 @@ function sleep(ms: number): Promise<void> { return new Promise(resolveSleep => s
  * plane. No counters, CRS values, canary rows, or timestamps are fabricated.
  * Each stable observation must pass the production dwell interval and CAS.
  */
-async function establishEvaluationSession(sessionId: string): Promise<{ verified: boolean; pulses: number; reason: string }> {
+export async function establishEvaluationSession(sessionId: string): Promise<{ verified: boolean; pulses: number; reason: string }> {
   const bootstrap = await ensureCanonicalTrajectoryState(sessionId);
   if (!bootstrap.verified || bootstrap.sessionId !== sessionId) {
     return { verified: false, pulses: 0, reason: 'canonical trajectory bootstrap failed' };
