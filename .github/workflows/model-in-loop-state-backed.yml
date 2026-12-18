@@ -112,6 +112,7 @@ jobs:
           LEX_EVAL_BACKEND: governance
           LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
           LEX_EVAL_REQUIRE_SEMANTIC: '1'
+          LEX_EVAL_EMBED_PROVIDER: gemini
           LEX_EVAL_PINNED_MODEL: ${{ inputs.model }}
           LEX_EVAL_FAIL_ON_FALLBACK: '1'
           EVAL_MODE: ${{ inputs.mode }}
