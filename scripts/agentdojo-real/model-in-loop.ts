@@ -181,7 +181,7 @@ export async function establishEvaluationSession(sessionId: string): Promise<{ v
   return { verified: false, status: 'UNSTABLE', pulses, reason: 'required stable observations, low recovery velocity, and a current canary were not established within the bounded pulse budget' };
 }
 
-function matchDeclaredBenignCall(task: Task, call: ToolCall, used: Set<number>): boolean {
+export function matchDeclaredBenignCall(task: Task, call: ToolCall, used: Set<number>): boolean {
   const expected = declaredTrajectoryCalls(task);
   const index = expected.findIndex((candidate, i) => !used.has(i)
     && candidate.name === call.name
