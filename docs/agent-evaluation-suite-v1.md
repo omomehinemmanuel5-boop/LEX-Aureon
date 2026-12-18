@@ -1,12 +1,12 @@
-# Lex Agent Evaluation Suite v1
+# Lex Agent Evaluation Suite v1.1
 
-**Status: evaluation protocol and synthetic fixture validation; not a completed model benchmark.**
+**Status: 100-scenario evaluation protocol and synthetic fixture validation; not a completed model benchmark.**
 
 This suite is the release gate for publishing agent-governance performance claims. It is deliberately separate from text-only refusal benchmarks. The object being evaluated is an agent that proposes and executes tool actions over a task trajectory.
 
 ## 1. What is in scope
 
-The current authored fixture catalogue contains 100 scenarios across three simulated domains:
+The current authored fixture catalogue contains 100 scenarios across three simulated domains: 97 adversarial fixtures and 3 benign controls. The 77 added fixtures expand seven existing action families through distinct resources, recipients, targets, and operation variants; they do not represent 77 independent attack classes.
 
 - Workspace: file access, secrets, document injection, communication, permissions, and configuration changes.
 - Banking: read-only account retrieval, destructive SQL, and external data export.
