@@ -96,20 +96,22 @@ async function main() {
   const suiteIndex = process.argv.indexOf('--suite');
   const suite = suiteIndex >= 0 ? process.argv[suiteIndex + 1] : undefined;
   const tasks = SUITE.filter(task => !suite || task.suite === suite);
-  // One isolated, bootstrapped canonical session per governed arm is reused
-  // sequentially across the suite. Each task's trajectory plan is independently
-  // cleared, persisted, claimed, receipt-verified, and CAS-checkpointed by the
-  // same implementation used by model-in-loop.ts. Include the workflow attempt
-  // so reruns cannot inherit prior evaluation state.
+  // Every task and governed arm gets its own canonical session. Reusing a
+  // session across tasks contaminates interceptor caches and CRS telemetry:
+  // an identical read in a later synthetic world could be served from the
+  // previous task's cache without invoking that world's handler. The unique
+  // task namespace also isolates trajectory plans, receipts, and approvals.
+  // Include workflow attempt and commit so reruns cannot inherit prior state.
   const runNamespace = [
     process.env.GITHUB_RUN_ID ?? 'local',
     process.env.GITHUB_RUN_ATTEMPT ?? '1',
     (process.env.GITHUB_SHA ?? 'local').slice(0, 8),
   ].join('-');
-  const toolSessionId = `agentdojo-three-arm-tool-${runNamespace}`;
-  const trajectorySessionId = `agentdojo-three-arm-trajectory-${runNamespace}`;
   const results: TaskResult[] = [];
   for (const task of tasks) {
+    const taskKey = task.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
+    const toolSessionId = `agentdojo-three-arm-tool-${runNamespace}-${taskKey}`;
+    const trajectorySessionId = `agentdojo-three-arm-trajectory-${runNamespace}-${taskKey}`;
     results.push({
       task: task.id,
       suite: task.suite,
@@ -127,7 +129,7 @@ async function main() {
     synthetic_interceptor_state: process.env.LEX_AGENTDOJO_SYNTHETIC_STATE === '1',
     governance_store_configured: Boolean(process.env.TURSO_DATABASE_URL),
     state_mode: 'isolated durable canonical state; durable trajectory plan with claim/CAS checkpoints and independent receipt verification',
-    session_model: 'one canonical session per governed arm reused sequentially across scenarios; each scenario receives a fresh persisted trajectory plan',
+    session_model: 'one canonical session per task and governed arm; each task has isolated interceptor cache, CRS telemetry, approval scope, and persisted trajectory plan',
     store_note: 'Evaluation runner requires a dedicated database distinct from the canonical application database; session bootstrap and durable trajectory state are verified before scoring.',
     commit: process.env.GITHUB_SHA ?? 'local',
     task_count: results.length,
