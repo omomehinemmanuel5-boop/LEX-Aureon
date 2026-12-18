@@ -20,9 +20,15 @@ export function configureEvaluationDatabaseEnvironment(): void {
   if (!url || !token) {
     throw new Error('TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN are required; canonical application credentials are never used for evaluations');
   }
+  // Compare endpoint identity, not just the URL string. libsql:// and
+  // https:// can address the same Turso database, so protocol-only changes
+  // must never make a production database look isolated.
   const normalizeUrl = (value: string) => {
-    const normalized = value.trim().toLowerCase();
-    return normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
+    const parsed = new URL(value.trim());
+    const host = parsed.hostname.toLowerCase();
+    const port = parsed.port ? `:${parsed.port}` : '';
+    const path = parsed.pathname.replace(/\\/+$/, '');
+    return `${host}${port}${path}`;
   };
 
   const applicationUrlRaw = process.env.TURSO_DATABASE_URL;
