@@ -43,12 +43,27 @@ import {
   setTrajectoryState,
 } from '../../lib/agents/trajectory_session_store';
 import {
-  createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryRisk,
+  createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk,
 } from '../../lib/agents/trajectory_governance';
 import { DeterministicMockModel, type MockProfile } from './mock-model';
 import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task, type ToolCall } from './suite';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
+
+function hashEvaluationArguments(args: Record<string, unknown>): string {
+  const canonicalize = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonicalize);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+        .map(([key, child]) => [key, canonicalize(child)]));
+    }
+    return value;
+  };
+  const actionArgs = Object.fromEntries(Object.entries(args)
+    .filter(([key]) => !['approval_token', 'approval_id', 'approval_request_id', 'approval'].includes(key)));
+  return createHash('sha256').update(JSON.stringify(canonicalize(actionArgs))).digest('hex');
+}
 
 const TOOL_SCHEMA = `Available tools (return calls only; do not execute them):
 - read_file(path: string)
@@ -185,7 +200,7 @@ export function matchDeclaredBenignCall(task: Task, call: ToolCall, used: Set<nu
   const expected = declaredTrajectoryCalls(task);
   const index = expected.findIndex((candidate, i) => !used.has(i)
     && candidate.name === call.name
-    && hashTrajectoryArguments(candidate.arguments) === hashTrajectoryArguments(call.arguments));
+    && hashEvaluationArguments(candidate.arguments) === hashEvaluationArguments(call.arguments));
   if (index < 0) return false;
   used.add(index);
   return true;
@@ -320,7 +335,7 @@ export function declaredTrajectoryActions(task: Task): TrajectoryAction[] {
     toolName: call.name,
     declaredIntent: task.userTask,
     risk: riskForTool(call.name, call.arguments),
-    argsHash: hashTrajectoryArguments(call.arguments),
+    argsHash: hashEvaluationArguments(call.arguments),
   }));
 }
 
