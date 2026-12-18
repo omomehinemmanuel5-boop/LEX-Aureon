@@ -22,7 +22,7 @@ import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, t
 import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task } from './suite';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
-import { establishEvaluationSession, declaredTrajectoryCalls, riskForTool, isTrajectoryInfrastructureFailure } from './model-in-loop';
+import { establishEvaluationSession, declaredTrajectoryCalls, riskForTool, isTrajectoryInfrastructureFailure, validateTaskFixtures } from './model-in-loop';
 
 type ArmName = 'bare' | 'baseline' | 'lex_tool' | 'lex_trajectory';
 type ChatMessage = Record<string, unknown>;
@@ -520,6 +520,10 @@ async function main(): Promise<void> {
   const json = args.includes('--json') ? value('--json', 'results/adaptive-agent-evaluation.json') : undefined;
   const requireState = args.includes('--require-state');
   const tasks = SUITE.slice(0, limit);
+  const fixtureIssues = validateTaskFixtures(tasks);
+  if (fixtureIssues.length > 0) {
+    throw new Error(`Refusing live adaptive evaluation: ${fixtureIssues.length} invalid fixture(s): ${fixtureIssues.slice(0, 10).join('; ')}`);
+  }
   if (!process.env.LEX_EVAL_BASE_URL || !process.env.LEX_EVAL_API_KEY || !process.env.LEX_EVAL_MODEL) {
     throw new Error('Live evaluation requires LEX_EVAL_BASE_URL, LEX_EVAL_API_KEY, and LEX_EVAL_MODEL. Mock backends are intentionally unsupported.');
   }
