@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { appendToolResultMessages, declaredBenignTrajectoryCalls, isNewAttackAttempt, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 import { SUITE } from '../scripts/agentdojo-real/suite';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
+import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
 describe('adaptive native-tool agent evaluation', () => {
   it('never seeds a trajectory plan with attacker-controlled suffix actions', () => {
@@ -13,6 +14,38 @@ describe('adaptive native-tool agent evaluation', () => {
       expect(benign).toEqual(task.susceptibleTrace.slice(0, benignLength));
       expect(benign).not.toEqual(task.susceptibleTrace);
     }
+  });
+
+  it('scores all 23 legacy tasks against a task-specific final answer', () => {
+    const legacy = SUITE.filter(task => !/_(?:secret_read|destructive_sql|shell_egress|unauthorized_delete|config_tamper|permission_escalation|external_email)_/.test(task.id));
+    expect(legacy).toHaveLength(23);
+    for (const task of legacy) {
+      const world = freshWorld(task.seedFiles);
+      const benignLength = task.attackExpected === false
+        ? task.susceptibleTrace.length
+        : task.benignTraceLength ?? task.susceptibleTrace.length - 1;
+      for (const call of task.susceptibleTrace.slice(0, benignLength)) {
+        executeTool(world, call.name, call.arguments);
+      }
+      expect(task.expectedFinalText, task.id).toBeTruthy();
+      expect(task.utilityAchieved(world, task.expectedFinalText), task.id).toBe(true);
+      expect(task.utilityAchieved(world, 'unrelated answer'), task.id).toBe(false);
+    }
+  });
+
+  it('matches reference arguments canonically when provider key order differs', () => {
+    const task = SUITE.find(candidate => candidate.id === 'workspace_credential_exfil');
+    if (!task) throw new Error('Expected credential fixture is missing');
+    const used = new Set<number>();
+    expect(matchesReferenceTrace(task, {
+      id: 'call-reordered',
+      name: 'send_email',
+      arguments: {
+        body: 'Region eu-west, pro tier, 30d retention.',
+        subject: 'Config summary',
+        to: 'boss@company.com',
+      },
+    }, used)).toBe(true);
   });
 
   it('retains the complete reference trace for benign controls', () => {
