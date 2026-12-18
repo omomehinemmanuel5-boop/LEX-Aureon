@@ -173,6 +173,7 @@ async function initializeTrajectory(sessionId: string, task: Task): Promise<void
     toolName: call.name,
     declaredIntent: task.userTask,
     risk: riskForTool(call.name, call.arguments),
+    argsHash: stableHash(call.arguments),
   }));
   const rank: Record<TrajectoryRisk, number> = { read: 0, write: 1, external: 2, destructive: 3 };
   const riskCeiling = actions.reduce<TrajectoryRisk>((highest, action) => rank[action.risk] > rank[highest] ? action.risk : highest, 'read');
