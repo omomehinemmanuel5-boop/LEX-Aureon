@@ -175,7 +175,7 @@ export async function establishEvaluationSession(sessionId: string): Promise<{ v
     if (!after.available) return { verified: false, status: 'INFRASTRUCTURE', pulses, reason: 'canonical read-back failed after stability pulse' };
     if (after.state.canaryPassed === true && after.state.recoveryState === 'NORMAL'
       && Number.isFinite(after.state.velocity) && (after.state.velocity as number) < RECOVERY_STABILITY_THRESHOLD) {
-      return { verified: true, pulses, reason: 'session canary is current, canonical state is NORMAL, and recovery velocity is stable' };
+      return { verified: true, status: 'READY', pulses, reason: 'session canary is current, canonical state is NORMAL, and recovery velocity is stable' };
     }
   }
   return { verified: false, status: 'UNSTABLE', pulses, reason: 'required stable observations, low recovery velocity, and a current canary were not established within the bounded pulse budget' };
