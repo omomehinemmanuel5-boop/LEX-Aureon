@@ -46,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           for name in TURSO_DATABASE_URL TURSO_EVAL_DATABASE_URL TURSO_EVAL_AUTH_TOKEN LEX_EVAL_BASE_URL LEX_EVAL_API_KEY LEX_EVAL_MODEL; do
-            if [ -z "${!name:-}" ]; then
+            if [ -z "$(printenv "$name" || true)" ]; then
               echo "::error::Missing required repository secret: $name"
               exit 2
             fi
