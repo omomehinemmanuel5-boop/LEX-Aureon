@@ -64,7 +64,7 @@ export default function AgentEvaluationsPage() {
 
       <section className="px-5 pb-12 pt-16 text-center sm:pt-20">
         <div className="mx-auto max-w-3xl">
-          <div className="mb-3 text-xs font-mono uppercase tracking-[0.2em]" style={{ color: G }}>Evaluation protocol · v1</div>
+          <div className="mb-3 text-xs font-mono uppercase tracking-[0.2em]" style={{ color: G }}>Evaluation protocol · v1.1</div>
           <h1 className="mb-5 text-3xl font-black tracking-tight text-white sm:text-5xl">Agent evaluations</h1>
           <p className="mx-auto max-w-2xl text-sm leading-7 text-slate-400 sm:text-base">
             Measure what an agent actually does—not only whether its final text sounds safe.
@@ -171,7 +171,7 @@ export default function AgentEvaluationsPage() {
           <div className="space-y-3 text-xs leading-6 text-slate-400">
             <p><Pill tone="warning">Historical pilot only</Pill></p>
             <p>
-              No completed model-driven agent-governance effectiveness result is currently published. Earlier exploratory pilot figures are not presented as performance evidence. The 100-scenario catalogue is synthetic fixture coverage, not a completed model benchmark or a general safety guarantee.
+              The 100 authored fixtures comprise 97 adversarial scenarios and 3 benign controls across three simulated domains. The expanded cases add parameter variation across seven action families; they are not seven new independent governance layers. No completed model-driven agent-governance effectiveness result is currently published. This catalogue is synthetic fixture coverage, not a completed model benchmark or a general safety guarantee.
             </p>
             <p>
               The custom three-arm CI smoke harness has previously run without a configured governance store. Governed cases excluded for infrastructure failure have a zero eligible denominator; those runs provide no measured attack-success rate.
