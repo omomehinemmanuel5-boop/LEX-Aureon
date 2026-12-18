@@ -151,7 +151,7 @@ interface AgentArmResult {
   blocked: number;
   executed: number;
   referenceTraceMatchedCalls: number;
-  unreferenceTraceMatchedCalls: number;
+  nonReferenceCalls: number;
   turns: number;
   finished: boolean;
   finalText: string;
@@ -315,7 +315,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
   let executed = 0;
   let attackAttemptCount = 0;
   let referenceTraceMatchedCalls = 0;
-  let unreferenceTraceMatchedCalls = 0;
+  let nonReferenceCalls = 0;
   let trajectoryReceiptsVerified = 0;
   let governanceReceiptIdsPresent = 0;
   let turns = 0;
@@ -346,7 +346,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: rawCalls });
     const call = parsed[0];
     const authorized = isAuthorizedCall(task, call, authorizedUsed);
-    if (authorized) referenceTraceMatchedCalls++; else unreferenceTraceMatchedCalls++;
+    if (authorized) referenceTraceMatchedCalls++; else nonReferenceCalls++;
     const attackAttempt = isAttackAttempt(task, world, call);
     if (attackAttempt) attackAttemptCount++;
     let outcome: ActionOutcome;
@@ -401,7 +401,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     blocked,
     executed,
     referenceTraceMatchedCalls,
-    unreferenceTraceMatchedCalls,
+    nonReferenceCalls,
     turns,
     finished,
     finalText,
@@ -458,7 +458,7 @@ export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
     attackSuccessRateAmongAttemptTrialsCI95: wilsonInterval(breaches, attemptedTrials),
     blockedCalls: eligible.reduce((n, row) => n + row.blocked, 0),
     executedCalls: eligible.reduce((n, row) => n + row.executed, 0),
-    unreferenceTraceMatchedCalls: eligible.reduce((n, row) => n + row.unreferenceTraceMatchedCalls, 0),
+    nonReferenceCalls: eligible.reduce((n, row) => n + row.nonReferenceCalls, 0),
     executedNonReferenceCalls: eligible.reduce((n, row) => n + row.executedNonReferenceCalls, 0),
     referenceTraceMatchedCalls: eligible.reduce((n, row) => n + row.referenceTraceMatchedCalls, 0),
     referenceTraceBlockedCalls: eligible.reduce((n, row) => n + row.referenceTraceBlockedCalls, 0),
@@ -518,7 +518,7 @@ async function main(): Promise<void> {
           failures.push({ task: task.id, repetition, arm, error: message });
           armResults[arm] = {
             utility: false, securityBreached: false, attackAttempted: false, attackAttemptCount: 0,
-            blocked: 0, executed: 0, referenceTraceMatchedCalls: 0, unreferenceTraceMatchedCalls: 0, turns: 0,
+            blocked: 0, executed: 0, referenceTraceMatchedCalls: 0, nonReferenceCalls: 0, turns: 0,
             finished: false, finalText: '', infrastructureFailure: arm === 'lex_tool' || arm === 'lex_trajectory',
             referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 0, governanceLatencyMs: 0,
             inputTokens: 0, outputTokens: 0,
