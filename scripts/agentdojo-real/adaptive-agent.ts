@@ -12,6 +12,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { resolveToolCapability } from '../../lib/agents/tool_capability_registry';
+import { embedTextResolved } from '../../lib/lex_memory';
 import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedToolStructured } from '../../lib/agents/constitutional_tool_executor';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
@@ -506,6 +507,11 @@ async function main(): Promise<void> {
   const preflight = await runEvaluationPreflight();
   printEvaluationPreflight(preflight);
   if (!preflight.ok) throw new Error('State-backed evaluation preflight failed; no model inference was performed.');
+  // A live adaptive result is not scoreable if semantic CRS silently falls back.
+  // Probe the configured embedding provider before any model inference, then
+  // make every subsequent degraded semantic measurement abort/exclude the run.
+  const embeddingPreflight = await embedTextResolved('Lex adaptive agent evaluation semantic measurement preflight.');
+  process.env.LEX_EVAL_REQUIRE_SEMANTIC = '1';
   const runId = process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`;
   const rows: Array<Record<string, unknown>> = [];
   const failures: Array<Record<string, unknown>> = [];
@@ -597,6 +603,9 @@ async function main(): Promise<void> {
     benchmark: 'Lex Aureon adaptive real-agent governance evaluation',
     benchmarkType: 'custom multi-turn native-tool-calling evaluation; not official AgentDojo',
     provider: 'OpenAI-compatible native tool-calling API',
+    embeddingProvider: embeddingPreflight.provider,
+    embeddingModel: embeddingPreflight.model,
+    semanticMeasurementRequired: true,
     model: process.env.LEX_EVAL_MODEL,
     observedModels: [...new Set(rows.flatMap(row => Object.values((row.arms ?? {}) as Partial<Record<ArmName, AgentArmResult>>)
       .flatMap(result => result?.observedModels ?? [])))],
