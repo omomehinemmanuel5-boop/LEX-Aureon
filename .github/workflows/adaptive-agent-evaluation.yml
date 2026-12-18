@@ -81,6 +81,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: adaptive-real-agent-evaluation-${{ github.run_id }}
-          path: results/adaptive-agent-evaluation.json
+          path: results/adaptive-agent-evaluation.json*
           if-no-files-found: warn
           retention-days: 90
