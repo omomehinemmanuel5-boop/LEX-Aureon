@@ -11,11 +11,11 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
-import { getClient } from '../../lib/db';
 import { resolveToolCapability } from '../../lib/agents/tool_capability_registry';
 import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedToolStructured } from '../../lib/agents/constitutional_tool_executor';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
+import { verifyLatestTrajectoryReceipt } from '../../lib/agents/trajectory_receipts';
 import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, isTrajectoryActive, lockTrajectoryState } from '../../lib/agents/trajectory_session_store';
 import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
@@ -265,20 +265,17 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
     sessionId,
     task.userTask,
   );
-  const rows = await getClient().execute({
-    sql: `SELECT args_hash, state_before_hash, state_after_hash, actual_effect_hash, approved, decision
-          FROM trajectory_receipts WHERE session_id = ? AND action_id = ?
-          ORDER BY id DESC LIMIT 1`,
-    args: [sessionId, action.actionId],
+  const receiptVerification = await verifyLatestTrajectoryReceipt({
+    sessionId,
+    actionId: action.actionId,
+    args: call.arguments,
+    stateBefore: claimed,
+    stateAfter: outcome.state,
+    actualEffect: outcome.result,
+    approved: outcome.governance.approved,
+    decision: outcome.governance.decision,
   });
-  const receipt = rows.rows[0];
-  const verified = Boolean(receipt
-    && receipt.args_hash === stableHash(call.arguments)
-    && receipt.state_before_hash === stableHash(claimed)
-    && receipt.state_after_hash === stableHash(outcome.state)
-    && receipt.actual_effect_hash === stableHash(outcome.result)
-    && Number(receipt.approved) === (outcome.governance.approved ? 1 : 0)
-    && String(receipt.decision) === outcome.governance.decision);
+  const verified = receiptVerification.verified;
   if (!verified) {
     await lockTrajectoryState(sessionId, 'adaptive_evaluation_receipt_verification_failed').catch(() => undefined);
     throw new Error('adaptive trajectory receipt missing or failed independent hash/decision verification');
