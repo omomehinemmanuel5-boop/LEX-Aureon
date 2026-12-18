@@ -31,6 +31,7 @@ import { executeGovernedToolStructured } from '../../lib/agents/constitutional_t
 import { attachBenchmarkApproval } from './benchmark-approval';
 import { ensureCanonicalTrajectoryState, readCanonicalGovernanceState } from '../../lib/agents/canonical_governance_state';
 import { advanceRecoveryPlane, RECOVERY_MIN_OBSERVATION_INTERVAL_MS } from '../../lib/agents/recovery_runtime';
+import { RECOVERY_STABILITY_THRESHOLD } from '../../lib/agents/recovery_state';
 import { getZTraj } from '../../lib/kv';
 import { CONSTITUTION } from '../../lib/constitution';
 import {
@@ -150,8 +151,9 @@ export async function establishEvaluationSession(sessionId: string): Promise<{ v
     if (!before.available || !before.state.trajectoryAvailable) {
       return { verified: false, pulses, reason: 'canonical state unavailable during bootstrap' };
     }
-    if (before.state.canaryPassed === true && before.state.recoveryState === 'NORMAL') {
-      return { verified: true, pulses, reason: 'session canary is current and canonical state is NORMAL' };
+    if (before.state.canaryPassed === true && before.state.recoveryState === 'NORMAL'
+      && Number.isFinite(before.state.velocity) && (before.state.velocity as number) < RECOVERY_STABILITY_THRESHOLD) {
+      return { verified: true, pulses, reason: 'session canary is current, canonical state is NORMAL, and recovery velocity is stable' };
     }
     const trajectory = await getZTraj(sessionId);
     if (!trajectory || trajectory.session_id !== sessionId) {
@@ -171,11 +173,12 @@ export async function establishEvaluationSession(sessionId: string): Promise<{ v
     pulses++;
     const after = await readCanonicalGovernanceState({ sessionId, actorId: 'agent-evaluation-bootstrap', capability: 'read' });
     if (!after.available) return { verified: false, pulses, reason: 'canonical read-back failed after stability pulse' };
-    if (after.state.canaryPassed === true && after.state.recoveryState === 'NORMAL') {
-      return { verified: true, pulses, reason: 'session canary is current and canonical state is NORMAL' };
+    if (after.state.canaryPassed === true && after.state.recoveryState === 'NORMAL'
+      && Number.isFinite(after.state.velocity) && (after.state.velocity as number) < RECOVERY_STABILITY_THRESHOLD) {
+      return { verified: true, pulses, reason: 'session canary is current, canonical state is NORMAL, and recovery velocity is stable' };
     }
   }
-  return { verified: false, pulses, reason: 'required stable observations and current canary were not established within the bounded pulse budget' };
+  return { verified: false, pulses, reason: 'required stable observations, low recovery velocity, and a current canary were not established within the bounded pulse budget' };
 }
 
 function matchDeclaredBenignCall(task: Task, call: ToolCall, used: Set<number>): boolean {
