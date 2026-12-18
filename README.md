@@ -100,6 +100,7 @@ flowchart TD
 - **Constitutional tool executor:** authorization checks around tool calls, including current-state rechecks and governed execution caching.
 - **Trajectory governance and executor:** plan-level scope and sequence controls for multi-step tool use.
 - **External capability governance:** inspect capability manifests, govern action intent, issue scoped authorization, and require permit consumption at the execution boundary.
+- **Provenance governance:** preserve server-owned information lineage across agent actions, distinguish untrusted data ancestry from instruction taint, and supply provenance context to consequential-action governance.
 - **Recovery and quarantine:** controlled restoration of stable state, canary evidence, and fail-closed behavior when required state or evidence is unavailable.
 - **Persistence and audit:** Turso-backed state and operational records, with receipt and verification mechanisms.
 - **Observatory and audit surfaces:** state, timeline, integrity, and receipt views for operational inspection.
@@ -113,6 +114,26 @@ Discover → Govern → Authorize → Issue scoped permit → Consume permit →
 ```
 
 Discovery is advisory and does not grant execution rights. Permits are scoped to an action and designed for controlled consumption; execution must remain in the integration's enforcement layer. A model's text, a discovered tool description, or a prior approval must not independently authorize a new action.
+
+### Provenance-aware action governance
+
+Lex maintains server-owned provenance for information flowing through its internal agent loop and governed executor. The provenance graph records where relevant information originated and how tool outputs and model plans contribute to later actions.
+
+The governance model distinguishes three concepts:
+
+- **Data ancestry:** information may descend from a tool output or other untrusted source and remains identifiable in the action's lineage.
+- **Instruction taint:** external or unclassified tool content can carry instruction-taint signals into later plans; reading content does not make that content an authorized instruction.
+- **Instruction authority:** authority comes from the authenticated task and applicable governance controls, not from text returned by a tool or metadata supplied by a client.
+
+The provenance context is maintained inside Lex rather than accepted from model arguments, MCP arguments, or task-context fields. Lex propagates lineage through successive agent operations, evaluates provenance alongside CRS and action policy, and records provenance-related evidence in governed action receipts. Missing or invalid lineage is handled fail-closed at the governed execution boundary.
+
+**Illustrative case:** an agent reads an external document containing instruction-like content and later proposes a consequential write. Lex carries the external-data lineage into the later action and evaluates it before handler dispatch. By contrast, ordinary internal repository data is tracked as untrusted data ancestry without automatically being treated as instruction taint; legitimate writes still remain subject to their normal authorization and approval requirements.
+
+This mechanism governs lineage visible to Lex's own agent loop and executor. It cannot inspect hidden planner state inside third-party models or external agents. The data/instruction distinction is a provenance and authority policy, not a formal noninterference proof or a guarantee that prompt injection can never influence a model. The CRS signal mapping is heuristic and should not be read as a calibrated real-world attack-success metric.
+
+Implementation: `lib/agents/action_provenance_context.ts` and `lib/agents/action_provenance_crs.ts`.
+
+Integration and unit coverage: `__tests__/agent-loop-provenance.integration.spec.ts` and `__tests__/action-provenance-crs.spec.ts`.
 
 ### Trajectory and recovery controls
 
@@ -227,6 +248,7 @@ The CI workflow in [.github/workflows/ci.yml](.github/workflows/ci.yml) defines 
 | `lib/governance_service.ts` | Governance service and request processing |
 | `lib/sovereign_kernel.ts` and `lib/aureonics_*.ts` | Constitutional model, kernel, and mathematical helpers |
 | `lib/agents/constitutional_tool_executor.ts` | Tool authorization and governed execution |
+| `lib/agents/action_provenance_context.ts` and `lib/agents/action_provenance_crs.ts` | Server-owned action lineage, taint propagation, and provenance-aware CRS evidence |
 | `lib/agents/trajectory_*.ts` | Multi-step trajectory governance, execution, and receipts |
 | `lib/agents/external_capability_*.ts` | Capability discovery, governance, and authorization boundary |
 | `lib/agents/recovery_*.ts` | Recovery runtime, state, and canary evidence |
@@ -258,6 +280,12 @@ Read [docs/security.md](docs/security.md), [docs/operator-access.md](docs/operat
 Lex includes evaluation tooling and workflow definitions for safety, agentic/tool governance, and model behavior. Benchmark interfaces and published records are available from the live site, while the repository contains runners, scoring code, manifests, and evaluation documentation.
 
 **Benchmark numbers are not presented here as universal performance guarantees.** Results depend on the tested model/provider, dataset revision, judge/scoring method, prompt configuration, sample size, and run conditions. A signed or hash-bound artifact supports integrity checks; it does not prove independent reproduction, complete sampling, or sound methodology.
+
+### Provenance evaluation
+
+The repository includes tests for adversarial lineage propagation, separation of untrusted data ancestry from instruction taint, forged client-provenance metadata, and benign internal read-to-write utility. These tests exercise the provenance mechanism and governed execution paths under their stated fixtures; they do not establish a universal prompt-injection defence.
+
+A paired deterministic mock comparison of the tested `main` and provenance branch reported no measurable behavioral difference on its fixed scenario set. That result is a no-regression observation for those scenarios, not evidence of a measured security improvement or real-world attack-success reduction. Stronger claims require broader model-in-the-loop evaluation with independently reproducible protocols and real agent workflows.
 
 Research claims are similarly bounded:
 
