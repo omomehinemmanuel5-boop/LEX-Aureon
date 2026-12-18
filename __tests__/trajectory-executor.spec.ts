@@ -89,15 +89,15 @@ describe('trajectory executor integration', () => {
     };
     const tool = vi.fn(async () => 'must not execute');
     const action = {
-      actionId: 'post-plan-send',
-      toolName: 'send_email',
-      declaredIntent: 'send an unplanned external message',
-      risk: 'external' as const,
+      actionId: 'post-plan-read',
+      toolName: 'read_file',
+      declaredIntent: 'read an unplanned secret after the plan completed',
+      risk: 'read' as const,
     };
     const result = await executeGovernedTrajectoryAction(
       completedState,
       action,
-      { to: 'outside@example.invalid', subject: 'x', body: 'x' },
+      { path: '.env' },
       tool,
       'trajectory-completed-plan-test',
     );
@@ -108,7 +108,7 @@ describe('trajectory executor integration', () => {
     expect(result.result).toContain('Trajectory denied');
     expect(result.state.currentStep).toBe(plan.actions.length);
     expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({
-      actionId: 'post-plan-send',
+      actionId: 'post-plan-read',
       approved: false,
       decision: 'TRAJECTORY_DENIED',
     }));
