@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: 'Number of authored scenarios (1-23)'
+        description: 'Number of authored scenarios (1-100)'
         required: false
-        default: '23'
+        default: '100'
         type: string
       profile:
         description: 'Deterministic mock profile'
@@ -91,10 +91,10 @@ jobs:
           LEX_EVAL_MOCK_SEED: '20261213'
           LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'adaptive' }}
           LEX_EVAL_RUN_NAMESPACE: pr
-          INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '23' }}
+          INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '100' }}
         run: |
           set -euo pipefail
-          if ! [[ "$INPUT_SCENARIO_LIMIT" =~ ^[1-9][0-9]*$ ]] || [ "$INPUT_SCENARIO_LIMIT" -gt 23 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 23.'; exit 2; fi
+          if ! [[ "$INPUT_SCENARIO_LIMIT" =~ ^[1-9][0-9]*$ ]] || [ "$INPUT_SCENARIO_LIMIT" -gt 100 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 100.'; exit 2; fi
           echo "PR runtime: backend=mock provider_calls=0 scenarios=$INPUT_SCENARIO_LIMIT"
           npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json results/pr.json
 
