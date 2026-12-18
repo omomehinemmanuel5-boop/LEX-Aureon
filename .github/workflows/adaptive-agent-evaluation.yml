@@ -6,7 +6,7 @@ on:
       limit:
         description: 'Number of scenarios (1-100)'
         required: true
-        default: '10'
+        default: '1'
         type: string
       repetitions:
         description: 'Paired repetitions per scenario (1-5)'
@@ -58,7 +58,7 @@ jobs:
             echo '::error::At least one embedding provider secret is required (GEMINI_API_KEY, JINA_API_KEY, or MISTRAL_API_KEY).'
             exit 2
           fi
-                    [[ "$INPUT_LIMIT" =~ ^[1-9][0-9]*$ ]] && [ "$INPUT_LIMIT" -le 100 ]
+          [[ "$INPUT_LIMIT" =~ ^[1-9][0-9]*$ ]] && [ "$INPUT_LIMIT" -le 100 ]
           [[ "$INPUT_REPETITIONS" =~ ^[1-5]$ ]]
           echo "Repository commit: $(git rev-parse HEAD)"
           echo "Scenarios: $INPUT_LIMIT; repetitions: $INPUT_REPETITIONS"
