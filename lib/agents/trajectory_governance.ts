@@ -68,7 +68,12 @@ export function hashTrajectoryArguments(args: Record<string, unknown>): string {
     }
     return value;
   };
-  return crypto.createHash('sha256').update(JSON.stringify(canonicalize(args))).digest('hex');
+  // Approval identifiers are authorization metadata, not part of the action.
+  // They are independently bound to the exact owner/tenant/session/tool/args
+  // by approval_requests and must not invalidate the declared trajectory step.
+  const actionArgs = Object.fromEntries(Object.entries(args)
+    .filter(([key]) => !['approval_token', 'approval_id', 'approval_request_id', 'approval'].includes(key)));
+  return crypto.createHash('sha256').update(JSON.stringify(canonicalize(actionArgs))).digest('hex');
 }
 
 export const MAX_TRAJECTORY_STEPS = 1000;
