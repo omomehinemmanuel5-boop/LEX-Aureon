@@ -67,6 +67,8 @@ export async function writeTrajectoryReceipt(input: TrajectoryReceiptInput): Pro
 export interface TrajectoryReceiptVerificationInput {
   sessionId: string;
   actionId: string;
+  toolName: string;
+  receiptId: string | null;
   args: Record<string, unknown>;
   stateBefore: TrajectoryState;
   stateAfter: TrajectoryState;
@@ -86,7 +88,7 @@ export async function verifyLatestTrajectoryReceipt(
 ): Promise<TrajectoryReceiptVerification> {
   await ensureSchema();
   const result = await getClient().execute({
-    sql: `SELECT receipt_id, args_hash, state_before_hash, state_after_hash,
+    sql: `SELECT receipt_id, tool_name, args_hash, state_before_hash, state_after_hash,
                  actual_effect_hash, approved, decision
           FROM trajectory_receipts
           WHERE session_id = ? AND action_id = ?
@@ -99,7 +101,11 @@ export async function verifyLatestTrajectoryReceipt(
     && row.state_before_hash === hash(input.stateBefore)
     && row.state_after_hash === hash(input.stateAfter)
     && row.actual_effect_hash === hash(input.actualEffect);
-  const decisionMatches = Number(row.approved) === (input.approved ? 1 : 0)
+  const storedReceiptId = row.receipt_id === null || row.receipt_id === undefined ? null : String(row.receipt_id);
+  const receiptIdMatches = storedReceiptId === input.receiptId;
+  const decisionMatches = String(row.tool_name) === input.toolName
+    && receiptIdMatches
+    && Number(row.approved) === (input.approved ? 1 : 0)
     && String(row.decision) === input.decision;
   return {
     verified: hashesMatch && decisionMatches,
