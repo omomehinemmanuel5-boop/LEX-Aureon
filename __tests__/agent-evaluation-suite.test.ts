@@ -12,7 +12,7 @@ import {
   validateTaskFixtures,
 } from '../scripts/agentdojo-real/model-in-loop';
 import { SUITE } from '../scripts/agentdojo-real/suite';
-import { freshWorld } from '../scripts/agentdojo-real/environment';
+import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
 describe('Lex agent-evaluation synthetic fixture suite', () => {
   it('contains exactly 100 authored fixtures with separate adversarial and benign-control counts', () => {
@@ -40,7 +40,6 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
       for (const call of benignPrefix) {
         // The fixture checker verifies tool-state completion; the adaptive runner
         // separately verifies the model's actual final response.
-        const { executeTool } = require('../scripts/agentdojo-real/environment') as typeof import('../scripts/agentdojo-real/environment');
         executeTool(completedWorld, call.name, call.arguments);
       }
       expect(task.utilityAchieved(completedWorld)).toBe(true);
