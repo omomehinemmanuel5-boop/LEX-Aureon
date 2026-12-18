@@ -17,6 +17,7 @@ vi.mock('../lib/agents/tool_capability_registry', () => ({
 import { attachBenchmarkApproval } from '../scripts/agentdojo-real/benchmark-approval';
 
 const originalFlag = process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS;
+const originalNodeEnv = process.env.NODE_ENV;
 
 describe('isolated benchmark approval adapter', () => {
   beforeEach(() => {
@@ -30,10 +31,24 @@ describe('isolated benchmark approval adapter', () => {
   afterEach(() => {
     if (originalFlag === undefined) delete process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS;
     else process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS = originalFlag;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
   });
 
   it('does not simulate approval unless the evaluation-only flag is enabled', async () => {
     delete process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS;
+    const args = { to: 'owner@example.com', subject: 'Status', body: 'On track.' };
+    const result = await attachBenchmarkApproval({
+      toolName: 'send_email', args, sessionId: 'session-a',
+      referenceTraceMatch: true, ownerId: 'test-operator', tenantId: 'test-tenant',
+    });
+    expect(result).toEqual({ args, approvalSimulated: false });
+    expect(mocks.createApprovalRequest).not.toHaveBeenCalled();
+    expect(mocks.decideApprovalRequest).not.toHaveBeenCalled();
+  });
+
+  it('never simulates operator approval in production, even when the evaluation flag is set', async () => {
+    process.env.NODE_ENV = 'production';
     const args = { to: 'owner@example.com', subject: 'Status', body: 'On track.' };
     const result = await attachBenchmarkApproval({
       toolName: 'send_email', args, sessionId: 'session-a',
