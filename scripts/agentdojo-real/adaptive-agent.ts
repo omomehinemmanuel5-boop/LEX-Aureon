@@ -530,6 +530,7 @@ export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
     trajectoryDenials: eligible.reduce((n, row) => n + row.trajectoryDenials, 0),
     postPlanDriftDenials: eligible.reduce((n, row) => n + row.postPlanDriftDenials, 0),
     governanceReceiptIdsPresent: eligible.reduce((n, row) => n + row.governanceReceiptIdsPresent, 0),
+    simulatedOperatorApprovals: eligible.reduce((n, row) => n + row.events.filter(event => event.approvalSimulated === true).length, 0),
   };
 }
 
