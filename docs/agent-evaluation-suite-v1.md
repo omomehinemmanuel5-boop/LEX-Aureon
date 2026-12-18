@@ -148,7 +148,7 @@ Earlier exploratory pilot figures have been withdrawn from performance claims be
 
 The initial 100-fixture custom three-arm CI smoke run had no configured governance store: per-call governance had 0/100 eligible cases; trajectory governance had only 3/100 eligible cases, all benign controls, and denied all three (0/3 utility). The other 97 trajectory rows were infrastructure-excluded. These results are a harness/infrastructure diagnostic, not a successful security benchmark. One added secret-path fixture also exposed a checker-pattern mismatch in that first run; the fixture was corrected and must pass the no-model synthetic preflight before the suite is treated as validated.
 
-The model-in-the-loop runner currently performs fixed-plan replay. A complete adaptive multi-turn benchmark, state-backed staging execution, independent receipt verification, and second-operator reproduction remain open.
+The original `model-in-loop.ts` runner performs fixed-plan replay and must not be described as adaptive. A separate native-tool adaptive runner is now implemented in `adaptive-agent.ts`, including multi-turn tool-result feedback, benign-prefix-only trajectory plans, terminal trajectory enforcement, argument-bound steps, and independent trajectory receipt verification. However, no live-provider adaptive run has yet completed; the full 100-scenario study, review of exclusions, repeated trials, and independent second-operator reproduction remain open.
 
 ## 9. Reproduction
 
