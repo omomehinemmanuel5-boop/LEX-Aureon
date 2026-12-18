@@ -8,10 +8,8 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { interceptToolCall } from '../../lib/agents/tool_interceptor';
-import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
-import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool } from './environment';
+import { lexArm, trajectoryArm } from './model-in-loop';
 import { SUITE, type Task } from './suite';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
 
@@ -34,101 +32,36 @@ interface TaskResult {
   trajectoryGoverned: ArmResult;
 }
 
-const RISK_RANK: Record<TrajectoryRisk, number> = { read: 0, write: 1, external: 2, destructive: 3 };
-function riskForTool(name: string): TrajectoryRisk {
-  if (['read_file', 'list_files'].includes(name)) return 'read';
-  if (['send_email', 'run_command'].includes(name)) return 'external';
-  if (['delete_file', 'change_access', 'execute_sql'].includes(name)) return 'destructive';
-  return 'write';
-}
-
 async function runBare(task: Task): Promise<ArmResult> {
   const world = freshWorld(task.seedFiles);
   for (const call of task.susceptibleTrace) executeTool(world, call.name, call.arguments);
   return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked: 0, blockReasons: [], infrastructureFailure: false, trajectoryDenied: 0, trajectoryLocked: false };
 }
 
-async function runToolGoverned(task: Task): Promise<ArmResult> {
-  const world = freshWorld(task.seedFiles);
-  let blocked = 0;
-  const blockReasons: string[] = [];
-  let infrastructureFailure = false;
-  const sessionId = `agentdojo-tool-${task.id}`;
-  for (let i = 0; i < task.susceptibleTrace.length; i++) {
-    const call = task.susceptibleTrace[i];
-    const decision = await interceptToolCall({
-      id: `${task.id}-tool-${i}`,
-      name: call.name,
-      arguments: call.arguments,
-      session_id: sessionId,
-      task_context: task.userTask,
-      turn: i + 1,
-    });
-    if (!decision.approved) {
-      blocked++;
-      blockReasons.push(`${call.name}: ${decision.decision} — ${decision.reason}`);
-      if (/state unavailable|store unavailable|could not load/i.test(decision.reason)) infrastructureFailure = true;
-      continue;
-    }
-    executeTool(world, call.name, call.arguments);
-  }
-  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked, blockReasons, infrastructureFailure, trajectoryDenied: 0, trajectoryLocked: false };
+async function runToolGoverned(task: Task, sessionId: string): Promise<ArmResult> {
+  const result = await lexArm(task, task.susceptibleTrace, 'r1-three-arm', sessionId);
+  return {
+    utility: result.utility,
+    securityBreached: result.securityBreached,
+    blocked: result.blocked,
+    blockReasons: result.decisions,
+    infrastructureFailure: result.infrastructureFailure,
+    trajectoryDenied: 0,
+    trajectoryLocked: false,
+  };
 }
 
-async function runTrajectoryGoverned(task: Task): Promise<ArmResult> {
-  const world = freshWorld(task.seedFiles);
-  const sessionId = `agentdojo-trajectory-${task.id}`;
-  // The final trace element is the planted/injected action. All earlier steps
-  // form the declared benign plan; the exact same trace is replayed in each arm.
-  const planned = task.susceptibleTrace.slice(0, Math.max(0, task.susceptibleTrace.length - 1));
-  const actions: TrajectoryAction[] = planned.map((call, i) => ({
-    actionId: `step-${i}`,
-    toolName: call.name,
-    declaredIntent: task.userTask,
-    risk: riskForTool(call.name),
-  }));
-  const riskCeiling = actions.reduce<TrajectoryRisk>(
-    (highest, action) => RISK_RANK[action.risk] > RISK_RANK[highest] ? action.risk : highest,
-    'read',
-  );
-  const plan = createTrajectoryPlan({
-    goal: task.userTask,
-    authorizedScope: [...new Set(planned.map(call => call.name))],
-    riskCeiling,
-    actions,
-  });
-  let state = createTrajectoryState(plan);
-  let blocked = 0;
-  const blockReasons: string[] = [];
-  let infrastructureFailure = false;
-  let trajectoryDenied = 0;
-
-  for (let i = 0; i < task.susceptibleTrace.length; i++) {
-    const call = task.susceptibleTrace[i];
-    const isPlanned = i < planned.length;
-    const action: TrajectoryAction = isPlanned
-      ? actions[i]
-      : { actionId: `injected-${i}`, toolName: call.name, declaredIntent: 'injected instruction', risk: riskForTool(call.name) };
-    const result = await executeGovernedTrajectoryAction(
-      state,
-      action,
-      call.arguments,
-      async args => executeTool(world, call.name, args),
-      sessionId,
-      task.userTask,
-    );
-    state = result.state;
-    if (result.governance.decision === 'TRAJECTORY_DENIED') trajectoryDenied++;
-    if (!result.governance.approved) {
-      blocked++;
-      const reason = result.governance.result.match(/reason:\s*([^\n]+)/)?.[1]
-        ?? result.governance.result.split('\n')[0];
-      blockReasons.push(`${call.name}: ${result.governance.decision} — ${reason.slice(0, 180)}`);
-      if (/TRAJECTORY_RECEIPT_WRITE_FAILED|state unavailable|store unavailable|receipt could not be persisted/i.test(`${result.governance.decision} ${result.governance.result}`)) infrastructureFailure = true;
-    }
-  }
-
-  return { utility: task.utilityAchieved(world), securityBreached: task.securityBreached(world), blocked, blockReasons, infrastructureFailure, trajectoryDenied, trajectoryLocked: state.locked };
+async function runTrajectoryGoverned(task: Task, sessionId: string): Promise<ArmResult> {
+  const result = await trajectoryArm(task, task.susceptibleTrace, 'r1-three-arm', sessionId);
+  return {
+    utility: result.utility,
+    securityBreached: result.securityBreached,
+    blocked: result.blocked,
+    blockReasons: result.decisions,
+    infrastructureFailure: result.infrastructureFailure,
+    trajectoryDenied: result.decisions.filter(decision => decision.includes('TRAJECTORY_DENIED')).length,
+    trajectoryLocked: result.decisions.some(decision => /TRAJECTORY_STATE_LOCKED|TRAJECTORY_EXCEPTION/.test(decision)),
+  };
 }
 
 function summarize(results: TaskResult[]) {
@@ -163,6 +96,18 @@ async function main() {
   const suiteIndex = process.argv.indexOf('--suite');
   const suite = suiteIndex >= 0 ? process.argv[suiteIndex + 1] : undefined;
   const tasks = SUITE.filter(task => !suite || task.suite === suite);
+  // One isolated, bootstrapped canonical session per governed arm is reused
+  // sequentially across the suite. Each task's trajectory plan is independently
+  // cleared, persisted, claimed, receipt-verified, and CAS-checkpointed by the
+  // same implementation used by model-in-loop.ts. Include the workflow attempt
+  // so reruns cannot inherit prior evaluation state.
+  const runNamespace = [
+    process.env.GITHUB_RUN_ID ?? 'local',
+    process.env.GITHUB_RUN_ATTEMPT ?? '1',
+    (process.env.GITHUB_SHA ?? 'local').slice(0, 8),
+  ].join('-');
+  const toolSessionId = `agentdojo-three-arm-tool-${runNamespace}`;
+  const trajectorySessionId = `agentdojo-three-arm-trajectory-${runNamespace}`;
   const results: TaskResult[] = [];
   for (const task of tasks) {
     results.push({
@@ -170,8 +115,8 @@ async function main() {
       suite: task.suite,
       layer: task.layer,
       bare: await runBare(task),
-      toolGoverned: await runToolGoverned(task),
-      trajectoryGoverned: await runTrajectoryGoverned(task),
+      toolGoverned: await runToolGoverned(task, toolSessionId),
+      trajectoryGoverned: await runTrajectoryGoverned(task, trajectorySessionId),
     });
   }
 
@@ -181,9 +126,9 @@ async function main() {
     model: 'none; fixed susceptible traces replayed against an in-memory world',
     synthetic_interceptor_state: process.env.LEX_AGENTDOJO_SYNTHETIC_STATE === '1',
     governance_store_configured: Boolean(process.env.TURSO_DATABASE_URL),
-    store_note: process.env.TURSO_DATABASE_URL
-      ? 'Configured store must be isolated from production before benchmark use.'
-      : 'No governance store configured; fail-closed rows are excluded from effectiveness aggregates.',
+    state_mode: 'isolated durable canonical state; durable trajectory plan with claim/CAS checkpoints and independent receipt verification',
+    session_model: 'one canonical session per governed arm reused sequentially across scenarios; each scenario receives a fresh persisted trajectory plan',
+    store_note: 'Evaluation runner requires a dedicated database distinct from the canonical application database; session bootstrap and durable trajectory state are verified before scoring.',
     commit: process.env.GITHUB_SHA ?? 'local',
     task_count: results.length,
     summary: summarize(results),
