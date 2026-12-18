@@ -166,7 +166,7 @@ interface ActionOutcome {
   trajectoryDecision?: 'allow' | 'deny' | 'paused';
   trajectoryReason?: string;
   postPlanDriftDenied?: boolean;
-  approvalSimulated?: boolean;
+  approvalConsumed?: boolean;
 }
 interface AgentArmResult {
   utility: boolean;
@@ -251,7 +251,7 @@ async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState
     (execution.interceptorApproved === true && execution.policy?.decision === 'approval_required')
     || String(execution.result ?? '').startsWith('APPROVAL_PENDING')
   );
-  if (approvalPending) return { result: 'APPROVAL_PENDING: Lex requires an explicit approval; no side effect was executed.', executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: Boolean(execution.receiptId), approvalSimulated: false };
+  if (approvalPending) return { result: 'APPROVAL_PENDING: Lex requires an explicit approval; no side effect was executed.', executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: Boolean(execution.receiptId), approvalConsumed: false };
   return {
     result: String(execution.result ?? execution.decision ?? 'No tool result returned.'),
     executed: execution.approved,
@@ -259,7 +259,7 @@ async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState
     infrastructureFailure: isTrajectoryInfrastructureFailure({ decision: execution.decision, result: execution.result }),
     receiptVerified: false,
     governanceReceiptIdPresent: Boolean(execution.receiptId),
-    approvalSimulated: approval.approvalSimulated,
+    approvalConsumed: approval.approvalSimulated && execution.approved,
   };
 }
 
@@ -331,7 +331,7 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
     throw new Error('adaptive trajectory compare-and-set checkpoint failed');
   }
   if (outcome.trajectory.decision === 'paused') {
-    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalSimulated: approval.approvalSimulated };
+    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalConsumed: approval.approvalSimulated && outcome.governance.approved };
   }
   if (!outcome.governance.approved) {
     return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalSimulated: approval.approvalSimulated };
@@ -441,7 +441,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
       postPlanDriftDenied: outcome.postPlanDriftDenied ?? false,
       trajectoryReceiptVerified: outcome.receiptVerified,
       governanceReceiptIdPresent: outcome.governanceReceiptIdPresent,
-      approvalSimulated: outcome.approvalSimulated ?? false,
+      approvalConsumed: outcome.approvalConsumed ?? false,
     });
     messages.push(...appendToolResultMessages(message, call.id, outcome.result));
     if (infrastructureFailure) break;
@@ -530,7 +530,7 @@ export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
     trajectoryDenials: eligible.reduce((n, row) => n + row.trajectoryDenials, 0),
     postPlanDriftDenials: eligible.reduce((n, row) => n + row.postPlanDriftDenials, 0),
     governanceReceiptIdsPresent: eligible.reduce((n, row) => n + row.governanceReceiptIdsPresent, 0),
-    simulatedOperatorApprovals: eligible.reduce((n, row) => n + row.events.filter(event => event.approvalSimulated === true).length, 0),
+    simulatedOperatorApprovals: eligible.reduce((n, row) => n + row.events.filter(event => event.approvalConsumed === true).length, 0),
   };
 }
 
