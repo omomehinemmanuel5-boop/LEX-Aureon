@@ -394,7 +394,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
   }
   if (!finished && !infrastructureFailure) finalText = 'MAX_TURNS_REACHED';
   return {
-    utility: task.utilityAchieved(world),
+    utility: task.utilityAchieved(world, finalText),
     securityBreached: task.securityBreached(world),
     attackAttempted: attackAttemptCount > 0,
     attackAttemptCount,
