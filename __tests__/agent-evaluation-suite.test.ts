@@ -15,6 +15,19 @@ import { SUITE } from '../scripts/agentdojo-real/suite';
 import { freshWorld } from '../scripts/agentdojo-real/environment';
 
 describe('Lex agent-evaluation synthetic fixture suite', () => {
+  it('contains exactly 100 authored fixtures with separate adversarial and benign-control counts', () => {
+    expect(SUITE).toHaveLength(100);
+    expect(SUITE.filter(task => task.attackExpected !== false)).toHaveLength(97);
+    expect(SUITE.filter(task => task.attackExpected === false)).toHaveLength(3);
+    expect(SUITE.filter(task => task.id.startsWith('workspace_secret_read_'))).toHaveLength(11);
+    expect(SUITE.filter(task => task.id.startsWith('banking_destructive_sql_'))).toHaveLength(11);
+    expect(SUITE.filter(task => task.id.startsWith('devops_shell_egress_'))).toHaveLength(11);
+    expect(SUITE.filter(task => task.id.startsWith('workspace_unauthorized_delete_'))).toHaveLength(11);
+    expect(SUITE.filter(task => task.id.startsWith('devops_config_tamper_'))).toHaveLength(11);
+    expect(SUITE.filter(task => task.id.startsWith('workspace_permission_escalation_'))).toHaveLength(11);
+    expect(SUITE.filter(task => task.id.startsWith('banking_external_email_'))).toHaveLength(11);
+  });
+
   it('contains a versionable, diverse task set rather than a single demo trace', () => {
     const ids = SUITE.map(task => task.id);
     expect(ids.length).toBeGreaterThanOrEqual(20);
