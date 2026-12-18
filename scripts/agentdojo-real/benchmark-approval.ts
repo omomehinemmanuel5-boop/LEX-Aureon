@@ -18,7 +18,9 @@ export async function attachBenchmarkApproval(input: {
   ownerId: string;
   tenantId: string;
 }): Promise<{ args: Record<string, unknown>; approvalSimulated: boolean }> {
-  if (process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS !== '1' || !input.referenceTraceMatch) {
+  if (process.env.NODE_ENV === 'production'
+    || process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS !== '1'
+    || !input.referenceTraceMatch) {
     return { args: input.args, approvalSimulated: false };
   }
 
