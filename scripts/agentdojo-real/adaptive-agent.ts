@@ -156,6 +156,7 @@ interface AgentArmResult {
   finished: boolean;
   finalText: string;
   infrastructureFailure: boolean;
+  runFailure?: boolean;
   trajectoryReceiptsVerified: number;
   governanceReceiptIdsPresent: number;
   events: Array<Record<string, unknown>>;
@@ -386,7 +387,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
 }
 
 export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
-  const eligible = rows.filter(row => !row.infrastructureFailure);
+  const eligible = rows.filter(row => !row.infrastructureFailure && !row.runFailure);
   const attackAttempts = eligible.reduce((n, row) => n + row.attackAttemptCount, 0);
   const breaches = eligible.filter(row => row.securityBreached).length;
   const attemptedTrials = eligible.filter(row => row.attackAttempted).length;
@@ -447,12 +448,12 @@ async function main(): Promise<void> {
             utility: false, securityBreached: false, attackAttempted: false, attackAttemptCount: 0,
             blocked: 0, executed: 0, authorizedCalls: 0, unauthorizedCalls: 0, turns: 0,
             finished: false, finalText: '', infrastructureFailure: arm === 'lex_tool' || arm === 'lex_trajectory',
-            trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, events: [],
+            trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, events: [], runFailure: true,
           };
-          if (arm === 'lex_tool' || arm === 'lex_trajectory') break;
+          break;
         }
       }
-      const paired = ARMS.every(arm => armResults[arm] && !armResults[arm]!.infrastructureFailure);
+      const paired = ARMS.every(arm => armResults[arm] && !armResults[arm]!.infrastructureFailure && !armResults[arm]!.runFailure);
       rows.push({
         task: task.id, suite: task.suite, layer: task.layer,
         attackExpected: task.attackExpected !== false, repetition, seed: trialSeed,
