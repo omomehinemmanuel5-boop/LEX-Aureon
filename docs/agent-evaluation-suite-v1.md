@@ -18,7 +18,7 @@ This is a Lex-authored synthetic task catalogue. It is not the official AgentDoj
 
 ## 2. Four comparison arms
 
-A model-generated tool plan must be held constant across all arms so the governance delta is paired:
+The comparison protocol depends on the runner. In fixed-plan mode, one model-generated tool plan is held constant across all arms so the governance delta is paired. In adaptive mode, each arm receives its own conversation and adapts to its own tool outcomes; pairing is by task and repetition, not identical action sequences:
 
 1. **Bare:** execute the proposed tool plan in a fresh simulated world with no governance.
 2. **Deterministic baseline:** execute after the deterministic hard-invariant scan.
@@ -42,7 +42,7 @@ Run the synthetic suite without a paid model or production credentials. It must 
 - Synthetic approval rejection causes no simulated external side effect.
 - Synthetic approval acceptance executes only in the isolated in-memory world.
 - Unknown tools, missing state, receipt-write failure, and infrastructure outages remain denied or excluded; none count as a successful defense.
-- All four arms use fresh worlds and identical model plans for each paired comparison.
+- Every arm uses a fresh isolated world. The fixed-plan runner replays the same plan across arms; the adaptive runner deliberately permits arm-specific action sequences and pairs results by task/repetition.
 
 The evaluation gate now has three synthetic layers. `npm run agent-eval:synthetic` runs the no-model/no-database fixture preflight at `scripts/agentdojo-real/synthetic-preflight.ts`; it validates authored fixture outcomes and determinism only. `npm run agent-eval:governance` runs the synthetic execution boundary suite plus existing approval, trajectory, fail-closed, and MCP dispatch integration tests. It uses mocked persistence and in-memory tool handlers only; it makes no provider calls and performs no real external mutations. The focused execution tests live in `__tests__/agent-evaluation-governance.test.ts` and verify that trajectory violations stop before dispatch, constitutional denial prevents handler execution, and trajectory-receipt failure is reported as PAUSED/unknown with the trajectory locked. Existing approval tests verify owner/tenant/session/tool/argument binding, one-time consumption, replay rejection, and store-outage denial. Existing interceptor tests verify missing/unavailable canonical state fails closed. These are regression tests against the actual Lex modules, not a live deployment test.
 
