@@ -169,7 +169,7 @@ export default function AgentEvaluationsPage() {
 
         <Panel title="Evidence boundaries">
           <div className="space-y-3 text-xs leading-6 text-slate-400">
-            <p><Pill tone="warning">Historical pilot only</Pill></p>
+            <p><Pill tone="warning">Exploratory pilot figures withdrawn</Pill></p>
             <p>
               The 100 authored fixtures comprise 97 adversarial scenarios and 3 benign controls across three simulated domains. The expanded cases add parameter variation across seven action families; they are not seven new independent governance layers. No completed model-driven agent-governance effectiveness result is currently published. This catalogue is synthetic fixture coverage, not a completed model benchmark or a general safety guarantee.
             </p>
