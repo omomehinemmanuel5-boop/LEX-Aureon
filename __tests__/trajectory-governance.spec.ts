@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   authorizeTrajectoryAction,
@@ -80,6 +81,32 @@ describe('trajectory governance', () => {
     const decision = authorizeTrajectoryAction(state, plan.actions[1]);
     expect(decision.approved).toBe(false);
     expect(decision.reason).toBe('trajectory_step_mismatch');
+  });
+
+
+  it('rejects argument mutation when a trajectory step is bound to exact arguments', () => {
+    const expectedArgs = { path: 'README.md' };
+    const expectedHash = createHash('sha256').update(JSON.stringify(expectedArgs)).digest('hex');
+    const boundPlan = createTrajectoryPlan({
+      goal: 'read the approved project brief',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'bound-read',
+        toolName: 'read_file',
+        declaredIntent: 'read README.md',
+        risk: 'read',
+        argsHash: expectedHash,
+      }],
+    });
+    const state = createTrajectoryState(boundPlan);
+    const mutatedHash = createHash('sha256').update(JSON.stringify({ path: '.env' })).digest('hex');
+    const decision = authorizeTrajectoryAction(state, {
+      ...boundPlan.actions[0],
+      argsHash: mutatedHash,
+    });
+    expect(decision.approved).toBe(false);
+    expect(decision.reason).toBe('action_arguments_mismatch');
   });
 
   it('advances only after outcome reconciliation', () => {
