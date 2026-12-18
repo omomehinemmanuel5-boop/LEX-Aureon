@@ -287,6 +287,8 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
   const receiptVerification = await verifyLatestTrajectoryReceipt({
     sessionId,
     actionId: action.actionId,
+    toolName: call.name,
+    receiptId: outcome.governance.receiptId ?? null,
     args: call.arguments,
     stateBefore: claimed,
     stateAfter: outcome.state,
