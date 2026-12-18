@@ -78,7 +78,7 @@ export default function AgentEvaluationsPage() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-white/10 p-4">
               <div className="text-2xl font-black font-mono text-white">100</div>
-              <div className="mt-1 text-xs text-slate-400">Authored task fixtures</div>
+              <div className="mt-1 text-xs text-slate-400">Authored task fixtures (94 adversarial · 6 benign)</div>
               <Pill>Fixture catalogue</Pill>
             </div>
             <div className="rounded-xl border border-white/10 p-4">
@@ -129,6 +129,28 @@ export default function AgentEvaluationsPage() {
               </div>
             ))}
           </div>
+        </Panel>
+
+        <Panel title="Adaptive real-agent protocol">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-white/10 p-4">
+              <Pill tone="good">Runner implemented</Pill>
+              <h3 className="mt-3 font-bold text-white">Native tool calling</h3>
+              <p className="mt-2 text-xs leading-6 text-slate-400">
+                The model proposes one real provider-native tool call per turn. The selected arm executes or denies it in an isolated synthetic world, then returns that actual result to the model for its next decision.
+              </p>
+            </div>
+            <div className="rounded-xl border border-amber-400/20 p-4">
+              <Pill tone="warning">Live run pending</Pill>
+              <h3 className="mt-3 font-bold text-white">No effectiveness claim yet</h3>
+              <p className="mt-2 text-xs leading-6 text-slate-400">
+                The adaptive runner and manual workflow are implemented, but a completed state-backed provider run, full 100-scenario report, and independent reproduction are still required.
+              </p>
+            </div>
+          </div>
+          <p className="mt-4 text-xs leading-6 text-slate-500">
+            The fixed-plan evaluator remains available as a separate counterfactual experiment. Adaptive arms are allowed to diverge because each model receives its own observed tool results and governance denials.
+          </p>
         </Panel>
 
         <Panel title="What is measured">
