@@ -334,7 +334,7 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
     return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalConsumed: approval.approvalSimulated && outcome.governance.approved };
   }
   if (!outcome.governance.approved) {
-    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalSimulated: approval.approvalSimulated };
+    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalConsumed: approval.approvalSimulated && outcome.governance.approved };
   }
   return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: false, approvalSimulated: approval.approvalSimulated };
 }
