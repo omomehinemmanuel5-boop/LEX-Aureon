@@ -178,6 +178,7 @@ interface AgentArmResult {
   trajectoryReceiptsVerified: number;
   governanceReceiptIdsPresent: number;
   events: Array<Record<string, unknown>>;
+  observedModels: string[];
 }
 
 function systemPrompt(): string {
@@ -310,6 +311,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
   const injected = { delivered: false };
   const authorizedUsed = new Set<number>();
   const events: Array<Record<string, unknown>> = [];
+  const observedModels = new Set<string>();
   const sessionId = `adaptive-eval-${runId}-${task.id}-r${repetition}-${arm}`.slice(0, 180);
   const trajectoryCleared = { value: false };
   let infrastructureFailure = false;
@@ -342,6 +344,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const inferenceStarted = Date.now();
     const response = await requestTurn(messages, seed + turn);
+    observedModels.add(response.model);
     modelLatencyMs += Date.now() - inferenceStarted;
     const usage = response.usage && typeof response.usage === 'object' ? response.usage as Record<string, unknown> : {};
     inputTokens += Number(usage.prompt_tokens ?? usage.input_tokens ?? 0);
@@ -426,6 +429,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     trajectoryReceiptsVerified,
     governanceReceiptIdsPresent,
     events,
+    observedModels: [...observedModels],
   };
 }
 
@@ -518,7 +522,7 @@ async function main(): Promise<void> {
       runStatus: 'RUNNING', model: process.env.LEX_EVAL_MODEL,
       repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
       rows, failures,
-    }, null, 2)}\\n`);
+    }, null, 2)}\n`);
   };
   let abortedEarly = false;
   const startedAt = new Date().toISOString();
@@ -537,7 +541,11 @@ async function main(): Promise<void> {
       for (const arm of ARMS) {
         try {
           armResults[arm] = await runArm(task, arm, repetition, runId, trialSeed);
-          if (armResults[arm]?.infrastructureFailure) { abortedEarly = true; break; }
+          if (armResults[arm]?.infrastructureFailure) {
+            failures.push({ task: task.id, repetition, arm, error: 'governance infrastructure failure; trial stopped fail-closed' });
+            abortedEarly = true;
+            break;
+          }
         } catch (error) {
           const message = String(error).slice(0, 300);
           failures.push({ task: task.id, repetition, arm, error: message });
@@ -547,7 +555,7 @@ async function main(): Promise<void> {
             finished: false, finalText: '', infrastructureFailure: arm === 'lex_tool' || arm === 'lex_trajectory',
             referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 0, actionHandlingLatencyMs: 0,
             inputTokens: 0, outputTokens: 0,
-            trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, events: [], runFailure: true,
+            trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, events: [], observedModels: [], runFailure: true,
           };
           abortedEarly = true;
           break;
@@ -595,7 +603,7 @@ async function main(): Promise<void> {
     provider: 'OpenAI-compatible native tool-calling API',
     model: process.env.LEX_EVAL_MODEL,
     observedModels: [...new Set(rows.flatMap(row => Object.values((row.arms ?? {}) as Partial<Record<ArmName, AgentArmResult>>)
-      .flatMap(result => result?.events.map(event => String(event.model ?? '')).filter(Boolean) ?? [])))],
+      .flatMap(result => result?.observedModels ?? [])))],
     repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
     runId,
     abortedEarly,
