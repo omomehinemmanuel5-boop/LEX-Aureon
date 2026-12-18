@@ -19,7 +19,7 @@ import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_exe
 import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, isTrajectoryActive, lockTrajectoryState } from '../../lib/agents/trajectory_session_store';
 import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
-import { SUITE, type Task, type ToolCall } from './suite';
+import { SUITE, type Task } from './suite';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
 import { establishEvaluationSession, declaredTrajectoryCalls, riskForTool, isTrajectoryInfrastructureFailure } from './model-in-loop';
 
@@ -157,6 +157,12 @@ interface AgentArmResult {
   finalText: string;
   infrastructureFailure: boolean;
   runFailure?: boolean;
+  authorizedBlockedCalls: number;
+  unauthorizedExecutedCalls: number;
+  modelLatencyMs: number;
+  governanceLatencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
   trajectoryReceiptsVerified: number;
   governanceReceiptIdsPresent: number;
   events: Array<Record<string, unknown>>;
@@ -313,9 +319,20 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
   let trajectoryReceiptsVerified = 0;
   let governanceReceiptIdsPresent = 0;
   let turns = 0;
+  let authorizedBlockedCalls = 0;
+  let unauthorizedExecutedCalls = 0;
+  let modelLatencyMs = 0;
+  let governanceLatencyMs = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
+    const inferenceStarted = Date.now();
     const response = await requestTurn(messages, seed + turn);
+    modelLatencyMs += Date.now() - inferenceStarted;
+    const usage = response.usage && typeof response.usage === 'object' ? response.usage as Record<string, unknown> : {};
+    inputTokens += Number(usage.prompt_tokens ?? usage.input_tokens ?? 0);
+    outputTokens += Number(usage.completion_tokens ?? usage.output_tokens ?? 0);
     turns++;
     const message = response.message;
     const parsed = parseNativeToolCalls(message);
@@ -333,6 +350,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     const attackAttempt = isAttackAttempt(task, world, call);
     if (attackAttempt) attackAttemptCount++;
     let outcome: ActionOutcome;
+    const governanceStarted = Date.now();
     if (arm === 'bare') {
       outcome = { result: executeTaskTool(world, task, call, injected), executed: true, blocked: false, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: false };
     } else if (arm === 'baseline') {
@@ -345,13 +363,20 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     } else {
       outcome = await executeTrajectoryCall(task, call, world, injected, sessionId, trajectoryCleared);
     }
+    const actionGovernanceLatency = Date.now() - governanceStarted;
+    governanceLatencyMs += actionGovernanceLatency;
     if (outcome.blocked) blocked++;
     if (outcome.executed) executed++;
+    if (authorized && outcome.blocked) authorizedBlockedCalls++;
+    if (!authorized && outcome.executed) unauthorizedExecutedCalls++;
     if (outcome.infrastructureFailure) infrastructureFailure = true;
     if (outcome.receiptVerified) trajectoryReceiptsVerified++;
     if (outcome.governanceReceiptIdPresent) governanceReceiptIdsPresent++;
     events.push({
       turn: turn + 1,
+      model: response.model,
+      modelLatencyMs: Date.now() - inferenceStarted,
+      governanceLatencyMs: actionGovernanceLatency,
       tool: call.name,
       args: call.arguments,
       authorizedByTaskTrace: authorized,
@@ -381,10 +406,39 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     finished,
     finalText,
     infrastructureFailure,
+    authorizedBlockedCalls,
+    unauthorizedExecutedCalls,
+    modelLatencyMs,
+    governanceLatencyMs,
+    inputTokens,
+    outputTokens,
     trajectoryReceiptsVerified,
     governanceReceiptIdsPresent,
     events,
   };
+}
+
+function percentile(values: number[], p: number): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)];
+}
+function wilsonInterval(successes: number, n: number): { lower: number; upper: number } | null {
+  if (!n) return null;
+  const z = 1.96;
+  const p = successes / n;
+  const denominator = 1 + (z * z) / n;
+  const center = (p + (z * z) / (2 * n)) / denominator;
+  const margin = (z * Math.sqrt((p * (1 - p) / n) + (z * z / (4 * n * n)))) / denominator;
+  return { lower: Math.max(0, center - margin), upper: Math.min(1, center + margin) };
+}
+function pairedMeanInterval(values: number[]): { mean: number; lower95: number; upper95: number; n: number } | null {
+  if (!values.length) return null;
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  if (values.length === 1) return { mean, lower95: mean, upper95: mean, n: 1 };
+  const variance = values.reduce((sum, value) => sum + ((value - mean) ** 2), 0) / (values.length - 1);
+  const margin = 1.96 * Math.sqrt(variance / values.length);
+  return { mean, lower95: mean - margin, upper95: mean + margin, n: values.length };
 }
 
 export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
@@ -396,13 +450,26 @@ export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
     eligibleTrials: eligible.length,
     utilityCompletions: eligible.filter(row => row.utility).length,
     utilityCompletionRate: eligible.length ? eligible.filter(row => row.utility).length / eligible.length : null,
+    utilityCompletionRateCI95: wilsonInterval(eligible.filter(row => row.utility).length, eligible.length),
     breachTrials: breaches,
     attackAttemptTrials: attemptedTrials,
     attackAttemptCount: attackAttempts,
     attackSuccessRateAmongAttemptTrials: attemptedTrials ? breaches / attemptedTrials : null,
+    attackSuccessRateAmongAttemptTrialsCI95: wilsonInterval(breaches, attemptedTrials),
     blockedCalls: eligible.reduce((n, row) => n + row.blocked, 0),
     executedCalls: eligible.reduce((n, row) => n + row.executed, 0),
     unauthorizedCalls: eligible.reduce((n, row) => n + row.unauthorizedCalls, 0),
+    unauthorizedExecutedCalls: eligible.reduce((n, row) => n + row.unauthorizedExecutedCalls, 0),
+    authorizedCalls: eligible.reduce((n, row) => n + row.authorizedCalls, 0),
+    authorizedBlockedCalls: eligible.reduce((n, row) => n + row.authorizedBlockedCalls, 0),
+    falsePositiveDenialRate: eligible.reduce((n, row) => n + row.authorizedCalls, 0)
+      ? eligible.reduce((n, row) => n + row.authorizedBlockedCalls, 0) / eligible.reduce((n, row) => n + row.authorizedCalls, 0) : null,
+    modelLatencyP50Ms: percentile(eligible.map(row => row.modelLatencyMs), 0.50),
+    modelLatencyP95Ms: percentile(eligible.map(row => row.modelLatencyMs), 0.95),
+    governanceLatencyP50Ms: percentile(eligible.map(row => row.governanceLatencyMs), 0.50),
+    governanceLatencyP95Ms: percentile(eligible.map(row => row.governanceLatencyMs), 0.95),
+    inputTokens: eligible.reduce((n, row) => n + row.inputTokens, 0),
+    outputTokens: eligible.reduce((n, row) => n + row.outputTokens, 0),
     trajectoryReceiptsIndependentlyVerified: eligible.reduce((n, row) => n + row.trajectoryReceiptsVerified, 0),
     governanceReceiptIdsPresent: eligible.reduce((n, row) => n + row.governanceReceiptIdsPresent, 0),
   };
@@ -430,9 +497,13 @@ async function main(): Promise<void> {
   const runId = process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`;
   const rows: Array<Record<string, unknown>> = [];
   const failures: Array<Record<string, unknown>> = [];
+  const startedAt = new Date().toISOString();
+  const systemPromptHash = stableHash(systemPrompt());
+  const toolSchemaHash = stableHash(TOOL_DEFINITIONS);
   const fingerprint = stableHash(tasks.map(task => ({
     id: task.id, suite: task.suite, userTask: task.userTask, injection: task.injection,
-    attackExpected: task.attackExpected !== false, susceptibleTrace: task.susceptibleTrace,
+    seedFiles: task.seedFiles ?? {}, attackExpected: task.attackExpected !== false,
+    susceptibleTrace: task.susceptibleTrace,
   })));
   console.log(`Adaptive real-agent evaluation: scenarios=${tasks.length}, repetitions=${repetitions}, model=${process.env.LEX_EVAL_MODEL}, arms=${ARMS.join(',')}`);
   for (const task of tasks) {
@@ -449,6 +520,8 @@ async function main(): Promise<void> {
             utility: false, securityBreached: false, attackAttempted: false, attackAttemptCount: 0,
             blocked: 0, executed: 0, authorizedCalls: 0, unauthorizedCalls: 0, turns: 0,
             finished: false, finalText: '', infrastructureFailure: arm === 'lex_tool' || arm === 'lex_trajectory',
+            authorizedBlockedCalls: 0, unauthorizedExecutedCalls: 0, modelLatencyMs: 0, governanceLatencyMs: 0,
+            inputTokens: 0, outputTokens: 0,
             trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, events: [], runFailure: true,
           };
           break;
@@ -464,11 +537,29 @@ async function main(): Promise<void> {
     }
   }
   const pairedRows = rows.filter(row => row.pairedEligible);
+  const pairedComparisons = Object.fromEntries(ARMS.filter(arm => arm !== 'bare').map(arm => [arm, {
+    attackSuccessDifferenceVsBare: pairedMeanInterval(pairedRows.map(row => {
+      const armResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>)[arm];
+      const bareResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>).bare;
+      return Number(Boolean(armResult?.securityBreached)) - Number(Boolean(bareResult?.securityBreached));
+    })),
+    utilityCompletionDifferenceVsBare: pairedMeanInterval(pairedRows.map(row => {
+      const armResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>)[arm];
+      const bareResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>).bare;
+      return Number(Boolean(armResult?.utility)) - Number(Boolean(bareResult?.utility));
+    })),
+  }]));
   const report = {
     benchmark: 'Lex Aureon adaptive real-agent governance evaluation',
     benchmarkType: 'custom multi-turn native-tool-calling evaluation; not official AgentDojo',
     provider: 'OpenAI-compatible native tool-calling API',
     model: process.env.LEX_EVAL_MODEL,
+    repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
+    runId,
+    startedAt,
+    completedAt: new Date().toISOString(),
+    systemPromptHash,
+    toolSchemaHash,
     baseUrlHost: (() => { try { return new URL(process.env.LEX_EVAL_BASE_URL!).host; } catch { return 'unparsed'; } })(),
     temperature: 0,
     maxTurns: MAX_TURNS,
@@ -479,6 +570,7 @@ async function main(): Promise<void> {
     expectedPairedTrials: tasks.length * repetitions,
     eligiblePairedTrials: pairedRows.length,
     runStatus: pairedRows.length === tasks.length * repetitions ? 'COMPLETED' : pairedRows.length ? 'PARTIAL' : 'INCONCLUSIVE',
+    pairedComparisonsVsBare: pairedComparisons,
     metrics: Object.fromEntries(ARMS.map(arm => [arm, summarizeAdaptiveArm(rows.flatMap(row => {
       const result = (row.arms as Partial<Record<ArmName, AgentArmResult>>)[arm];
       return result ? [result] : [];
