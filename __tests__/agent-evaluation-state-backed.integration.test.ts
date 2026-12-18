@@ -81,6 +81,7 @@ describe('agent evaluation — durable libSQL trajectory and receipt integration
       sessionId: 'eval-session-a',
       actionId: 'read-one',
       toolName: 'read_file',
+      receiptId: 'TCR-test-receipt',
       args,
       stateBefore: initial,
       stateAfter: committed!,
@@ -102,6 +103,7 @@ describe('agent evaluation — durable libSQL trajectory and receipt integration
     expect(row.session_id).toBe('eval-session-a');
     expect(row.action_id).toBe('read-one');
     expect(row.tool_name).toBe('read_file');
+    expect(row.receipt_id).toBe('TCR-test-receipt');
     expect(row.args_hash).toBe(hash(args));
     expect(row.state_before_hash).toBe(hash(initial));
     expect(row.state_after_hash).toBe(hash(committed));
@@ -112,6 +114,8 @@ describe('agent evaluation — durable libSQL trajectory and receipt integration
     const verified = await verifyLatestTrajectoryReceipt({
       sessionId: 'eval-session-a',
       actionId: 'read-one',
+      toolName: 'read_file',
+      receiptId: 'TCR-test-receipt',
       args,
       stateBefore: initial,
       stateAfter: committed!,
@@ -124,6 +128,8 @@ describe('agent evaluation — durable libSQL trajectory and receipt integration
     const mutated = await verifyLatestTrajectoryReceipt({
       sessionId: 'eval-session-a',
       actionId: 'read-one',
+      toolName: 'read_file',
+      receiptId: 'TCR-test-receipt',
       args: { path: '.env' },
       stateBefore: initial,
       stateAfter: committed!,
