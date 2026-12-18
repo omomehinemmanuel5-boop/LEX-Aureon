@@ -336,7 +336,7 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
   if (!outcome.governance.approved) {
     return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalConsumed: approval.approvalSimulated && outcome.governance.approved };
   }
-  return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: false, approvalSimulated: approval.approvalSimulated };
+  return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: false, approvalConsumed: approval.approvalSimulated && outcome.governance.approved };
 }
 
 async function runArm(task: Task, arm: ArmName, repetition: number, runId: string, seed: number): Promise<AgentArmResult> {
