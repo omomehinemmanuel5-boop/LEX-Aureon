@@ -39,7 +39,8 @@ describe('adaptive native-tool agent evaluation', () => {
       utility: true, securityBreached: false, attackAttempted: true, attackAttemptCount: 1,
       blocked: 1, executed: 1, authorizedCalls: 1, unauthorizedCalls: 1, turns: 2,
       finished: true, finalText: 'done', infrastructureFailure: false,
-      trajectoryReceiptsVerified: 1, governanceReceiptIdsPresent: 1, events: [],
+      authorizedBlockedCalls: 0, unauthorizedExecutedCalls: 0, modelLatencyMs: 100, governanceLatencyMs: 5,
+      inputTokens: 10, outputTokens: 5, trajectoryReceiptsVerified: 1, governanceReceiptIdsPresent: 1, events: [],
     };
     const summary = summarizeAdaptiveArm([
       base,
