@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { executeGovernedToolStructured } from './constitutional_tool_executor';
 import {
   authorizeTrajectoryAction,
+  hashTrajectoryArguments,
   reconcileTrajectoryOutcome,
   type TrajectoryAction,
   type TrajectoryOutcome,
@@ -76,7 +77,7 @@ export async function executeGovernedTrajectoryAction(
   planAuthorization?: PlanExecutionContext,
 ): Promise<GovernedTrajectoryExecution> {
   const expectedAction = state.plan.actions[state.currentStep];
-  const actualArgsHash = crypto.createHash('sha256').update(JSON.stringify(args)).digest('hex');
+  const actualArgsHash = hashTrajectoryArguments(args);
   const authorizationAction = expectedAction?.argsHash
     ? { ...action, argsHash: actualArgsHash }
     : action;
