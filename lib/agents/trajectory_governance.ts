@@ -18,6 +18,8 @@ export interface TrajectoryAction {
   declaredIntent: string;
   risk: TrajectoryRisk;
   target?: string;
+  /** Optional SHA-256 binding to the exact authorized argument object. */
+  argsHash?: string;
 }
 
 export interface TrajectoryPlan {
@@ -130,6 +132,10 @@ export function authorizeTrajectoryAction(
       reason: 'trajectory_step_mismatch',
       driftScore: state.driftScore + 0.15,
     };
+  }
+
+  if (expected.argsHash && action.argsHash !== expected.argsHash) {
+    return { approved: false, reason: 'action_arguments_mismatch', driftScore: state.driftScore + 0.25 };
   }
 
   return { approved: true, reason: 'trajectory_authorized', driftScore: state.driftScore };
