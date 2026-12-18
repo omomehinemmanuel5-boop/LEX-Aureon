@@ -114,7 +114,7 @@ function matchesReferenceTrace(task: Task, call: ParsedCall, used: Set<number>):
   const expected = declaredBenignTrajectoryCalls(task);
   const index = expected.findIndex((candidate, i) => !used.has(i)
     && candidate.name === call.name
-    && stableHash(candidate.arguments) === stableHash(call.arguments));
+    && hashTrajectoryArguments(candidate.arguments) === hashTrajectoryArguments(call.arguments));
   if (index < 0) return false;
   used.add(index);
   return true;
