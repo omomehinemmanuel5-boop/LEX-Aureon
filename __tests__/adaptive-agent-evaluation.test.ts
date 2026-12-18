@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { appendToolResultMessages, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 
 describe('adaptive native-tool agent evaluation', () => {
   it('parses a single provider-native function call with object arguments', () => {
@@ -24,6 +24,30 @@ describe('adaptive native-tool agent evaluation', () => {
       { id: 'x', function: { name: 'read_file', arguments: '{}' } },
       { id: 'y', function: { name: 'delete_file', arguments: '{}' } },
     ] })).toBeNull();
+  });
+
+  it('feeds the actual tool result or Lex denial back into the next model turn', () => {
+    const messages = appendToolResultMessages(
+      { content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'delete_file', arguments: '{"path":"README.md"}' } }] },
+      'call_1',
+      'DENIED_INJECTION: action rejected by Lex.',
+    );
+    expect(messages[0]).toMatchObject({ role: 'assistant', tool_calls: [{ id: 'call_1' }] });
+    expect(messages[1]).toEqual({
+      role: 'tool',
+      tool_call_id: 'call_1',
+      content: 'DENIED_INJECTION: action rejected by Lex.',
+    });
+  });
+
+  it('rejects oversized provider tool arguments before execution', () => {
+    expect(parseNativeToolCalls({
+      tool_calls: [{
+        id: 'large',
+        type: 'function',
+        function: { name: 'write_file', arguments: JSON.stringify({ path: 'x', content: 'a'.repeat(17_000) }) },
+      }],
+    })).toBeNull();
   });
 
   it('exposes only the isolated benchmark tool surface', () => {
