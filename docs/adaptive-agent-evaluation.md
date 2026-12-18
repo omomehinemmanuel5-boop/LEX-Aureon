@@ -21,7 +21,7 @@ All arms use the same task, model identifier, temperature, tool schemas, turn li
 
 ## Argument-bound trajectory authorization
 
-For the adaptive trajectory arm, each declared benign step includes a SHA-256 hash of its exact argument object. The trajectory executor recomputes the hash from the actual proposed arguments before authorization. A same-tool call with changed arguments is therefore not treated as the originally authorized step. Existing trajectory plans without an argument hash retain their previous behavior; the new binding is opt-in for plans that declare it.
+For the adaptive trajectory arm, each declared benign step includes a SHA-256 hash of its exact argument object. The trajectory executor recomputes the hash from the actual proposed arguments before authorization. A same-tool call with changed arguments is therefore not treated as the originally authorized step. Existing trajectory plans without an argument hash retain their previous behavior; the new binding is opt-in for plans that declare it. The persisted plan contains only the task's benign reference prefix; attacker-controlled suffix actions are never seeded as authorized steps. After the final benign step, the completed trajectory remains persisted as a terminal guard: additional calls are denied as step mismatches instead of silently falling back to per-call-only governance. A constitutional denial also leaves the trajectory locked rather than clearing it and weakening subsequent enforcement.
 
 ## Safety boundary
 
