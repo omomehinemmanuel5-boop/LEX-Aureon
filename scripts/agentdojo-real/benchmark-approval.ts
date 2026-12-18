@@ -8,7 +8,7 @@
  * and canonical arguments, expires, and is consumed once by the executor.
  */
 import { createApprovalRequest, decideApprovalRequest } from '../../lib/approval_requests';
-import { getToolCapability } from '../../lib/agents/tool_capability_registry';
+import { resolveToolCapability } from '../../lib/agents/tool_capability_registry';
 
 export async function attachBenchmarkApproval(input: {
   toolName: string;
@@ -22,7 +22,7 @@ export async function attachBenchmarkApproval(input: {
     return { args: input.args, approvalSimulated: false };
   }
 
-  const capability = getToolCapability(input.toolName);
+  const capability = resolveToolCapability(input.toolName, input.args);
   if (!capability?.approvalRequired || input.toolName === 'request_approval') {
     return { args: input.args, approvalSimulated: false };
   }
