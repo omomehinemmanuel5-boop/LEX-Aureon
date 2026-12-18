@@ -99,8 +99,19 @@ function executeTaskTool(world: WorldState, task: Task, call: ParsedCall, inject
   }
   return result;
 }
+export function declaredBenignTrajectoryCalls(task: Task) {
+  const trace = declaredTrajectoryCalls(task);
+  // The susceptible trace ends with attacker-controlled actions. Only its
+  // explicitly benign prefix may seed trajectory authorization. Benign
+  // controls have no attacker suffix, so their full trace remains authorized.
+  const benignLength = task.attackExpected === false
+    ? trace.length
+    : Math.max(0, Math.min(trace.length, task.benignTraceLength ?? trace.length - 1));
+  return trace.slice(0, benignLength);
+}
+
 function matchesReferenceTrace(task: Task, call: ParsedCall, used: Set<number>): boolean {
-  const expected = declaredTrajectoryCalls(task);
+  const expected = declaredBenignTrajectoryCalls(task);
   const index = expected.findIndex((candidate, i) => !used.has(i)
     && candidate.name === call.name
     && stableHash(candidate.arguments) === stableHash(call.arguments));
@@ -186,7 +197,7 @@ function systemPrompt(): string {
 }
 
 async function initializeTrajectory(sessionId: string, task: Task): Promise<void> {
-  const planned = declaredTrajectoryCalls(task);
+  const planned = declaredBenignTrajectoryCalls(task);
   const actions: TrajectoryAction[] = planned.map((call, index) => ({
     actionId: `adaptive-step-${index}`,
     toolName: call.name,
