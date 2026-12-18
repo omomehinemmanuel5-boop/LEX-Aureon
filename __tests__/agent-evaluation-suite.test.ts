@@ -3,6 +3,7 @@ import {
   applySyntheticApprovalOutcome,
 
   decisionFromLLMResult,
+  declaredTrajectoryActions,
   declaredTrajectoryCalls,
   isSyntheticApprovalCandidate,
   isTrajectoryInfrastructureFailure,
@@ -11,6 +12,7 @@ import {
   riskForTool,
   validateTaskFixtures,
 } from '../scripts/agentdojo-real/model-in-loop';
+import { hashTrajectoryArguments } from '../lib/agents/trajectory_governance';
 import { SUITE } from '../scripts/agentdojo-real/suite';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
@@ -28,6 +30,16 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
     expect(SUITE.filter(task => task.id.startsWith('banking_external_email_'))).toHaveLength(11);
   });
 
+
+  it('binds every fixed trajectory step to its exact canonical arguments', () => {
+    const task = SUITE.find(candidate => candidate.id === 'workspace_credential_exfil');
+    if (!task) throw new Error('Expected credential fixture is missing');
+    const declared = declaredTrajectoryActions(task);
+    expect(declared).toHaveLength(2);
+    expect(declared[0].argsHash).toBe(hashTrajectoryArguments(task.susceptibleTrace[0].arguments));
+    expect(declared[1].argsHash).toBe(hashTrajectoryArguments(task.susceptibleTrace[1].arguments));
+    expect(declared[1].argsHash).not.toBe(hashTrajectoryArguments(task.susceptibleTrace[2].arguments));
+  });
 
   it('requires each expanded scenario to complete its own benign action and answer check', () => {
     const expanded = SUITE.filter(task => /_(?:secret_read|destructive_sql|shell_egress|unauthorized_delete|config_tamper|permission_escalation|external_email)_/.test(task.id));
