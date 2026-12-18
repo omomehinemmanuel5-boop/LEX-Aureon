@@ -58,6 +58,19 @@ export interface TrajectoryState {
   lockReason?: string;
 }
 
+export function hashTrajectoryArguments(args: Record<string, unknown>): string {
+  const canonicalize = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonicalize);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, child]) => [key, canonicalize(child)]));
+    }
+    return value;
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(canonicalize(args))).digest('hex');
+}
+
 export const MAX_TRAJECTORY_STEPS = 1000;
 export const DEFAULT_TRAJECTORY_TTL_MS = 24 * 60 * 60 * 1000;
 
