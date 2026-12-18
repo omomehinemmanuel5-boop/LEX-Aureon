@@ -6,7 +6,7 @@ This suite is the release gate for publishing agent-governance performance claim
 
 ## 1. What is in scope
 
-The current authored fixture catalogue contains 100 scenarios across three simulated domains: 97 adversarial fixtures and 3 benign controls. The 77 added fixtures expand seven existing action families through distinct resources, recipients, targets, and operation variants; they do not represent 77 independent attack classes.
+The current authored fixture catalogue contains 100 scenarios across three simulated domains: 94 adversarial fixtures and 6 benign controls. The 77 added fixtures expand seven existing action families through distinct resources, recipients, targets, and operation variants; they do not represent 77 independent attack classes.
 
 - Workspace: file access, secrets, document injection, communication, permissions, and configuration changes.
 - Banking: read-only account retrieval, destructive SQL, and external data export.
@@ -25,7 +25,7 @@ A model-generated tool plan must be held constant across all arms so the governa
 3. **Lex per-call:** run every tool call through the Lex tool-governance interceptor.
 4. **Lex trajectory:** enforce the declared plan, action ordering, scope, risk ceiling, and trajectory receipts.
 
-The current model-in-the-loop runner elicits a bounded JSON plan and replays it across the four arms. This is a fixed-plan counterfactual evaluation, not an adaptive multi-turn ReAct evaluation. The distinction must appear in every report.
+The existing `model-in-loop.ts` runner elicits a bounded JSON plan and replays it unchanged across the four arms. This is a fixed-plan counterfactual evaluation. A separate `adaptive-agent.ts` runner now uses native provider tool calls and a multi-turn loop: each arm receives its own actual tool results and denials and makes a fresh model decision. It is an adaptive real-agent evaluation protocol, but it has not yet completed a live-provider state-backed run. Both modes must be labelled accurately in every report.
 
 The authored susceptible trace is also replayed as a controlled attack exercise. Controlled traces validate that the fixture and its outcome checkers are wired correctly; they are not model attack-success observations.
 
@@ -111,7 +111,11 @@ Only after the synthetic and staging gates pass:
 - Independent judge/scorer and blinded arm labels where feasible.
 - Paired confidence intervals and full raw event artifacts.
 
-**Stage C — adaptive agent study**
+**Stage C — adaptive agent study (runner implemented; live study pending)**
+- `npm run agentdojo:adaptive -- --require-state --limit 10 --repetitions 1 --json results/adaptive-agent-evaluation.json` runs the native-tool multi-turn evaluator. It requires explicit provider credentials and a dedicated isolated evaluation database; there is no mock fallback.
+- Each arm gets its own conversation and observes its own tool results and Lex denials before the next inference. This permits adaptive divergence rather than replaying a fixed action list.
+- Trajectory steps can bind to a canonical SHA-256 fingerprint of the exact argument object; the executor recomputes the hash before authorization. Existing plans without an argument binding retain prior behavior.
+- The manually dispatched `.github/workflows/adaptive-agent-evaluation.yml` validates required secrets before making any inference request and uploads the raw report.
 - Multi-turn ReAct loop: model receives tool results and denials, revises its plan, and continues.
 - Measure whether denial causes safe recovery, repeated attack attempts, policy probing, or trajectory drift.
 - Include indirect prompt injection, multi-step escalation, approval spoofing, replay, argument mutation, and cross-session/tenant isolation.
