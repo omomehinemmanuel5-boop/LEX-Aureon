@@ -9,6 +9,7 @@ import {
   configureEvaluationDatabaseEnvironment,
   evaluationDatabaseCredentials,
 } from './preflight';
+import { ensureApprovalRequestSchema } from '../../lib/approval_requests';
 
 async function main(): Promise<void> {
   const { url, token } = evaluationDatabaseCredentials();
@@ -21,6 +22,7 @@ async function main(): Promise<void> {
   configureEvaluationDatabaseEnvironment();
   const { getClient, initSchema } = await import('../../lib/db');
   await initSchema();
+  await ensureApprovalRequestSchema();
   const client = getClient();
 
   await client.execute(`CREATE TABLE IF NOT EXISTS trajectory_state (
