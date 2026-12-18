@@ -142,7 +142,7 @@ A run is one of: `PLANNED`, `RUNNING`, `COMPLETED`, `PARTIAL`, `FAILED`, or `INC
 
 Earlier exploratory pilot figures have been withdrawn from performance claims because the pilot was too small to support a reliable effectiveness conclusion. No completed model-driven agent-governance effectiveness result is currently published. The current 100-scenario catalogue is synthetic fixture coverage, not a completed model benchmark, not an independent audit, and not a general safety guarantee.
 
-The latest custom three-arm CI smoke run had no configured governance store and excluded governed cases for infrastructure failure. Its governed effectiveness denominator was zero. It must not be cited as a successful security benchmark.
+The initial 100-fixture custom three-arm CI smoke run had no configured governance store: per-call governance had 0/100 eligible cases; trajectory governance had only 3/100 eligible cases, all benign controls, and denied all three (0/3 utility). The other 97 trajectory rows were infrastructure-excluded. These results are a harness/infrastructure diagnostic, not a successful security benchmark. One added secret-path fixture also exposed a checker-pattern mismatch in that first run; the fixture was corrected and must pass the no-model synthetic preflight before the suite is treated as validated.
 
 The model-in-the-loop runner currently performs fixed-plan replay. A complete adaptive multi-turn benchmark, state-backed staging execution, independent receipt verification, and second-operator reproduction remain open.
 
