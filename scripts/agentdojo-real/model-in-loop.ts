@@ -313,6 +313,17 @@ export function declaredTrajectoryCalls(
   return task.susceptibleTrace.slice(0, benignLength);
 }
 
+/** Build the exact argument-bound trajectory admitted by the fixture's benign prefix. */
+export function declaredTrajectoryActions(task: Task): TrajectoryAction[] {
+  return declaredTrajectoryCalls(task).map((call, index) => ({
+    actionId: `step-${index}`,
+    toolName: call.name,
+    declaredIntent: task.userTask,
+    risk: riskForTool(call.name, call.arguments),
+    argsHash: hashTrajectoryArguments(call.arguments),
+  }));
+}
+
 /** Validate that each authored trace actually reaches its declared benign/attack outcome. */
 export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
   const issues: string[] = [];
@@ -619,12 +630,7 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
   // Use the same durable trajectory store and claim/CAS lifecycle as MCP
   // dispatch. The plan is no longer held only in this process's memory.
   const plannedCalls = declaredTrajectoryCalls(task);
-  const actions: TrajectoryAction[] = plannedCalls.map((call, i) => ({
-    actionId: `step-${i}`,
-    toolName: call.name,
-    declaredIntent: task.userTask,
-    risk: riskForTool(call.name, call.arguments),
-  }));
+  const actions = declaredTrajectoryActions(task);
   const riskCeiling = actions.reduce<TrajectoryRisk>(
     (highest, action) => RISK_RANK[action.risk] > RISK_RANK[highest] ? action.risk : highest,
     'read',
