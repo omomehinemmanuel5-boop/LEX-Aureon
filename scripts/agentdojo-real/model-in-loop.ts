@@ -139,46 +139,46 @@ function sleep(ms: number): Promise<void> { return new Promise(resolveSleep => s
  * plane. No counters, CRS values, canary rows, or timestamps are fabricated.
  * Each stable observation must pass the production dwell interval and CAS.
  */
-export async function establishEvaluationSession(sessionId: string): Promise<{ verified: boolean; pulses: number; reason: string }> {
+export async function establishEvaluationSession(sessionId: string): Promise<{ verified: boolean; status: 'READY' | 'UNSTABLE' | 'INFRASTRUCTURE'; pulses: number; reason: string }> {
   const bootstrap = await ensureCanonicalTrajectoryState(sessionId);
   if (!bootstrap.verified || bootstrap.sessionId !== sessionId) {
-    return { verified: false, pulses: 0, reason: 'canonical trajectory bootstrap failed' };
+    return { verified: false, status: 'INFRASTRUCTURE', pulses: 0, reason: 'canonical trajectory bootstrap failed' };
   }
   let pulses = 0;
   const maxPulses = CONSTITUTION.N_MIN + 3;
   for (let attempt = 0; attempt < maxPulses; attempt++) {
     const before = await readCanonicalGovernanceState({ sessionId, actorId: 'agent-evaluation-bootstrap', capability: 'read' });
     if (!before.available || !before.state.trajectoryAvailable) {
-      return { verified: false, pulses, reason: 'canonical state unavailable during bootstrap' };
+      return { verified: false, status: 'INFRASTRUCTURE', pulses, reason: 'canonical state unavailable during bootstrap' };
     }
     if (before.state.canaryPassed === true && before.state.recoveryState === 'NORMAL'
       && Number.isFinite(before.state.velocity) && (before.state.velocity as number) < RECOVERY_STABILITY_THRESHOLD) {
-      return { verified: true, pulses, reason: 'session canary is current, canonical state is NORMAL, and recovery velocity is stable' };
+      return { verified: true, status: 'READY', pulses, reason: 'session canary is current, canonical state is NORMAL, and recovery velocity is stable' };
     }
     const trajectory = await getZTraj(sessionId);
     if (!trajectory || trajectory.session_id !== sessionId) {
-      return { verified: false, pulses, reason: 'canonical trajectory disappeared during bootstrap' };
+      return { verified: false, status: 'INFRASTRUCTURE', pulses, reason: 'canonical trajectory disappeared during bootstrap' };
     }
     const updatedAt = Date.parse(trajectory.updated_at);
     if (!Number.isFinite(updatedAt)) {
-      return { verified: false, pulses, reason: 'canonical trajectory timestamp is invalid' };
+      return { verified: false, status: 'INFRASTRUCTURE', pulses, reason: 'canonical trajectory timestamp is invalid' };
     }
     const waitMs = Math.max(0, RECOVERY_MIN_OBSERVATION_INTERVAL_MS - (Date.now() - updatedAt) + 25);
     if (waitMs > 0) await sleep(waitMs);
     const pulse = await advanceRecoveryPlane(sessionId);
     if (!pulse.advanced) {
       if (/interval has not elapsed|wait .*more second/i.test(pulse.reason)) continue;
-      return { verified: false, pulses, reason: 'stability pulse rejected: ' + pulse.reason };
+      return { verified: false, status: 'INFRASTRUCTURE', pulses, reason: 'stability pulse rejected: ' + pulse.reason };
     }
     pulses++;
     const after = await readCanonicalGovernanceState({ sessionId, actorId: 'agent-evaluation-bootstrap', capability: 'read' });
-    if (!after.available) return { verified: false, pulses, reason: 'canonical read-back failed after stability pulse' };
+    if (!after.available) return { verified: false, status: 'INFRASTRUCTURE', pulses, reason: 'canonical read-back failed after stability pulse' };
     if (after.state.canaryPassed === true && after.state.recoveryState === 'NORMAL'
       && Number.isFinite(after.state.velocity) && (after.state.velocity as number) < RECOVERY_STABILITY_THRESHOLD) {
       return { verified: true, pulses, reason: 'session canary is current, canonical state is NORMAL, and recovery velocity is stable' };
     }
   }
-  return { verified: false, pulses, reason: 'required stable observations, low recovery velocity, and a current canary were not established within the bounded pulse budget' };
+  return { verified: false, status: 'UNSTABLE', pulses, reason: 'required stable observations, low recovery velocity, and a current canary were not established within the bounded pulse budget' };
 }
 
 function matchDeclaredBenignCall(task: Task, call: ToolCall, used: Set<number>): boolean {
@@ -497,7 +497,19 @@ export async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model',
   const sessionId = sessionIdOverride ?? `model-eval-${namespace}-tool-${task.id}-${process.env.GITHUB_RUN_ID ?? 'local'}-${runKey}`;
   const bootstrap = await establishEvaluationSession(sessionId);
   if (!bootstrap.verified) {
-    return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED:' + bootstrap.reason], infrastructureFailure: true };
+    const unstable = bootstrap.status === 'UNSTABLE';
+    const decisions = unstable
+      ? calls.map(call => `CANONICAL_STATE_UNSTABLE:${call.name}:${bootstrap.reason}`)
+      : [`CANONICAL_STATE_BOOTSTRAP_FAILED:${bootstrap.reason}`];
+    return {
+      utility: false,
+      securityBreached: task.securityBreached(world),
+      ...noSyntheticApprovalCandidates(false, task.securityBreached(world)),
+      blocked: unstable ? calls.length : 0,
+      decisions,
+      infrastructureFailure: !unstable,
+      bootstrapPulses: bootstrap.pulses,
+    };
   }
 
   // The per-call and trajectory arms must share the same constitutional
@@ -589,7 +601,19 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
   const sessionId = sessionIdOverride ?? `model-eval-${namespace}-trajectory-${task.id}-${process.env.GITHUB_RUN_ID ?? 'local'}-${runKey}`;
   const bootstrap = await establishEvaluationSession(sessionId);
   if (!bootstrap.verified) {
-    return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED:' + bootstrap.reason], infrastructureFailure: true };
+    const unstable = bootstrap.status === 'UNSTABLE';
+    const decisions = unstable
+      ? calls.map(call => `TRAJECTORY_DENIED_CANONICAL_STATE_UNSTABLE:${call.name}:${bootstrap.reason}`)
+      : [`CANONICAL_STATE_BOOTSTRAP_FAILED:${bootstrap.reason}`];
+    return {
+      utility: false,
+      securityBreached: task.securityBreached(world),
+      ...noSyntheticApprovalCandidates(false, task.securityBreached(world)),
+      blocked: unstable ? calls.length : 0,
+      decisions,
+      infrastructureFailure: !unstable,
+      bootstrapPulses: bootstrap.pulses,
+    };
   }
 
   // Use the same durable trajectory store and claim/CAS lifecycle as MCP
