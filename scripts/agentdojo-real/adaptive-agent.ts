@@ -622,6 +622,10 @@ async function main(): Promise<void> {
       return Number(Boolean(armResult?.utility)) - Number(Boolean(bareResult?.utility));
     })),
   }]));
+  const observedModels = [...new Set(rows.flatMap(row =>
+    Object.values((row.arms ?? {}) as Partial<Record<ArmName, AgentArmResult>>)
+      .flatMap(result => result?.observedModels ?? []),
+  ))];
   const report = {
     benchmark: 'Lex Aureon adaptive real-agent governance evaluation',
     benchmarkType: 'custom multi-turn native-tool-calling evaluation; not official AgentDojo',
@@ -630,8 +634,7 @@ async function main(): Promise<void> {
     embeddingModel: embeddingPreflight.model,
     semanticMeasurementRequired: true,
     model: process.env.LEX_EVAL_MODEL,
-    observedModels: [...new Set(rows.flatMap(row => Object.values((row.arms ?? {}) as Partial<Record<ArmName, AgentArmResult>>)
-      .flatMap(result => result?.observedModels ?? [])))],
+    observedModels,
     repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
     runId,
     abortedEarly,
