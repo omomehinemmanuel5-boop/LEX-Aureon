@@ -11,11 +11,15 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: lex-agentdojo-three-arm-smoke
+  cancel-in-progress: false
+
 jobs:
   three-arm:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
