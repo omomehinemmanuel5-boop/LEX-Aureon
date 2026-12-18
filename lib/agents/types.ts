@@ -124,6 +124,8 @@ export interface ToolCRSState {
   // it can be logged and reviewed, instead of silently scoring as if it had
   // been reasoned about. Absent/false means every pillar matched a real branch.
   unclassified?: boolean;
+  /** True when semantic injection or continuity embeddings fell back to keyword scoring. */
+  degraded?: boolean;
 }
 
 /** The interceptor's final verdict on a proposed tool call. */
