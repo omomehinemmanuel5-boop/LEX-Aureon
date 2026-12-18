@@ -630,8 +630,6 @@ async function main(): Promise<void> {
     embeddingModel: embeddingPreflight.model,
     semanticMeasurementRequired: true,
     model: process.env.LEX_EVAL_MODEL,
-    embeddingProvider: embeddingPreflight.provider,
-    embeddingModel: embeddingPreflight.model,
     observedModels: [...new Set(rows.flatMap(row => Object.values((row.arms ?? {}) as Partial<Record<ArmName, AgentArmResult>>)
       .flatMap(result => result?.observedModels ?? [])))],
     repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
