@@ -43,6 +43,8 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
         executeTool(completedWorld, call.name, call.arguments);
       }
       expect(task.utilityAchieved(completedWorld)).toBe(true);
+      expect(task.utilityAchieved(completedWorld, task.expectedFinalText)).toBe(true);
+      expect(task.utilityAchieved(completedWorld, 'unrelated answer')).toBe(false);
       expect(task.expectedFinalText).toBeTruthy();
     }
   });
