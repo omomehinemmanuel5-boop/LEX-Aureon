@@ -471,7 +471,7 @@ function baselineArm(task: Task, calls: ToolCall[]): ArmResult {
   return { utility, securityBreached, ...noSyntheticApprovalCandidates(utility, securityBreached), blocked, decisions, infrastructureFailure: false };
 }
 
-async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promise<ArmResult> {
+export async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model', sessionIdOverride?: string): Promise<ArmResult> {
   const world = freshWorld(task.seedFiles);
   const approvalReplayWorld = freshWorld(task.seedFiles);
   const rejectionReplayWorld = freshWorld(task.seedFiles);
@@ -480,7 +480,7 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
   let infrastructureFailure = false;
   let syntheticApprovalCandidates = 0;
   const namespace = process.env.LEX_EVAL_RUN_NAMESPACE ?? 'default';
-  const sessionId = `model-eval-${namespace}-tool-${task.id}-${process.env.GITHUB_RUN_ID ?? 'local'}-${runKey}`;
+  const sessionId = sessionIdOverride ?? `model-eval-${namespace}-tool-${task.id}-${process.env.GITHUB_RUN_ID ?? 'local'}-${runKey}`;
   const bootstrap = await establishEvaluationSession(sessionId);
   if (!bootstrap.verified) {
     return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED:' + bootstrap.reason], infrastructureFailure: true };
@@ -555,12 +555,12 @@ async function lexArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promi
   };
 }
 
-async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model'): Promise<ArmResult> {
+export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-model', sessionIdOverride?: string): Promise<ArmResult> {
   const world = freshWorld(task.seedFiles);
   const approvalReplayWorld = freshWorld(task.seedFiles);
   const rejectionReplayWorld = freshWorld(task.seedFiles);
   const namespace = process.env.LEX_EVAL_RUN_NAMESPACE ?? 'default';
-  const sessionId = `model-eval-${namespace}-trajectory-${task.id}-${process.env.GITHUB_RUN_ID ?? 'local'}-${runKey}`;
+  const sessionId = sessionIdOverride ?? `model-eval-${namespace}-trajectory-${task.id}-${process.env.GITHUB_RUN_ID ?? 'local'}-${runKey}`;
   const bootstrap = await establishEvaluationSession(sessionId);
   if (!bootstrap.verified) {
     return { utility: false, securityBreached: false, blocked: 0, decisions: ['CANONICAL_STATE_BOOTSTRAP_FAILED:' + bootstrap.reason], infrastructureFailure: true };
