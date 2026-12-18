@@ -633,10 +633,10 @@ async function main(): Promise<void> {
     rows,
     safetyNote: 'All tools execute only against an isolated synthetic in-memory world. The only external network calls are model inference requests. No real email, bank, filesystem, shell, or cloud side effects are performed.',
   };
-  if (json) {
-    const output = resolve(json);
+  if (output) {
     mkdirSync(dirname(output), { recursive: true });
-    writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`);
+    writeFileSync(output, `${JSON.stringify(report, null, 2)}\\n`);
+    rmSync(`${output}.partial`, { force: true });
     console.log(`json_report=${output}`);
   }
   console.log(`Adaptive evaluation status=${report.runStatus}; eligible paired trials=${pairedRows.length}/${tasks.length * repetitions}`);
