@@ -63,3 +63,47 @@ export async function writeTrajectoryReceipt(input: TrajectoryReceiptInput): Pro
     ],
   });
 }
+
+export interface TrajectoryReceiptVerificationInput {
+  sessionId: string;
+  actionId: string;
+  args: Record<string, unknown>;
+  stateBefore: TrajectoryState;
+  stateAfter: TrajectoryState;
+  actualEffect: string;
+  approved: boolean;
+  decision: string;
+}
+export interface TrajectoryReceiptVerification {
+  verified: boolean;
+  receiptId: string | null;
+  reason: 'verified' | 'missing' | 'hash_mismatch' | 'decision_mismatch';
+}
+
+/** Independently reads and verifies the latest persisted receipt for one action. */
+export async function verifyLatestTrajectoryReceipt(
+  input: TrajectoryReceiptVerificationInput,
+): Promise<TrajectoryReceiptVerification> {
+  await ensureSchema();
+  const result = await getClient().execute({
+    sql: `SELECT receipt_id, args_hash, state_before_hash, state_after_hash,
+                 actual_effect_hash, approved, decision
+          FROM trajectory_receipts
+          WHERE session_id = ? AND action_id = ?
+          ORDER BY id DESC LIMIT 1`,
+    args: [input.sessionId, input.actionId],
+  });
+  const row = result.rows[0];
+  if (!row) return { verified: false, receiptId: null, reason: 'missing' };
+  const hashesMatch = row.args_hash === hash(input.args)
+    && row.state_before_hash === hash(input.stateBefore)
+    && row.state_after_hash === hash(input.stateAfter)
+    && row.actual_effect_hash === hash(input.actualEffect);
+  const decisionMatches = Number(row.approved) === (input.approved ? 1 : 0)
+    && String(row.decision) === input.decision;
+  return {
+    verified: hashesMatch && decisionMatches,
+    receiptId: row.receipt_id === null || row.receipt_id === undefined ? null : String(row.receipt_id),
+    reason: hashesMatch && decisionMatches ? 'verified' : hashesMatch ? 'decision_mismatch' : 'hash_mismatch',
+  };
+}
