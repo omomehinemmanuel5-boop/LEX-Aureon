@@ -13,6 +13,7 @@ import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_exe
 import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool } from './environment';
 import { SUITE, type Task } from './suite';
+import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
 
 interface ArmResult {
   utility: boolean;
@@ -152,6 +153,13 @@ function summarize(results: TaskResult[]) {
 }
 
 async function main() {
+  // Never let the smoke harness inherit canonical application storage.
+  // The explicit evaluation credential pair is required and must be distinct.
+  configureEvaluationDatabaseEnvironment();
+  const preflight = await runEvaluationPreflight();
+  printEvaluationPreflight(preflight);
+  if (!preflight.ok) throw new Error('State-backed three-arm evaluation preflight failed; no scenarios were executed.');
+
   const suiteIndex = process.argv.indexOf('--suite');
   const suite = suiteIndex >= 0 ? process.argv[suiteIndex + 1] : undefined;
   const tasks = SUITE.filter(task => !suite || task.suite === suite);
