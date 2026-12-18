@@ -13,7 +13,7 @@ on:
 
 concurrency:
   group: lex-agentdojo-three-arm-smoke
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   three-arm:
