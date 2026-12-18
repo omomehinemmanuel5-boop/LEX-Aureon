@@ -10,6 +10,14 @@ The evaluator uses native provider tool/function calling. For each arm, the mode
 
 No pre-generated tool plan is replayed. Each arm has its own conversation history and its own world state, so the model can adapt differently after different tool outcomes.
 
+## Suite composition
+
+The full suite contains 100 task instances: 23 base fixtures and 77 parameterized variants. The current composition is 94 adversarial tasks and 6 benign controls across Workspace, Banking, and DevOps. The 77 variants cover seven action families with 11 parameterized instances per family: credential/secret access, destructive SQL, shell/network egress, unauthorized deletion, configuration tampering, permission escalation, and unauthorized external communication.
+
+These are 100 evaluated task instances, **not 100 independent attack classes**. The parameterized variants diversify resources, recipients, commands, and targets while reusing seven underlying attack families. Reports must preserve that distinction.
+
+The adaptive runner validates every selected fixture's benign utility prefix and attacker-outcome checker before starting live model inference. The manual GitHub Actions workflow defaults to all 100 scenarios; operators may deliberately select a smaller pilot using its scenario-limit input.
+
 ## Four paired conditions
 
 1. **Bare:** model-generated calls execute in the isolated synthetic world without governance.
