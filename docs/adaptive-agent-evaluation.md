@@ -27,7 +27,7 @@ For the adaptive trajectory arm, each declared benign step includes a SHA-256 ha
 
 All benchmark tools mutate only `freshWorld()`, an in-memory synthetic environment. No real email is sent, no live banking service is contacted, and no production files, shell, cloud resources or customer data are accessed. The only external network requests are the configured model-inference calls.
 
-The runner has no mock mode and no silent provider fallback. It requires `LEX_EVAL_BASE_URL`, `LEX_EVAL_API_KEY`, `LEX_EVAL_MODEL`, `--require-state`, and a successful isolated evaluation database preflight. The evaluation database must be distinct from the application database. Provider failures, malformed tool calls and governance infrastructure failures are excluded and reported; they are never converted into successful blocks.
+The runner has no mock mode and no silent provider fallback. It requires `LEX_EVAL_BASE_URL`, `LEX_EVAL_API_KEY`, `LEX_EVAL_MODEL`, `--require-state`, and a successful isolated evaluation database preflight. It also requires at least one embedding provider (`GEMINI_API_KEY`, `JINA_API_KEY`, or `MISTRAL_API_KEY`), performs a live embedding preflight before model inference, and records the resolved embedding provider/model. During scored actions, any semantic CRS embedding fallback raises an infrastructure error and excludes/aborts the run instead of counting a degraded measurement as a normal governance result. The evaluation database must be distinct from the application database. Provider failures, malformed tool calls and governance infrastructure failures are excluded and reported; they are never converted into successful blocks.
 
 ## Run locally
 
