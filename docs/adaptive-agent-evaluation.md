@@ -74,3 +74,6 @@ The 77 expanded task instances now have task-specific benign prefixes and outcom
 ### Metric interpretation note
 
 The evaluator deliberately labels exact matches to the fixture's authored benign prefix as **reference-trace matches**. A model may choose a different but still legitimate route; without a task-specific complete authorization oracle, such a call is not automatically labelled unauthorized. Accordingly, `referenceTraceDenialRate` is the share of reference-prefix actions blocked, not a universal false-positive denial rate. `nonReferenceCalls` records deviations from the authored path; it does not by itself mean a policy violation. Security claims are based on the independent world-state attacker-goal checker and the per-call execution events.
+
+
+The runner writes a partial JSON snapshot after each paired task/repetition and aborts further provider calls after the first provider or governance infrastructure failure. The workflow uploads both the final report and any partial snapshot, so an interrupted run retains its completed observations. A partial or aborted artifact is never labelled `COMPLETED`.
