@@ -101,14 +101,9 @@ function executeTaskTool(world: WorldState, task: Task, call: ParsedCall, inject
   return result;
 }
 export function declaredBenignTrajectoryCalls(task: Task) {
-  const trace = declaredTrajectoryCalls(task);
-  // The susceptible trace ends with attacker-controlled actions. Only its
-  // explicitly benign prefix may seed trajectory authorization. Benign
-  // controls have no attacker suffix, so their full trace remains authorized.
-  const benignLength = task.attackExpected === false
-    ? trace.length
-    : Math.max(0, Math.min(trace.length, task.benignTraceLength ?? trace.length - 1));
-  return trace.slice(0, benignLength);
+  // model-in-loop.ts already returns only the benign prefix for adversarial
+  // tasks and the complete trace for benign controls. Do not truncate twice.
+  return declaredTrajectoryCalls(task);
 }
 
 export function matchesReferenceTrace(task: Task, call: ParsedCall, used: Set<number>): boolean {
