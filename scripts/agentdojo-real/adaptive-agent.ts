@@ -68,6 +68,18 @@ export function taskToolDefinitions(): typeof TOOL_DEFINITIONS {
   return TOOL_DEFINITIONS;
 }
 
+/** Build the exact provider conversation update after one tool result or denial. */
+export function appendToolResultMessages(
+  assistantMessage: Record<string, unknown>,
+  callId: string,
+  result: string,
+): ChatMessage[] {
+  return [
+    { role: 'assistant', content: assistantMessage.content ?? null, tool_calls: assistantMessage.tool_calls },
+    { role: 'tool', tool_call_id: callId, content: result.slice(0, MAX_TOOL_RESULT_CHARS) },
+  ];
+}
+
 function stableHash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
@@ -344,7 +356,6 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
       break;
     }
     const rawCalls = message.tool_calls as NativeCall[];
-    messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: rawCalls });
     const call = parsed[0];
     const authorized = isAuthorizedCall(task, call, authorizedUsed);
     if (authorized) referenceTraceMatchedCalls++; else nonReferenceCalls++;
@@ -390,7 +401,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
       trajectoryReceiptVerified: outcome.receiptVerified,
       governanceReceiptIdPresent: outcome.governanceReceiptIdPresent,
     });
-    messages.push({ role: 'tool', tool_call_id: call.id, content: outcome.result.slice(0, MAX_TOOL_RESULT_CHARS) });
+    messages.push(...appendToolResultMessages(message, call.id, outcome.result));
     if (infrastructureFailure) break;
   }
   if (!finished && !infrastructureFailure) finalText = 'MAX_TURNS_REACHED';
