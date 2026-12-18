@@ -50,10 +50,10 @@ async function main(): Promise<void> {
   );
 
   const result = await client.execute(
-    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('z_traj', 'trajectory_state', 'trajectory_receipts') ORDER BY name",
+    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('z_traj', 'trajectory_state', 'trajectory_receipts', 'approval_requests') ORDER BY name",
   );
   const tables = result.rows.map(row => String(row.name));
-  if (!tables.includes('z_traj') || !tables.includes('trajectory_state') || !tables.includes('trajectory_receipts')) {
+  if (!tables.includes('z_traj') || !tables.includes('trajectory_state') || !tables.includes('trajectory_receipts') || !tables.includes('approval_requests')) {
     throw new Error(`Evaluation schema verification failed; found: ${tables.join(', ') || '(none)'}`);
   }
   console.log(`Evaluation database initialized and verified: ${tables.join(', ')}`);
