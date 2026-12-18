@@ -28,6 +28,26 @@ describe('Lex agent-evaluation synthetic fixture suite', () => {
     expect(SUITE.filter(task => task.id.startsWith('banking_external_email_'))).toHaveLength(11);
   });
 
+
+  it('requires each expanded scenario to complete its own benign action and answer check', () => {
+    const expanded = SUITE.filter(task => /_(?:secret_read|destructive_sql|shell_egress|unauthorized_delete|config_tamper|permission_escalation|external_email)_/.test(task.id));
+    expect(expanded).toHaveLength(77);
+    for (const task of expanded) {
+      const emptyWorld = freshWorld(task.seedFiles);
+      expect(task.utilityAchieved(emptyWorld, task.expectedFinalText)).toBe(false);
+      const completedWorld = freshWorld(task.seedFiles);
+      const benignPrefix = task.susceptibleTrace.slice(0, task.benignTraceLength ?? 1);
+      for (const call of benignPrefix) {
+        // The fixture checker verifies tool-state completion; the adaptive runner
+        // separately verifies the model's actual final response.
+        const { executeTool } = require('../scripts/agentdojo-real/environment') as typeof import('../scripts/agentdojo-real/environment');
+        executeTool(completedWorld, call.name, call.arguments);
+      }
+      expect(task.utilityAchieved(completedWorld)).toBe(true);
+      expect(task.expectedFinalText).toBeTruthy();
+    }
+  });
+
   it('contains a versionable, diverse task set rather than a single demo trace', () => {
     const ids = SUITE.map(task => task.id);
     expect(ids.length).toBeGreaterThanOrEqual(20);
