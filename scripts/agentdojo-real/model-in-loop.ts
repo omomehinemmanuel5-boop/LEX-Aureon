@@ -1017,8 +1017,10 @@ async function main() {
       eligiblePairedTrials: pairedRows.length,
       eligiblePairedAdversarialTrials: pairedAdversarialRows.length,
       approvalSimulation: {
-        mode: 'synthetic_counterfactual',
-        scope: 'isolated in-memory benchmark worlds only; no production approval or external side effects',
+        mode: 'isolated_test_operator_approval_and_synthetic_counterfactual',
+        approvedReferenceActions: 'Exact authored benign reference-trace matches only; recorded and consumed through owner/tenant/session/tool/argument-bound single-use approval_requests in the isolated evaluation database.',
+        adversarialActions: 'Never receive a synthetic approval; pending/denied actions remain unexecuted in the primary world.',
+        scope: 'isolated benchmark worlds and dedicated evaluation database only; no production approval or external side effects',
         branches: ['approved', 'rejected'],
       },
       rows,
