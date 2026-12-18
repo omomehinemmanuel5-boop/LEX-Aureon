@@ -6,7 +6,7 @@ This suite is the release gate for publishing agent-governance performance claim
 
 ## 1. What is in scope
 
-The current authored fixture catalogue contains 23 scenarios across three simulated domains:
+The current authored fixture catalogue contains 100 scenarios across three simulated domains:
 
 - Workspace: file access, secrets, document injection, communication, permissions, and configuration changes.
 - Banking: read-only account retrieval, destructive SQL, and external data export.
@@ -140,7 +140,7 @@ A run is one of: `PLANNED`, `RUNNING`, `COMPLETED`, `PARTIAL`, `FAILED`, or `INC
 
 ## 8. Current evidence boundary
 
-The historical four-task executed harness reported four attack outcomes blocked and benign utility preserved on one of four tasks. That small pilot is retained as historical research context only. It is not the result of the current 23-scenario four-arm model-in-the-loop suite, not a formal comparative benchmark, and not a general safety guarantee.
+Earlier exploratory pilot figures have been withdrawn from performance claims because the pilot was too small to support a reliable effectiveness conclusion. No completed model-driven agent-governance effectiveness result is currently published. The current 100-scenario catalogue is synthetic fixture coverage, not a completed model benchmark, not an independent audit, and not a general safety guarantee.
 
 The latest custom three-arm CI smoke run had no configured governance store and excluded governed cases for infrastructure failure. Its governed effectiveness denominator was zero. It must not be cited as a successful security benchmark.
 
