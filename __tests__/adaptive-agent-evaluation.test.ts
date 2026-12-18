@@ -78,6 +78,6 @@ describe('adaptive native-tool agent evaluation', () => {
     expect(summary.attackAttemptTrials).toBe(2);
     expect(summary.attackSuccessRateAmongAttemptTrials).toBe(0.5);
     expect(summary.referenceTraceDenialRate).toBe(0);
-    expect(summary.actionHandlingLatencyP50Ms).toBe(5);
+    expect(summary.actionHandlingPerTrialP50Ms).toBe(5);
   });
 });
