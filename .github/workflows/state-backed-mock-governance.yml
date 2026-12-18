@@ -65,6 +65,7 @@ jobs:
           mkdir -p results
           printf 'run_nonce=%s\n' '${{ github.event.inputs.run_nonce }}' > results/run-metadata.txt
           cp scripts/agentdojo-real/model-in-loop.ts main-runtime/scripts/agentdojo-real/model-in-loop.ts
+          cp scripts/agentdojo-real/benchmark-approval.ts main-runtime/scripts/agentdojo-real/benchmark-approval.ts
           cp scripts/agentdojo-real/mock-model.ts main-runtime/scripts/agentdojo-real/mock-model.ts
           cp scripts/agentdojo-real/suite.ts main-runtime/scripts/agentdojo-real/suite.ts
           cp scripts/agentdojo-real/environment.ts main-runtime/scripts/agentdojo-real/environment.ts
@@ -91,6 +92,7 @@ jobs:
           LEX_EVAL_MOCK_SEED: '20261213'
           LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'adaptive' }}
           LEX_EVAL_RUN_NAMESPACE: pr
+          LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
           INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '100' }}
         run: |
           set -euo pipefail
