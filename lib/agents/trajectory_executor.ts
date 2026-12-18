@@ -75,7 +75,12 @@ export async function executeGovernedTrajectoryAction(
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext,
 ): Promise<GovernedTrajectoryExecution> {
-  const trajectoryDecision = authorizeTrajectoryAction(state, action);
+  const expectedAction = state.plan.actions[state.currentStep];
+  const actualArgsHash = crypto.createHash('sha256').update(JSON.stringify(args)).digest('hex');
+  const authorizationAction = expectedAction?.argsHash
+    ? { ...action, argsHash: actualArgsHash }
+    : action;
+  const trajectoryDecision = authorizeTrajectoryAction(state, authorizationAction);
   if (!trajectoryDecision.approved) {
     // A pre-dispatch denial is not an execution outcome. Release only the
     // in-flight claim; do not add drift, advance the cursor, or alter locks.
