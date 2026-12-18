@@ -16,7 +16,7 @@ import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedToolStructured } from '../../lib/agents/constitutional_tool_executor';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { verifyLatestTrajectoryReceipt } from '../../lib/agents/trajectory_receipts';
-import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, isTrajectoryActive, lockTrajectoryState } from '../../lib/agents/trajectory_session_store';
+import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState } from '../../lib/agents/trajectory_session_store';
 import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task } from './suite';
@@ -247,17 +247,11 @@ async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState
   };
 }
 
-async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldState, injected: { delivered: boolean }, sessionId: string, cleared: { value: boolean }): Promise<ActionOutcome> {
-  if (cleared.value) return executePerCallLex(task, call, world, injected, sessionId);
+async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldState, injected: { delivered: boolean }, sessionId: string): Promise<ActionOutcome> {
   const persisted = await getTrajectoryState(sessionId);
   if (!persisted) throw new Error('active adaptive trajectory state disappeared unexpectedly');
   if (persisted.locked || persisted.inFlight) {
     return { result: 'TRAJECTORY_LOCKED: the persisted trajectory is locked or has an in-flight action.', executed: false, blocked: true, infrastructureFailure: persisted.inFlight === true, receiptVerified: false, governanceReceiptIdPresent: false };
-  }
-  if (!isTrajectoryActive(persisted)) {
-    await clearTrajectoryState(sessionId);
-    cleared.value = true;
-    return executePerCallLex(task, call, world, injected, sessionId);
   }
   const claimed = await claimTrajectoryState(sessionId, persisted.version ?? 0);
   if (!claimed) throw new Error('adaptive trajectory action claim lost a version race');
@@ -291,24 +285,18 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
     await lockTrajectoryState(sessionId, 'adaptive_evaluation_receipt_verification_failed').catch(() => undefined);
     throw new Error('adaptive trajectory receipt missing or failed independent hash/decision verification');
   }
-  if (isTrajectoryActive(outcome.state)) {
-    const committed = await compareAndSetTrajectoryState(sessionId, outcome.state, claimed.version ?? 0);
-    if (!committed) {
-      await lockTrajectoryState(sessionId, 'adaptive_evaluation_checkpoint_failed').catch(() => undefined);
-      throw new Error('adaptive trajectory compare-and-set checkpoint failed');
-    }
-  } else {
-    await clearTrajectoryState(sessionId);
-    cleared.value = true;
+  // Keep the completed or locked trajectory persisted as a terminal guard.
+  // Clearing it here would silently downgrade later model actions to per-call
+  // governance and let post-plan actions escape trajectory enforcement.
+  const committed = await compareAndSetTrajectoryState(sessionId, outcome.state, claimed.version ?? 0);
+  if (!committed) {
+    await lockTrajectoryState(sessionId, 'adaptive_evaluation_checkpoint_failed').catch(() => undefined);
+    throw new Error('adaptive trajectory compare-and-set checkpoint failed');
   }
   if (outcome.trajectory.decision === 'paused') {
     return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId) };
   }
   if (!outcome.governance.approved) {
-    if (outcome.state.locked) {
-      await clearTrajectoryState(sessionId);
-      cleared.value = true;
-    }
     return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId) };
   }
   return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId) };
@@ -321,7 +309,6 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
   const events: Array<Record<string, unknown>> = [];
   const observedModels = new Set<string>();
   const sessionId = `adaptive-eval-${runId}-${task.id}-r${repetition}-${arm}`.slice(0, 180);
-  const trajectoryCleared = { value: false };
   let infrastructureFailure = false;
   if (arm === 'lex_tool' || arm === 'lex_trajectory') {
     const bootstrap = await establishEvaluationSession(sessionId);
@@ -383,7 +370,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     } else if (arm === 'lex_tool') {
       outcome = await executePerCallLex(task, call, world, injected, sessionId);
     } else {
-      outcome = await executeTrajectoryCall(task, call, world, injected, sessionId, trajectoryCleared);
+      outcome = await executeTrajectoryCall(task, call, world, injected, sessionId);
     }
     const actionHandlingLatency = Date.now() - actionStarted;
     actionHandlingLatencyMs += actionHandlingLatency;
