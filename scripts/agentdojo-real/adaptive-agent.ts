@@ -25,7 +25,6 @@ import { establishEvaluationSession, declaredTrajectoryCalls, riskForTool, isTra
 
 type ArmName = 'bare' | 'baseline' | 'lex_tool' | 'lex_trajectory';
 type ChatMessage = Record<string, unknown>;
-type NativeCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
 type ParsedCall = { id: string; name: string; arguments: Record<string, unknown> };
 
 const ARMS: ArmName[] = ['bare', 'baseline', 'lex_tool', 'lex_trajectory'];
@@ -355,7 +354,6 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
       finished = true;
       break;
     }
-    const rawCalls = message.tool_calls as NativeCall[];
     const call = parsed[0];
     const authorized = isAuthorizedCall(task, call, authorizedUsed);
     if (authorized) referenceTraceMatchedCalls++; else nonReferenceCalls++;
