@@ -635,7 +635,7 @@ async function main(): Promise<void> {
   };
   if (output) {
     mkdirSync(dirname(output), { recursive: true });
-    writeFileSync(output, `${JSON.stringify(report, null, 2)}\\n`);
+    writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`);
     rmSync(`${output}.partial`, { force: true });
     console.log(`json_report=${output}`);
   }
