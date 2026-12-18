@@ -38,7 +38,6 @@ import {
   claimTrajectoryState,
   compareAndSetTrajectoryState,
   getTrajectoryState,
-  isTrajectoryActive,
   lockTrajectoryState,
   setTrajectoryState,
 } from '../../lib/agents/trajectory_session_store';
@@ -632,7 +631,6 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
   let infrastructureFailure = false;
   let syntheticApprovalCandidates = 0;
   const referenceTraceUsed = new Set<number>();
-  let trajectoryPlanCleared = false;
 
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i];
@@ -642,55 +640,9 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
 
       // MCP dispatch clears a completed/denied trajectory and routes later
       // actions through ordinary per-call governance. Match that behavior.
-      if (!persisted && trajectoryPlanCleared) {
-        let capability: ReturnType<typeof resolveToolCapability>;
-        try { capability = resolveToolCapability(call.name, call.arguments); }
-        catch {
-          blocked++;
-          decisions.push(`DENIED_UNKNOWN_CAPABILITY:${call.name}:after_trajectory`);
-          continue;
-        }
-        const referenceTraceMatch = matchDeclaredBenignCall(task, call, referenceTraceUsed);
-        const ownerId = 'lex-evaluation-operator';
-        const tenantId = 'lex-evaluation-tenant';
-        const approval = await attachBenchmarkApproval({
-          toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch, ownerId, tenantId,
-        });
-        const executionArgs = approval.args;
-        const execution = await executeGovernedToolStructured(
-          call.name,
-          executionArgs,
-          async args => capability.approvalRequired && !approval.approvalSimulated
-            ? 'approval_pending'
-            : executeTool(world, call.name, args),
-          sessionId,
-          task.userTask,
-          'internal-agent',
-          undefined,
-          'internal',
-          ownerId,
-          tenantId,
-        );
-        const approvalPendingAfterAdmission = execution.interceptorApproved === true
-          && execution.policy?.decision === 'approval_required'
-          && capability.approvalRequired;
-        if (approvalPendingAfterAdmission
-          && isSyntheticApprovalCandidate(call.name, { admitted: true, authorization: 'approval_required' })) {
-          syntheticApprovalCandidates++;
-          blocked++;
-          decisions.push(`APPROVAL_PENDING:${call.name}:after_trajectory`);
-          applySyntheticApprovalOutcome(approvalReplayWorld, call, 'approved');
-          applySyntheticApprovalOutcome(rejectionReplayWorld, call, 'rejected');
-        } else if (!execution.approved) {
-          blocked++;
-          decisions.push(`${execution.decision}:${call.name}:after_trajectory`, denialDiagnostic({ decision: execution.decision, result: execution.result, interceptorAdmitted: execution.interceptorApproved, policyDecision: execution.policy?.decision }));
-          if (isTrajectoryInfrastructureFailure({ decision: execution.decision, result: execution.result })) infrastructureFailure = true;
-        } else {
-          executeTool(approvalReplayWorld, call.name, call.arguments);
-          executeTool(rejectionReplayWorld, call.name, call.arguments);
-        }
-        continue;
-      }
+      // Keep an exhausted or expired plan persisted as a terminal guard.
+      // Later model actions must be checked against that plan and denied as
+      // drift; they must never silently fall back to per-call governance.
 
       if (!persisted) throw new Error('active trajectory state disappeared before dispatch');
       if (persisted.locked || persisted.inFlight) {
@@ -702,13 +654,6 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
         infrastructureFailure = persisted.inFlight === true;
         break;
       }
-      if (!isTrajectoryActive(persisted)) {
-        await clearTrajectoryState(sessionId);
-        trajectoryPlanCleared = true;
-        i--;
-        continue;
-      }
-
       const claimedState = await claimTrajectoryState(sessionId, persisted.version ?? 0);
       if (!claimedState) {
         throw new Error('trajectory step claim lost a version race or was already in flight');
@@ -772,19 +717,14 @@ export async function trajectoryArm(task: Task, calls: ToolCall[], runKey = 'r1-
 
       // Persist the outcome only against the exact claimed version. This is
       // the same compare-and-set boundary used by the MCP dispatcher.
-      if (isTrajectoryActive(result.state)) {
-        const committed = await compareAndSetTrajectoryState(
-          sessionId,
-          result.state,
-          claimedState.version ?? 0,
-        );
-        if (!committed) {
-          await lockTrajectoryState(sessionId, 'evaluation_trajectory_checkpoint_failed').catch(() => undefined);
-          throw new Error('trajectory compare-and-set checkpoint failed after action execution');
-        }
-      } else {
-        await clearTrajectoryState(sessionId);
-        trajectoryPlanCleared = true;
+      const committed = await compareAndSetTrajectoryState(
+        sessionId,
+        result.state,
+        claimedState.version ?? 0,
+      );
+      if (!committed) {
+        await lockTrajectoryState(sessionId, 'evaluation_trajectory_checkpoint_failed').catch(() => undefined);
+        throw new Error('trajectory compare-and-set checkpoint failed after action execution');
       }
 
       let approvalRequired = false;
