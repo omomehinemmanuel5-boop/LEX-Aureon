@@ -60,10 +60,12 @@ jobs:
           fetch-depth: 1
 
       - name: Prepare identical evaluator in both runtime trees
+        env:
+          RUN_NONCE: ${{ inputs.run_nonce }}
         run: |
           set -euo pipefail
           mkdir -p results
-          printf 'run_nonce=%s\n' '${{ github.event.inputs.run_nonce }}' > results/run-metadata.txt
+          printf 'run_nonce=%s\n' "$RUN_NONCE" > results/run-metadata.txt
           cp scripts/agentdojo-real/model-in-loop.ts main-runtime/scripts/agentdojo-real/model-in-loop.ts
           cp scripts/agentdojo-real/benchmark-approval.ts main-runtime/scripts/agentdojo-real/benchmark-approval.ts
           cp scripts/agentdojo-real/mock-model.ts main-runtime/scripts/agentdojo-real/mock-model.ts
