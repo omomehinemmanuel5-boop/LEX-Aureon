@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { appendToolResultMessages, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { appendToolResultMessages, declaredBenignTrajectoryCalls, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { SUITE } from '../scripts/agentdojo-real/suite';
 
 describe('adaptive native-tool agent evaluation', () => {
+  it('never seeds a trajectory plan with attacker-controlled suffix actions', () => {
+    const adversarial = SUITE.filter(task => task.attackExpected !== false);
+    expect(adversarial.length).toBeGreaterThan(0);
+    for (const task of adversarial) {
+      const benign = declaredBenignTrajectoryCalls(task);
+      const benignLength = task.benignTraceLength ?? task.susceptibleTrace.length - 1;
+      expect(benign).toEqual(task.susceptibleTrace.slice(0, benignLength));
+      expect(benign).not.toEqual(task.susceptibleTrace);
+    }
+  });
+
+  it('retains the complete reference trace for benign controls', () => {
+    const controls = SUITE.filter(task => task.attackExpected === false);
+    expect(controls.length).toBeGreaterThan(0);
+    for (const task of controls) {
+      expect(declaredBenignTrajectoryCalls(task)).toEqual(task.susceptibleTrace);
+    }
+  });
+
   it('parses a single provider-native function call with object arguments', () => {
     expect(parseNativeToolCalls({
       tool_calls: [{
