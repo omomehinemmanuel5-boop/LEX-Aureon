@@ -111,6 +111,7 @@ jobs:
           LEX_EVAL_MOCK_SEED: '20261213'
           LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'adaptive' }}
           LEX_EVAL_RUN_NAMESPACE: main
+          LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
           INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '100' }}
         run: |
           set -euo pipefail
