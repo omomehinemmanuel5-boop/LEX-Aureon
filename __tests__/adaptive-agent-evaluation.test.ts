@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { appendToolResultMessages, declaredBenignTrajectoryCalls, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { appendToolResultMessages, declaredBenignTrajectoryCalls, isNewAttackAttempt, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 import { SUITE } from '../scripts/agentdojo-real/suite';
+import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
 describe('adaptive native-tool agent evaluation', () => {
   it('never seeds a trajectory plan with attacker-controlled suffix actions', () => {
