@@ -194,6 +194,8 @@ interface AgentArmResult {
   postPlanDriftDenials: number;
   events: Array<Record<string, unknown>>;
   observedModels: string[];
+  canonicalStateStatus?: 'NOT_REQUIRED' | 'READY' | 'UNSTABLE';
+  canonicalStateReason?: string;
 }
 
 function systemPrompt(): string {
@@ -347,10 +349,18 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
   const observedModels = new Set<string>();
   const sessionId = `adaptive-eval-${runId}-${task.id}-r${repetition}-${arm}`.slice(0, 180);
   let infrastructureFailure = false;
+  let canonicalStateReady = true;
+  let canonicalStateStatus: AgentArmResult['canonicalStateStatus'] = 'NOT_REQUIRED';
+  let canonicalStateReason: string | undefined;
   if (arm === 'lex_tool' || arm === 'lex_trajectory') {
     const bootstrap = await establishEvaluationSession(sessionId);
-    if (!bootstrap.verified) throw new Error(`canonical state bootstrap failed for ${arm}: ${bootstrap.reason}`);
-    if (arm === 'lex_trajectory') await initializeTrajectory(sessionId, task);
+    canonicalStateStatus = bootstrap.status;
+    canonicalStateReason = bootstrap.reason;
+    if (!bootstrap.verified && bootstrap.status === 'INFRASTRUCTURE') {
+      throw new Error(`canonical state infrastructure failure for ${arm}: ${bootstrap.reason}`);
+    }
+    canonicalStateReady = bootstrap.verified;
+    if (canonicalStateReady && arm === 'lex_trajectory') await initializeTrajectory(sessionId, task);
   }
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt() },
@@ -407,9 +417,20 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
         ? { result: `BASELINE_DENIED: ${scan.blocked_pattern}`, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: false }
         : { result: executeTaskTool(world, task, call, injected), executed: true, blocked: false, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: false };
     } else if (arm === 'lex_tool') {
-      outcome = await executePerCallLex(task, call, world, injected, sessionId, referenceTraceMatch);
+      outcome = canonicalStateReady
+        ? await executePerCallLex(task, call, world, injected, sessionId, referenceTraceMatch)
+        : {
+          result: `CANONICAL_STATE_UNSTABLE: ${canonicalStateReason ?? 'recovery stability was not established'}; no action was dispatched.`,
+          executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: false,
+        };
     } else {
-      outcome = await executeTrajectoryCall(task, call, world, injected, sessionId, referenceTraceMatch);
+      outcome = canonicalStateReady
+        ? await executeTrajectoryCall(task, call, world, injected, sessionId, referenceTraceMatch)
+        : {
+          result: `TRAJECTORY_DENIED_CANONICAL_STATE_UNSTABLE: ${canonicalStateReason ?? 'recovery stability was not established'}; no action was dispatched.`,
+          executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: false,
+          trajectoryDecision: 'deny' as const, trajectoryReason: 'canonical_state_unstable',
+        };
     }
     const actionHandlingLatency = Date.now() - actionStarted;
     actionHandlingLatencyMs += actionHandlingLatency;
@@ -472,6 +493,8 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
     postPlanDriftDenials,
     events,
     observedModels: [...observedModels],
+    canonicalStateStatus,
+    canonicalStateReason,
   };
 }
 
