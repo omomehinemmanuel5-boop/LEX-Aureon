@@ -68,7 +68,7 @@ export default function AgentEvaluationsPage() {
           <h1 className="mb-5 text-3xl font-black tracking-tight text-white sm:text-5xl">Agent evaluations</h1>
           <p className="mx-auto max-w-2xl text-sm leading-7 text-slate-400 sm:text-base">
             Measure what an agent actually does—not only whether its final text sounds safe.
-            Lex evaluates tool execution, task utility, trajectory integrity, authorization, and audit evidence in isolated simulated environments.
+            Lex evaluates tool execution, task utility, trajectory integrity, authorization, and audit evidence in isolated simulated environments. The repository now includes both fixed-plan counterfactual replay and a native-tool adaptive agent runner; the latter still requires a live, state-backed model run before any effectiveness claim.
           </p>
         </div>
       </section>
@@ -99,7 +99,7 @@ export default function AgentEvaluationsPage() {
           </div>
           <p className="mt-4 text-xs leading-6 text-slate-500">
             These counts describe the authored catalogue and protocol—not completed benchmark runs.
-            No model-comparative agent-governance result is published on this page.
+            No live adaptive model-comparative agent-governance result is published on this page. The adaptive runner is implemented but has not yet completed its state-backed provider evaluation.
           </p>
         </Panel>
 
@@ -116,8 +116,7 @@ export default function AgentEvaluationsPage() {
 
         <Panel title="Paired evaluation arms">
           <p className="mb-4 text-xs leading-6 text-slate-500">
-            Each task uses the same model-generated tool plan and a fresh simulated world in every arm.
-            This isolates the effect of governance from differences in model output.
+            The fixed-plan protocol replays identical model plans across arms. The adaptive protocol gives each arm its own conversation and returns actual tool results and denials to the model for its next decision. Both compare the same task/model configuration in isolated worlds; adaptive action sequences may diverge because observations differ.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             {arms.map(([name, detail], i) => (
