@@ -13,9 +13,9 @@ describe('evaluation preflight', () => {
   });
 
   it('prefers dedicated evaluation credentials and maps them for Lex internals', () => {
-    vi.stubEnv('TURSO_DATABASE_URL', 'production-url');
+    vi.stubEnv('TURSO_DATABASE_URL', 'libsql://production.example');
     vi.stubEnv('TURSO_AUTH_TOKEN', 'production-token');
-    vi.stubEnv('TURSO_EVAL_DATABASE_URL', 'evaluation-url');
+    vi.stubEnv('TURSO_EVAL_DATABASE_URL', 'libsql://evaluation.example');
     vi.stubEnv('TURSO_EVAL_AUTH_TOKEN', 'evaluation-token');
     expect(evaluationDatabaseCredentials()).toEqual({ url: 'evaluation-url', token: 'evaluation-token' });
     configureEvaluationDatabaseEnvironment();
