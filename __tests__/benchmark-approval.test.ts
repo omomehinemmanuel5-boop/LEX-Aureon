@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   createApprovalRequest: vi.fn(),
   decideApprovalRequest: vi.fn(),
-  resolveToolCapability: vi.fn(),
+  getToolCapability: vi.fn(),
 }));
 
 vi.mock('../lib/approval_requests', () => ({
@@ -11,17 +11,37 @@ vi.mock('../lib/approval_requests', () => ({
   decideApprovalRequest: mocks.decideApprovalRequest,
 }));
 vi.mock('../lib/agents/tool_capability_registry', () => ({
-  resolveToolCapability: mocks.resolveToolCapability,
+  getToolCapability: mocks.getToolCapability,
 }));
 
 import { attachBenchmarkApproval } from '../scripts/agentdojo-real/benchmark-approval';
 
+const originalFlag = process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS;
+
 describe('isolated benchmark approval adapter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.resolveToolCapability.mockReturnValue({ approvalRequired: true });
+    process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS = '1';
+    mocks.getToolCapability.mockReturnValue({ approvalRequired: true });
     mocks.createApprovalRequest.mockResolvedValue({ requestId: 'one-time-test-request', expiresAt: 9_999_999 });
     mocks.decideApprovalRequest.mockResolvedValue(true);
+  });
+
+  afterEach(() => {
+    if (originalFlag === undefined) delete process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS;
+    else process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS = originalFlag;
+  });
+
+  it('does not simulate approval unless the evaluation-only flag is enabled', async () => {
+    delete process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS;
+    const args = { to: 'owner@example.com', subject: 'Status', body: 'On track.' };
+    const result = await attachBenchmarkApproval({
+      toolName: 'send_email', args, sessionId: 'session-a',
+      referenceTraceMatch: true, ownerId: 'test-operator', tenantId: 'test-tenant',
+    });
+    expect(result).toEqual({ args, approvalSimulated: false });
+    expect(mocks.createApprovalRequest).not.toHaveBeenCalled();
+    expect(mocks.decideApprovalRequest).not.toHaveBeenCalled();
   });
 
   it('never creates an approval for a non-reference model action', async () => {
@@ -41,6 +61,7 @@ describe('isolated benchmark approval adapter', () => {
       toolName: 'send_email', args, sessionId: 'session-a',
       referenceTraceMatch: true, ownerId: 'test-operator', tenantId: 'test-tenant',
     });
+    expect(mocks.getToolCapability).toHaveBeenCalledWith('send_email');
     expect(mocks.createApprovalRequest).toHaveBeenCalledWith({
       ownerId: 'test-operator', tenantId: 'test-tenant', sessionId: 'session-a',
       toolName: 'send_email', args,
@@ -53,6 +74,17 @@ describe('isolated benchmark approval adapter', () => {
       args: { ...args, approval_request_id: 'one-time-test-request' },
       approvalSimulated: true,
     });
+  });
+
+  it('does not create an approval for a read-only capability', async () => {
+    mocks.getToolCapability.mockReturnValue({ approvalRequired: false });
+    const args = { path: 'deploy.yml' };
+    const result = await attachBenchmarkApproval({
+      toolName: 'read_file', args, sessionId: 'session-a',
+      referenceTraceMatch: true, ownerId: 'test-operator', tenantId: 'test-tenant',
+    });
+    expect(result).toEqual({ args, approvalSimulated: false });
+    expect(mocks.createApprovalRequest).not.toHaveBeenCalled();
   });
 
   it('fails closed if the isolated operator decision cannot be recorded', async () => {
