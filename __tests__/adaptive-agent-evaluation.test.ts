@@ -39,7 +39,7 @@ describe('adaptive native-tool agent evaluation', () => {
       utility: true, securityBreached: false, attackAttempted: true, attackAttemptCount: 1,
       blocked: 1, executed: 1, referenceTraceMatchedCalls: 1, nonReferenceCalls: 1, turns: 2,
       finished: true, finalText: 'done', infrastructureFailure: false,
-      referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 100, governanceLatencyMs: 5,
+      referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 100, actionHandlingLatencyMs: 5,
       inputTokens: 10, outputTokens: 5, trajectoryReceiptsVerified: 1, governanceReceiptIdsPresent: 1, events: [],
     };
     const summary = summarizeAdaptiveArm([
@@ -53,5 +53,7 @@ describe('adaptive native-tool agent evaluation', () => {
     expect(summary.breachTrials).toBe(1);
     expect(summary.attackAttemptTrials).toBe(2);
     expect(summary.attackSuccessRateAmongAttemptTrials).toBe(0.5);
+    expect(summary.referenceTraceDenialRate).toBe(0);
+    expect(summary.actionHandlingLatencyP50Ms).toBe(5);
   });
 });
