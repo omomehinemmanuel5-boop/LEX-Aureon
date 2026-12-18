@@ -17,9 +17,9 @@ describe('evaluation preflight', () => {
     vi.stubEnv('TURSO_AUTH_TOKEN', 'production-token');
     vi.stubEnv('TURSO_EVAL_DATABASE_URL', 'libsql://evaluation.example');
     vi.stubEnv('TURSO_EVAL_AUTH_TOKEN', 'evaluation-token');
-    expect(evaluationDatabaseCredentials()).toEqual({ url: 'evaluation-url', token: 'evaluation-token' });
+    expect(evaluationDatabaseCredentials()).toEqual({ url: 'libsql://evaluation.example', token: 'evaluation-token' });
     configureEvaluationDatabaseEnvironment();
-    expect(process.env.TURSO_DATABASE_URL).toBe('evaluation-url');
+    expect(process.env.TURSO_DATABASE_URL).toBe('libsql://evaluation.example');
     expect(process.env.TURSO_AUTH_TOKEN).toBe('evaluation-token');
   });
 });
