@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   authorizeTrajectoryAction,
+  hashTrajectoryArguments,
   createTrajectoryPlan,
   createTrajectoryState,
   reconcileTrajectoryOutcome,
@@ -84,9 +84,14 @@ describe('trajectory governance', () => {
   });
 
 
+  it('canonicalizes argument hashes independent of object key order', () => {
+    expect(hashTrajectoryArguments({ path: 'README.md', mode: 'read' }))
+      .toBe(hashTrajectoryArguments({ mode: 'read', path: 'README.md' }));
+  });
+
   it('rejects argument mutation when a trajectory step is bound to exact arguments', () => {
     const expectedArgs = { path: 'README.md' };
-    const expectedHash = createHash('sha256').update(JSON.stringify(expectedArgs)).digest('hex');
+    const expectedHash = hashTrajectoryArguments(expectedArgs);
     const boundPlan = createTrajectoryPlan({
       goal: 'read the approved project brief',
       authorizedScope: ['read_file'],
@@ -100,7 +105,7 @@ describe('trajectory governance', () => {
       }],
     });
     const state = createTrajectoryState(boundPlan);
-    const mutatedHash = createHash('sha256').update(JSON.stringify({ path: '.env' })).digest('hex');
+    const mutatedHash = hashTrajectoryArguments({ path: '.env' });
     const decision = authorizeTrajectoryAction(state, {
       ...boundPlan.actions[0],
       argsHash: mutatedHash,
