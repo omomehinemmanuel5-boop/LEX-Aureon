@@ -25,7 +25,7 @@ import { establishEvaluationSession, declaredTrajectoryCalls, riskForTool, isTra
 
 type ArmName = 'bare' | 'baseline' | 'lex_tool' | 'lex_trajectory';
 type ChatMessage = Record<string, unknown>;
-type ParsedCall = { id: string; name: string; arguments: Record<string, unknown> };
+export type ParsedCall = { id: string; name: string; arguments: Record<string, unknown> };
 
 const ARMS: ArmName[] = ['bare', 'baseline', 'lex_tool', 'lex_trajectory'];
 const MAX_TURNS = Math.max(1, Math.min(30, Number(process.env.LEX_AGENT_MAX_TURNS ?? 12) || 12));
