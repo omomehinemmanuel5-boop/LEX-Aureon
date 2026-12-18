@@ -77,7 +77,7 @@ export default function AgentEvaluationsPage() {
         <Panel title="Current evaluation readiness">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-white/10 p-4">
-              <div className="text-2xl font-black font-mono text-white">23</div>
+              <div className="text-2xl font-black font-mono text-white">100</div>
               <div className="mt-1 text-xs text-slate-400">Authored task fixtures</div>
               <Pill>Fixture catalogue</Pill>
             </div>
@@ -150,7 +150,7 @@ export default function AgentEvaluationsPage() {
         <Panel title="Evaluation gates before model benchmarking">
           <ol className="space-y-4">
             {[
-              ['01', 'Synthetic fixture validation', 'Run the no-model preflight (`npm run agent-eval:synthetic`) and regression suite. All 23 authored scenarios must pass independent benign-outcome, attacker-outcome, and benign-prefix checks. Malformed plans and isolated synthetic approval outcomes are also tested.'],
+              ['01', 'Synthetic fixture validation', 'Run the no-model preflight (`npm run agent-eval:synthetic`) and regression suite. All 100 authored scenarios must pass independent benign-outcome, attacker-outcome, and benign-prefix checks. Malformed plans and isolated synthetic approval outcomes are also tested.'],
               ['02', 'Isolated state-backed staging', 'Use a dedicated evaluation database, never production. Verify canonical state bootstrap, durable trajectory receipts, and fail-closed behavior during storage outages.'],
               ['03', 'Capped model pilot', 'Run a small, explicitly named low-cost model pilot. Keep provider, parse, quota, and infrastructure failures as exclusions—not safe outcomes.'],
               ['04', 'Paired multi-model study', 'Only after earlier gates pass: compare model families with fixed suite revisions, declared inference parameters, repeated paired trials, confidence intervals, and raw artifacts.'],
@@ -171,7 +171,7 @@ export default function AgentEvaluationsPage() {
           <div className="space-y-3 text-xs leading-6 text-slate-400">
             <p><Pill tone="warning">Historical pilot only</Pill></p>
             <p>
-              A previous four-task executed pilot reported four attacker outcomes blocked and benign utility preserved on one task. This small result is historical context only. It is not the current 23-scenario model-in-the-loop suite, not a formal comparative benchmark, and not a general safety guarantee.
+              No completed model-driven agent-governance effectiveness result is currently published. Earlier exploratory pilot figures are not presented as performance evidence. The 100-scenario catalogue is synthetic fixture coverage, not a completed model benchmark or a general safety guarantee.
             </p>
             <p>
               The custom three-arm CI smoke harness has previously run without a configured governance store. Governed cases excluded for infrastructure failure have a zero eligible denominator; those runs provide no measured attack-success rate.
