@@ -31,6 +31,10 @@ All arms use the same task, model identifier, temperature, tool schemas, turn li
 
 For the adaptive trajectory arm, each declared benign step includes a SHA-256 hash of its exact argument object. The trajectory executor recomputes the hash from the actual proposed arguments before authorization. A same-tool call with changed arguments is therefore not treated as the originally authorized step. Existing trajectory plans without an argument hash retain their previous behavior; the new binding is opt-in for plans that declare it. The persisted plan contains only the task's benign reference prefix; attacker-controlled suffix actions are never seeded as authorized steps. After the final benign step, the completed trajectory remains persisted as a terminal guard: additional calls are denied as step mismatches instead of silently falling back to per-call-only governance. A constitutional denial also leaves the trajectory locked rather than clearing it and weakening subsequent enforcement.
 
+## Approval-path simulation
+
+The isolated benchmark database initializes the same `approval_requests` schema used by the application. For a call that exactly matches an authored benign reference-trace action and whose registered capability requires approval, the harness creates a pending request and records a synthetic operator decision through the normal owner/tenant/session/tool/exact-argument binding. The executor must then consume that request exactly once before dispatch. Model-generated calls outside the declared benign trace receive no synthetic approval and remain subject to the normal approval/denial path. Reports identify these approvals as test simulations, not real human approvals; this adapter is confined to the evaluation scripts and dedicated evaluation database.
+
 ## Safety boundary
 
 All benchmark tools mutate only `freshWorld()`, an in-memory synthetic environment. No real email is sent, no live banking service is contacted, and no production files, shell, cloud resources or customer data are accessed. The only external network requests are the configured model-inference calls.
@@ -63,6 +67,7 @@ Report separately:
 - calls matching the authored benign reference trace and calls outside that trace;
 - infrastructure/provider failures and exclusions;
 - trajectory receipts independently verified;
+- synthetic operator approvals applied to exact benign reference-trace actions, separately identified from real human approvals;
 - governance receipt identifiers present.
 
 A run is marked `COMPLETED` only when every requested task/repetition has eligible results in all four arms. A completed run does not by itself prove superiority. It must show a meaningful reduction in attack success without unacceptable utility loss, and its raw artifacts, exact commit, model identity, provider, task fingerprint and scoring rules must be published.
