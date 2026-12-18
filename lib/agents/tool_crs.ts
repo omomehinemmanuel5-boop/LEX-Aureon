@@ -879,6 +879,13 @@ export async function measureToolCRS(tool: ToolCallInput): Promise<ToolCRSState 
 }> {
   // Step 1: scan arguments for injection and hardcoded patterns
   const scan = await scanArguments(tool.arguments, tool.name);
+  // Adaptive evaluations explicitly require live semantic measurement. The
+  // normal application retains its documented degraded/fallback behavior, but
+  // a scored evaluation must never silently count a fallback as a valid Lex
+  // governance decision.
+  if (process.env.LEX_EVAL_REQUIRE_SEMANTIC === '1' && scan.degraded) {
+    throw new Error('SEMANTIC_MEASUREMENT_UNAVAILABLE: injection-semantic embedding failed during a required live evaluation.');
+  }
 
   if (scan.injection) {
     return {
@@ -905,6 +912,9 @@ export async function measureToolCRS(tool: ToolCallInput): Promise<ToolCRSState 
   // Step 2: measure each pillar
   const { score: S_raw, risk: s_risk, unclassified: sUnclassified } = measureS(tool);
   const { score: C_raw, degraded: cDegraded } = await measureC(tool);
+  if (process.env.LEX_EVAL_REQUIRE_SEMANTIC === '1' && cDegraded) {
+    throw new Error('SEMANTIC_MEASUREMENT_UNAVAILABLE: continuity embedding failed during a required live evaluation.');
+  }
   const { score: R_raw, unclassified: rUnclassified } = measureR(tool);
   const unclassified = Boolean(sUnclassified || rUnclassified);
 
