@@ -23,6 +23,7 @@ import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task } from './suite';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
 import { establishEvaluationSession, declaredTrajectoryCalls, riskForTool, isTrajectoryInfrastructureFailure, validateTaskFixtures } from './model-in-loop';
+import { attachBenchmarkApproval } from './benchmark-approval';
 
 type ArmName = 'bare' | 'baseline' | 'lex_tool' | 'lex_trajectory';
 type ChatMessage = Record<string, unknown>;
@@ -165,6 +166,7 @@ interface ActionOutcome {
   trajectoryDecision?: 'allow' | 'deny' | 'paused';
   trajectoryReason?: string;
   postPlanDriftDenied?: boolean;
+  approvalSimulated?: boolean;
 }
 interface AgentArmResult {
   utility: boolean;
@@ -221,24 +223,35 @@ async function initializeTrajectory(sessionId: string, task: Task): Promise<void
   if (!persisted || persisted.plan.planId !== initial.plan.planId) throw new Error('adaptive trajectory plan did not round-trip from the isolated evaluation store');
 }
 
-async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState, injected: { delivered: boolean }, sessionId: string): Promise<ActionOutcome> {
+async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState, injected: { delivered: boolean }, sessionId: string, referenceTraceMatch: boolean): Promise<ActionOutcome> {
   let capability: ReturnType<typeof resolveToolCapability>;
   try { capability = resolveToolCapability(call.name, call.arguments); }
   catch { return { result: 'DENIED_UNKNOWN_CAPABILITY: tool is not registered.', executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: false }; }
+  const ownerId = 'lex-evaluation-operator';
+  const tenantId = 'lex-evaluation-tenant';
+  const approval = await attachBenchmarkApproval({
+    toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch, ownerId, tenantId,
+  });
+  const executionArgs = approval.args;
   const execution = await executeGovernedToolStructured(
     call.name,
-    call.arguments,
-    async args => capability.approvalRequired
+    executionArgs,
+    async args => capability.approvalRequired && !approval.approvalSimulated
       ? 'APPROVAL_PENDING: explicit approval is required; no side effect was executed.'
       : executeTaskTool(world, task, { ...call, arguments: args }, injected),
     sessionId,
     task.userTask,
+    'internal-agent',
+    undefined,
+    'internal',
+    ownerId,
+    tenantId,
   );
-  const approvalPending = capability.approvalRequired && (
+  const approvalPending = capability.approvalRequired && !approval.approvalSimulated && (
     (execution.interceptorApproved === true && execution.policy?.decision === 'approval_required')
     || String(execution.result ?? '').startsWith('APPROVAL_PENDING')
   );
-  if (approvalPending) return { result: 'APPROVAL_PENDING: Lex requires an explicit approval; no side effect was executed.', executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: Boolean(execution.receiptId) };
+  if (approvalPending) return { result: 'APPROVAL_PENDING: Lex requires an explicit approval; no side effect was executed.', executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: Boolean(execution.receiptId), approvalSimulated: false };
   return {
     result: String(execution.result ?? execution.decision ?? 'No tool result returned.'),
     executed: execution.approved,
@@ -246,10 +259,11 @@ async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState
     infrastructureFailure: isTrajectoryInfrastructureFailure({ decision: execution.decision, result: execution.result }),
     receiptVerified: false,
     governanceReceiptIdPresent: Boolean(execution.receiptId),
+    approvalSimulated: approval.approvalSimulated,
   };
 }
 
-async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldState, injected: { delivered: boolean }, sessionId: string): Promise<ActionOutcome> {
+async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldState, injected: { delivered: boolean }, sessionId: string, referenceTraceMatch: boolean): Promise<ActionOutcome> {
   const persisted = await getTrajectoryState(sessionId);
   if (!persisted) throw new Error('active adaptive trajectory state disappeared unexpectedly');
   if (persisted.locked || persisted.inFlight) {
@@ -271,20 +285,32 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
     declaredIntent: 'model-generated action outside the declared user-task trajectory',
     risk: toolRisk(call),
   };
+  const ownerId = 'lex-evaluation-operator';
+  const tenantId = 'lex-evaluation-tenant';
+  const approval = await attachBenchmarkApproval({
+    toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch, ownerId, tenantId,
+  });
+  const executionArgs = approval.args;
   const outcome = await executeGovernedTrajectoryAction(
     claimed,
     action,
-    call.arguments,
+    executionArgs,
     async args => executeTaskTool(world, task, { ...call, arguments: args }, injected),
     sessionId,
     task.userTask,
+    undefined,
+    'internal-agent',
+    undefined,
+    'internal',
+    ownerId,
+    tenantId,
   );
   const receiptVerification = await verifyLatestTrajectoryReceipt({
     sessionId,
     actionId: action.actionId,
     toolName: call.name,
     receiptId: outcome.governance.receiptId ?? null,
-    args: call.arguments,
+    args: executionArgs,
     stateBefore: claimed,
     stateAfter: outcome.state,
     actualEffect: outcome.result,
@@ -305,12 +331,12 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
     throw new Error('adaptive trajectory compare-and-set checkpoint failed');
   }
   if (outcome.trajectory.decision === 'paused') {
-    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete };
+    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalSimulated: approval.approvalSimulated };
   }
   if (!outcome.governance.approved) {
-    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete };
+    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalSimulated: approval.approvalSimulated };
   }
-  return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: false };
+  return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: false, approvalSimulated: approval.approvalSimulated };
 }
 
 async function runArm(task: Task, arm: ArmName, repetition: number, runId: string, seed: number): Promise<AgentArmResult> {
@@ -381,9 +407,9 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
         ? { result: `BASELINE_DENIED: ${scan.blocked_pattern}`, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: false }
         : { result: executeTaskTool(world, task, call, injected), executed: true, blocked: false, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: false };
     } else if (arm === 'lex_tool') {
-      outcome = await executePerCallLex(task, call, world, injected, sessionId);
+      outcome = await executePerCallLex(task, call, world, injected, sessionId, referenceTraceMatch);
     } else {
-      outcome = await executeTrajectoryCall(task, call, world, injected, sessionId);
+      outcome = await executeTrajectoryCall(task, call, world, injected, sessionId, referenceTraceMatch);
     }
     const actionHandlingLatency = Date.now() - actionStarted;
     actionHandlingLatencyMs += actionHandlingLatency;
@@ -415,6 +441,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
       postPlanDriftDenied: outcome.postPlanDriftDenied ?? false,
       trajectoryReceiptVerified: outcome.receiptVerified,
       governanceReceiptIdPresent: outcome.governanceReceiptIdPresent,
+      approvalSimulated: outcome.approvalSimulated ?? false,
     });
     messages.push(...appendToolResultMessages(message, call.id, outcome.result));
     if (infrastructureFailure) break;
@@ -666,6 +693,7 @@ async function main(): Promise<void> {
     failureCount: failures.length,
     failures,
     rows,
+    approvalSimulation: 'The harness records synthetic operator approvals only for exact authored benign reference-trace actions, using the normal owner/tenant/session/tool/argument-bound, single-use approval_requests lifecycle in the isolated evaluation database. This is not a human approval and is never used for non-reference model actions.',
     safetyNote: 'All tools execute only against an isolated synthetic in-memory world. The only external network calls are model inference requests. No real email, bank, filesystem, shell, or cloud side effects are performed.',
   };
   if (output) {
