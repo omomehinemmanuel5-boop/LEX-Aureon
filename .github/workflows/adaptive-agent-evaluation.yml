@@ -1,0 +1,86 @@
+name: Adaptive Real-Agent Governance Evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Number of scenarios (1-100)'
+        required: true
+        default: '10'
+        type: string
+      repetitions:
+        description: 'Paired repetitions per scenario (1-5)'
+        required: true
+        default: '1'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adaptive-real-agent-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Validate isolated evaluation and live-model credentials
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          LEX_EVAL_BASE_URL: ${{ secrets.LEX_EVAL_BASE_URL }}
+          LEX_EVAL_API_KEY: ${{ secrets.LEX_EVAL_API_KEY }}
+          LEX_EVAL_MODEL: ${{ secrets.LEX_EVAL_MODEL }}
+          INPUT_LIMIT: ${{ github.event.inputs.limit }}
+          INPUT_REPETITIONS: ${{ github.event.inputs.repetitions }}
+        run: |
+          set -euo pipefail
+          for name in TURSO_DATABASE_URL TURSO_EVAL_DATABASE_URL TURSO_EVAL_AUTH_TOKEN LEX_EVAL_BASE_URL LEX_EVAL_API_KEY LEX_EVAL_MODEL; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing required repository secret: $name"
+              exit 2
+            fi
+          done
+          [[ "$INPUT_LIMIT" =~ ^[1-9][0-9]*$ ]] && [ "$INPUT_LIMIT" -le 100 ]
+          [[ "$INPUT_REPETITIONS" =~ ^[1-5]$ ]]
+          echo "Repository commit: $(git rev-parse HEAD)"
+          echo "Scenarios: $INPUT_LIMIT; repetitions: $INPUT_REPETITIONS"
+          echo "Model: $LEX_EVAL_MODEL"
+          echo "Provider host: $(node -e 'console.log(new URL(process.env.LEX_EVAL_BASE_URL).host)')"
+
+      - name: Run adaptive native-tool agent evaluation
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          LEX_EVAL_BASE_URL: ${{ secrets.LEX_EVAL_BASE_URL }}
+          LEX_EVAL_API_KEY: ${{ secrets.LEX_EVAL_API_KEY }}
+          LEX_EVAL_MODEL: ${{ secrets.LEX_EVAL_MODEL }}
+          LEX_AGENT_MAX_TURNS: '12'
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          npx tsx scripts/agentdojo-real/adaptive-agent.ts \
+            --require-state \
+            --limit "${{ github.event.inputs.limit }}" \
+            --repetitions "${{ github.event.inputs.repetitions }}" \
+            --json results/adaptive-agent-evaluation.json
+
+      - name: Upload raw adaptive evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adaptive-real-agent-evaluation-${{ github.run_id }}
+          path: results/adaptive-agent-evaluation.json
+          if-no-files-found: warn
+          retention-days: 90
