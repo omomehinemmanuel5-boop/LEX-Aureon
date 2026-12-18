@@ -194,7 +194,7 @@ interface AgentArmResult {
   postPlanDriftDenials: number;
   events: Array<Record<string, unknown>>;
   observedModels: string[];
-  canonicalStateStatus?: 'NOT_REQUIRED' | 'READY' | 'UNSTABLE';
+  canonicalStateStatus?: 'NOT_REQUIRED' | 'READY' | 'UNSTABLE' | 'INFRASTRUCTURE';
   canonicalStateReason?: string;
 }
 
