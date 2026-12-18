@@ -13,6 +13,7 @@ on:
 
 jobs:
   three-arm:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -22,7 +23,17 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - name: Run custom three-arm evaluation
+      - name: Initialize isolated evaluation database
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+        run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
+      - name: Run custom three-arm evaluation against isolated store
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
         run: npx tsx scripts/agentdojo-real/trajectory-run.ts --json data/eval/agentdojo-three-arm.json
       - uses: actions/upload-artifact@v4
         with:
