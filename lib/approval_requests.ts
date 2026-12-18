@@ -4,16 +4,16 @@ import { getToolCapability } from './agents/tool_capability_registry';
 
 const REQUEST_TTL_MS = 15 * 60 * 1000;
 const APPROVAL_METADATA_KEYS = new Set([
-  'approval_token', 'approval_id', 'approval_request_id', 'approval', 'approval_request',
+  'approval_token', 'approval_id', 'approval_request_id', 'approval', 'approval_request', '__provenance', '__lex_provenance',
 ]);
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
-function withoutApprovalMetadata(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutApprovalMetadata);
+function withoutApprovalMetadata(value: unknown, stripReservedMetadata = false): unknown {
+  if (Array.isArray(value)) return value.map(entry => withoutApprovalMetadata(entry));
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter(([key]) => !APPROVAL_METADATA_KEYS.has(key))
+    .filter(([key]) => !stripReservedMetadata || !APPROVAL_METADATA_KEYS.has(key))
     .map(([key, entry]) => [key, withoutApprovalMetadata(entry)]));
 }
 
@@ -28,7 +28,7 @@ function stableJson(value: unknown): string {
 
 /** Canonical SHA-256 digest shared by approval creation and execution. */
 export function approvalArgsHash(args: Record<string, unknown>): string {
-  const clean = withoutApprovalMetadata(args) as JsonValue;
+  const clean = withoutApprovalMetadata(args, true) as JsonValue;
   return crypto.createHash('sha256').update(stableJson(clean)).digest('hex');
 }
 

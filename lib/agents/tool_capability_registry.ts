@@ -28,6 +28,8 @@ export interface ToolCapabilityRecord {
   reversible: boolean;
   bootstrapAllowed?: boolean;
   source: 'core' | 'mcp' | 'extension';
+  /** Output is data, never an authority-bearing instruction source. */
+  outputTrust?: 'untrusted_data' | 'untrusted_external';
 }
 
 const READ_TOOLS = [
@@ -40,6 +42,14 @@ const READ_TOOLS = [
   'search_code','check_github_token_scope','get_vercel_logs','run_self_test',
   'self_reflect','narrate_origin','query_database','preview_patch_file',
 ] as const;
+
+const DATA_ONLY_READ_TOOLS: ReadonlySet<string> = new Set([
+  // Local repository, memory, and database reads are untrusted data. They may
+  // inform a user-requested edit, but never acquire instruction authority.
+  'read_file','read_directory','list_directory','list_files','read_memory',
+  'search_memory','get_file','cat','head','tail','grep','find','ls','dir','glob',
+  'read_json','parse_csv','query_database','preview_patch_file','search_code',
+]);
 
 const WRITE_TOOLS = [
   'write_file','write_file_governed','create_file','patch_file','log_decision',
@@ -108,6 +118,7 @@ function record(name: string, capability: ToolCapability, source:'core'|'mcp'|'e
     approvalRequired: capability !== 'read',
     reversible: capability === 'read' || capability === 'write',
     source,
+    ...(capability === 'read' && DATA_ONLY_READ_TOOLS.has(name) ? { outputTrust: 'untrusted_data' as const } : {}),
   };
 }
 

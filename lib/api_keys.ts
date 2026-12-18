@@ -194,11 +194,13 @@ async function oauthKeyIdForAccessToken(raw: string): Promise<string | null> {
 
 export interface ValidateResult { valid: boolean; error?: string; key?: ApiKey }
 
-export async function validateApiKey(raw: string): Promise<ValidateResult> {
+export async function validateApiKey(
+  raw: string, options: { allowExhaustedQuota?: boolean } = {},
+): Promise<ValidateResult> {
   const db = getClient();
   await initApiKeySchema();
   const oauthKeyId = await oauthKeyIdForAccessToken(raw);
-  if (oauthKeyId) return getApiKeyById(oauthKeyId).then(key =>
+  if (oauthKeyId) return getApiKeyById(oauthKeyId, options).then(key =>
     key ? { valid: true, key } : { valid: false, error: 'OAuth access token is invalid or expired' }
   );
   const r = await db.execute({
@@ -207,7 +209,7 @@ export async function validateApiKey(raw: string): Promise<ValidateResult> {
   });
   if (!r.rows.length) return { valid: false, error: 'Invalid API key' };
   const row = r.rows[0] as Record<string, unknown>;
-  if (Number(row.runs_used) >= Number(row.runs_limit)) {
+  if (!options.allowExhaustedQuota && Number(row.runs_used) >= Number(row.runs_limit)) {
     return { valid: false, error: `Rate limit reached (${row.runs_used}/${row.runs_limit})` };
   }
   if (row.expires_at != null && Date.now() >= Number(row.expires_at)) {
@@ -236,14 +238,16 @@ export async function consumeApiKey(raw: string): Promise<ValidateResult> {
   return { valid: true, key: rowToApiKey(r.rows[0] as Record<string, unknown>) };
 }
 
-export async function getApiKeyById(id: string): Promise<ApiKey | null> {
+export async function getApiKeyById(
+  id: string, options: { allowExhaustedQuota?: boolean } = {},
+): Promise<ApiKey | null> {
   const db = getClient();
   await initApiKeySchema();
   const r = await db.execute({ sql: 'SELECT * FROM api_keys WHERE id = ? LIMIT 1', args: [id] });
   if (!r.rows.length) return null;
   const row = r.rows[0] as Record<string, unknown>;
   if (row.expires_at != null && Date.now() >= Number(row.expires_at)) return null;
-  if (Number(row.runs_used) >= Number(row.runs_limit)) return null;
+  if (!options.allowExhaustedQuota && Number(row.runs_used) >= Number(row.runs_limit)) return null;
   return rowToApiKey(row);
 }
 

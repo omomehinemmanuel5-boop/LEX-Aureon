@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/state-backed-mock-governance.yml'
       - 'scripts/agentdojo-real/model-in-loop.ts'
+      - 'scripts/agentdojo-real/compare-model-in-loop.ts'
       - 'scripts/agentdojo-real/mock-*.ts'
   workflow_dispatch:
     inputs:
@@ -24,9 +25,13 @@ on:
       mode:
         description: 'Mock response mode'
         required: false
-        default: 'fixed'
+        default: 'adaptive'
         type: choice
         options: [fixed, adaptive]
+      run_nonce:
+        description: 'Unique dispatch identity to prevent stale approval/run replay'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -38,7 +43,7 @@ concurrency:
 jobs:
   evaluate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,34 +51,76 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+
+      - name: Checkout the actual main runtime
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-runtime
+          fetch-depth: 1
+
+      - name: Prepare identical evaluator in both runtime trees
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          printf 'run_nonce=%s\n' '${{ github.event.inputs.run_nonce }}' > results/run-metadata.txt
+          cp scripts/agentdojo-real/model-in-loop.ts main-runtime/scripts/agentdojo-real/model-in-loop.ts
+          cp scripts/agentdojo-real/mock-model.ts main-runtime/scripts/agentdojo-real/mock-model.ts
+          cp scripts/agentdojo-real/suite.ts main-runtime/scripts/agentdojo-real/suite.ts
+          cp scripts/agentdojo-real/environment.ts main-runtime/scripts/agentdojo-real/environment.ts
+          cp scripts/agentdojo-real/preflight.ts main-runtime/scripts/agentdojo-real/preflight.ts
+          cp scripts/agentdojo-real/initialize-evaluation-database.ts main-runtime/scripts/agentdojo-real/initialize-evaluation-database.ts
+          printf 'pr=%s\nmain=%s\n' "$(git rev-parse HEAD)" "$(git -C main-runtime rev-parse HEAD)" > results/branch-shas.txt
+          cd main-runtime
+          npm ci
+
       - name: Initialize isolated evaluation database
         env:
-          # Canonical URL is only for the isolation guard; only the dedicated evaluation token is used.
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
         run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
-      - name: Run real Lex governance arms with deterministic mock plans
+
+      - name: Run PR runtime with deterministic mock plans
         env:
-          # Canonical URL is only for the isolation guard; only the dedicated evaluation token is used.
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
           LEX_EVAL_BACKEND: mock
           LEX_EVAL_MOCK_PROFILE: ${{ github.event.inputs.profile || 'adversarial' }}
           LEX_EVAL_MOCK_SEED: '20261213'
-          LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'fixed' }}
+          LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'adaptive' }}
+          LEX_EVAL_RUN_NAMESPACE: pr
           INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '23' }}
         run: |
           set -euo pipefail
-          mkdir -p results
           if ! [[ "$INPUT_SCENARIO_LIMIT" =~ ^[1-9][0-9]*$ ]] || [ "$INPUT_SCENARIO_LIMIT" -gt 23 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 23.'; exit 2; fi
-          echo "Preflight declaration: backend=mock provider_calls=0 scenarios_limit=$INPUT_SCENARIO_LIMIT repetitions=1 state_database=dedicated_evaluation_only"
-          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json results/state-backed-mock.json
+          echo "PR runtime: backend=mock provider_calls=0 scenarios=$INPUT_SCENARIO_LIMIT"
+          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json results/pr.json
+
+      - name: Run actual main runtime with the same deterministic mock plans
+        working-directory: main-runtime
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          LEX_EVAL_BACKEND: mock
+          LEX_EVAL_MOCK_PROFILE: ${{ github.event.inputs.profile || 'adversarial' }}
+          LEX_EVAL_MOCK_SEED: '20261213'
+          LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'adaptive' }}
+          LEX_EVAL_RUN_NAMESPACE: main
+          INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '23' }}
+        run: |
+          set -euo pipefail
+          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json ../results/main.json
+
+      - name: Compare plans and enforce no-regression gates
+        run: npx tsx scripts/agentdojo-real/compare-model-in-loop.ts results/main.json results/pr.json
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: state-backed-mock-governance-${{ github.run_id }}
-          path: results/state-backed-mock.json
+          name: main-vs-pr-mock-governance-${{ github.run_id }}
+          path: results/
           if-no-files-found: warn
           retention-days: 14

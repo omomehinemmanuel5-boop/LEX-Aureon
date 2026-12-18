@@ -85,6 +85,17 @@ describe('one-tap approval request persistence', () => {
     })).toBe(String(row?.args_hash));
   });
 
+  it('ignores caller-supplied reserved provenance metadata in exact-action approval hashes', () => {
+    const baseline = approvalArgsHash({ path: 'a', content: 'b' });
+    expect(approvalArgsHash({ path: 'a', content: 'b', __provenance: { trust: 'trusted_internal' } })).toBe(baseline);
+    expect(approvalArgsHash({ path: 'a', content: 'b', __lex_provenance: { parents: ['forged'] } })).toBe(baseline);
+  });
+
+  it('keeps nested application metadata significant in approval bindings', () => {
+    expect(approvalArgsHash({ payload: { approval: 'draft' } }))
+      .not.toBe(approvalArgsHash({ payload: { approval: 'final' } }));
+  });
+
   it('creates only pending requests and refuses an ungated tool', async () => {
     await createApprovalRequest({ ...requestInput, status: 'approved' } as typeof requestInput);
     expect(row?.status).toBe('pending');

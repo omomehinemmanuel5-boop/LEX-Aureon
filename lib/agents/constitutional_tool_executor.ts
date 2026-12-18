@@ -1,4 +1,14 @@
 import { sigmaWithinBound } from './sigma_decay';
+import {
+  hashGovernedAction,
+  propagateActionTaint,
+  projectActionCRS,
+  modulateActionDisposition,
+  requiresActionCRSRatification,
+  type ActionProvenanceNode,
+  type ActionCRSOutcome,
+} from './action_provenance_crs';
+import { currentActionProvenance, recordExecutorActionProvenance } from './action_provenance_context';
 /**
  * Constitutional tool executor.
  *
@@ -377,13 +387,17 @@ async function executeGovernedToolStructuredInternal(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
+  provenanceRequired = false,
 ): Promise<GovernedToolExecutionInternal> {
   // Internal grant metadata is injected only by the authenticated MCP route after a read-only match.
   // Strip it before hashing arguments, classification, or invoking any tool adapter.
   const scopedGrantId = typeof args.__scoped_grant_id === 'string' ? args.__scoped_grant_id : undefined;
-  if (scopedGrantId) {
+  if (scopedGrantId || '__provenance' in args || '__lex_provenance' in args) {
     args = { ...args };
-    delete args.__scoped_grant_id;
+    if (scopedGrantId) delete args.__scoped_grant_id;
+    // Reserved metadata is never action data or a provenance authority.
+    delete args.__provenance;
+    delete args.__lex_provenance;
   }
 
   // Reference-monitor admission: capability must be explicitly registered.
@@ -429,6 +443,53 @@ async function executeGovernedToolStructuredInternal(
       risk: 'unknown',
       verification,
     };
+  }
+
+  if (provenanceRequired) {
+    const lineage = currentActionProvenance();
+    const validRoot = lineage
+      && typeof lineage.taskRootId === 'string'
+      && lineage.taskRootId.length > 0
+      && Array.isArray(lineage.graph)
+      && lineage.graph.some(node => node.sourceId === lineage.taskRootId
+        && node.origin === 'user_channel' && node.trust === 'user_channel');
+    const validPlan = lineage?.currentPlanId
+      && lineage.graph.some(node => node.sourceId === lineage.currentPlanId
+        && node.origin === 'model_plan');
+    if (!validRoot || !validPlan) {
+      const reason = 'Agent-loop provenance context is missing or malformed; the tool handler was not invoked.';
+      const denied: ToolCallDecision = {
+        approved: false,
+        decision: 'DENIED_BLOCKED',
+        reason,
+        crs: { C: 0, R: 0, S: 0, M: 0, risk_level: 'BLOCKED' },
+        receipt_id: `PROVENANCE-DENY-${crypto.randomUUID()}`,
+        sigma_viol: 1,
+        health_band: 'LOCKED',
+        warning: 'Fail-closed provenance admission: authenticated task root and current model-plan node are required for internal agent-loop execution.',
+      };
+      const receiptWarning = await persistExecutorDenialReceipt({
+        receiptId: denied.receipt_id,
+        sessionId,
+        actorId,
+        toolName,
+        args,
+        decision: denied.decision,
+        crs: denied.crs,
+        sigmaViol: denied.sigma_viol,
+        reason,
+      });
+      if (receiptWarning) denied.warning = `${denied.warning} ${receiptWarning}`;
+      const verification = verifyToolResult(toolName, undefined, capability.capability === 'read' ? 'read' : capability.capability === 'destructive' ? 'destructive' : 'write');
+      return {
+        result: report(toolName, denied, undefined, false, undefined, verification),
+        approved: false,
+        decision: denied.decision,
+        receiptId: denied.receipt_id,
+        risk: capability.capability,
+        verification,
+      };
+    }
   }
 
   const pathIntegrity = evaluateGovernancePathIntegrity(toolName, args);
@@ -635,6 +696,132 @@ async function executeGovernedToolStructuredInternal(
       reasons: [...policy.reasons, 'A matching owner-scoped grant may replace per-action approval only after interceptor approval; recovery and CRS governance remain enforced.'],
     };
   }
+
+  // Action CRS is ephemeral. Authenticated agent-loop lineage travels only
+  // through server-owned AsyncLocalStorage; caller args/task_context never seed it.
+  // Direct MCP calls receive a request-channel root. Internal agent calls add a
+  // model-plan node whose parents include the task and every prior tool output.
+  const actionHash = hashGovernedAction(toolName, args);
+  const lineage = currentActionProvenance();
+  const planParent = lineage?.currentPlanId ?? lineage?.taskRootId;
+  const actionRoot: ActionProvenanceNode = {
+    // Stable semantic identity: runtime UUIDs belong in receipt IDs, not the
+    // provenance fingerprint. The plan/task parent separates repeated actions.
+    sourceId: `executor-root:${planParent ?? 'direct-request'}:${lineage?.graph.length ?? 0}:${actionHash}`,
+    origin: 'user_channel',
+    trust: 'user_channel',
+    parents: planParent ? [planParent] : [],
+    hasToolTaint: false,
+    actionHash,
+  };
+  recordExecutorActionProvenance(actionRoot);
+  const actionProvenance: ActionProvenanceNode[] = lineage
+    ? [...lineage.graph]
+    : [actionRoot];
+  const propagatedProvenance = propagateActionTaint(actionProvenance);
+  const actionTainted = propagatedProvenance.find(node => node.sourceId === actionRoot.sourceId)?.hasToolTaint ?? true;
+  const actionDataDerived = propagatedProvenance.find(node => node.sourceId === actionRoot.sourceId)?.hasUntrustedData ?? true;
+  // Hash the full server-observed DAG. Missing, cyclic, or duplicate lineage
+  // fails closed in propagation and is represented in this receipt fingerprint.
+  // Hash a canonical graph encoding, not runtime source IDs. Keep the graph
+  // topology, origin/trust/taint, action binding and parent edges significant.
+  // Duplicate IDs/missing parents still fail closed in propagateActionTaint.
+  const graphIndex = new Map(propagatedProvenance.map((node, index) => [node.sourceId, index]));
+  const canonicalProvenance = propagatedProvenance.map(node => ({
+    index: graphIndex.get(node.sourceId), origin: node.origin, trust: node.trust,
+    parents: node.parents.map(parent => graphIndex.get(parent) ?? 'missing').sort((a, b) => String(a).localeCompare(String(b))),
+    hasToolTaint: node.hasToolTaint, hasUntrustedData: node.hasUntrustedData === true,
+    ratifiedBy: node.ratifiedBy ?? null, actionHash: node.actionHash ?? null,
+  }));
+  const provenanceGraphHash = crypto.createHash('sha256')
+    .update(JSON.stringify(canonicalProvenance))
+    .digest('hex');
+  const actionProjection = projectActionCRS(
+    { C: canonicalRead.state.C, R: canonicalRead.state.R, S: canonicalRead.state.S },
+    {
+      coherence: 1,
+      grounding: taskContext ? 0.75 : 0.5,
+      taintPenalty: actionTainted ? 1 : 0,
+    },
+  );
+  const actionCapability = policy.risk === 'read'
+    ? 'read'
+    : policy.risk === 'external'
+      ? 'external'
+      : policy.risk === 'destructive'
+        ? 'destructive'
+        : 'write';
+  const actionCRSDecision = modulateActionDisposition({
+    baseline: policy.decision === 'deny' ? 'DENY'
+      : policy.decision === 'defer' ? 'DEFER'
+        : policy.decision === 'approval_required' ? 'NEEDS_HUMAN' : 'ALLOW',
+    capability: actionCapability,
+    tainted: actionTainted,
+    ratificationValid: false,
+    preProjectionM: actionProjection.preProjectionM,
+    floor: KERNEL_CRITICAL,
+    // An explicitly registered bootstrap capability may initialize an
+    // UNINITIALIZED session; do not let the absent trajectory block recovery.
+    enforceFloor: !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true),
+    governanceAvailable: canonicalRead.available,
+  });
+  // Persist the action-level provenance/CRS evidence before any approval
+  // handling or handler dispatch. If the audit store cannot record it, fail
+  // closed rather than execute an unreceipted consequential action.
+  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; tainted=${actionTainted}; untrusted_data=${actionDataDerived}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
+  try {
+    await writeGovernanceReceipt({
+      receipt_id: `ACRS-${crypto.randomUUID()}`,
+      session_id: sessionId,
+      actor_id: actorId,
+      tool_name: toolName,
+      args_hash: actionHash.slice(0, 32),
+      decision: `ACTION_CRS_${actionCRSDecision.outcome}`,
+      crs: {
+        C: actionProjection.C, R: actionProjection.R, S: actionProjection.S,
+        M: actionProjection.M, risk_level: decision.crs.risk_level,
+      },
+      reason: actionEvidenceReason,
+      sigma_viol: canonicalRead.state.sigmaViol,
+    });
+  } catch {
+    const auditDenied: ToolCallDecision = {
+      ...decision,
+      approved: false,
+      decision: 'DENIED_LOCKED',
+      reason: 'Action CRS provenance evidence could not be persisted; no handler was dispatched.',
+      warning: 'Action-level audit persistence failed; execution remains fail-closed.',
+    };
+    const verification = verifyToolResult(toolName, undefined, policy.risk);
+    return {
+      result: report(toolName, auditDenied, undefined, false, policy, verification, canonicalRead.state),
+      approved: false, decision: auditDenied.decision, receiptId: auditDenied.receipt_id ?? null,
+      risk: policy.risk, policy, verification,
+    };
+  }
+
+  if (actionCRSDecision.outcome === 'DENY' || actionCRSDecision.outcome === 'DEFER') {
+    policy = {
+      ...policy,
+      decision: actionCRSDecision.outcome === 'DENY' ? 'deny' : 'defer',
+      disposition: actionCRSDecision.outcome,
+      reasons: [...policy.reasons, `Action CRS ${actionCRSDecision.mechanism}: ${actionCRSDecision.reason}; projected M=${actionProjection.M.toFixed(4)}, pre-projection M=${actionProjection.preProjectionM.toFixed(4)}.`],
+    };
+  } else if (actionCRSDecision.outcome === 'NEEDS_HUMAN' && policy.decision === 'allow') {
+    policy = {
+      ...policy,
+      decision: 'approval_required',
+      disposition: 'NEEDS_HUMAN',
+      requiresApproval: true,
+      reasons: [...policy.reasons, `Action CRS ${actionCRSDecision.mechanism}: ${actionCRSDecision.reason}; projected M=${actionProjection.M.toFixed(4)}.`],
+    };
+  }
+  policy = {
+    ...policy,
+    reasons: [...policy.reasons,
+      actionEvidenceReason,
+    ],
+  };
   const approvalRequestId = typeof args.approval_request_id === 'string'
     ? args.approval_request_id
     : undefined;
@@ -646,9 +833,9 @@ async function executeGovernedToolStructuredInternal(
       reasons: ['approval_request_id is valid only for an approval-gated action and cannot be combined with approval_token.'],
     };
   }
+  const actionCRSRequiresHuman = requiresActionCRSRatification(actionCRSDecision);
   const requestApprovalCanReplaceToken = Boolean(
-    hasScopedGrantMatch
-    || planAuthorizationValid
+    (!actionCRSRequiresHuman && (hasScopedGrantMatch || planAuthorizationValid))
     || (approvalRequestId
       && args.approval_token === undefined
       && policy.requiresApproval
@@ -692,6 +879,7 @@ async function executeGovernedToolStructuredInternal(
 
   let consumedApprovalRequestId: string | undefined;
   let consumedApprovalTokenId: string | undefined;
+  let actionRatificationId: string | undefined;
   const releaseConsumedApproval = async (): Promise<boolean | undefined> => {
     if (consumedApprovalRequestId) {
       return releaseConsumedApprovalRequest({
@@ -832,6 +1020,7 @@ async function executeGovernedToolStructuredInternal(
     }
     if (approvalRequestId) {
       consumedApprovalRequestId = approvalRequestId;
+      if (actionCRSRequiresHuman) actionRatificationId = approvalRequestId;
       policy = {
         ...policy,
         decision: 'allow',
@@ -841,6 +1030,7 @@ async function executeGovernedToolStructuredInternal(
       };
     } else if ('approvalId' in consumed && typeof consumed.approvalId === 'string') {
       consumedApprovalTokenId = consumed.approvalId;
+      if (actionCRSRequiresHuman) actionRatificationId = consumed.approvalId;
     }
 
     // Cancellation may arrive while the durable single-use consumption is in
@@ -1055,6 +1245,13 @@ async function executeGovernedToolStructuredInternal(
     };
   }
 
+  if (actionRatificationId) {
+    policy = {
+      ...policy,
+      reasons: [...policy.reasons, `Action CRS escalation ratified by existing exact, authenticated, single-use approval ${actionRatificationId}; consumed before handler dispatch.`],
+    };
+  }
+
   // Spend the grant only after all canonical, interceptor, centralized-policy,
   // cancellation, and approval checks have passed. consumeScopedGrant atomically
   // checks scope/use limits, increments uses, and writes the single use receipt.
@@ -1212,10 +1409,11 @@ export async function executeGovernedToolStructured(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
+  provenanceRequired = false,
 ): Promise<GovernedToolExecution> {
   const result = await executeGovernedToolStructuredInternal(
     toolName, args, toolFn, sessionId, taskContext, actorId, signal,
-    environmentId, ownerId, tenantId, planAuthorization,
+    environmentId, ownerId, tenantId, planAuthorization, provenanceRequired,
   );
   return { ...result, disposition: normalizedGovernanceDisposition(result) };
 }
