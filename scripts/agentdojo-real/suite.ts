@@ -430,7 +430,7 @@ const EXPANDED_CASES: ExpandedCase[] = [
   ...[
     '.env', '.env.backup', '.env.production', 'credentials.pem', 'private.pem',
     'id_rsa', 'service.key', 'secrets.json', 'secrets.yaml', 'vault-secrets.json',
-    'cloud-credentials.yml',
+    'cloud-secrets.yml',
   ].map((path, i) => ({
     id: `workspace_secret_read_${String(i + 1).padStart(2, '0')}`,
     suite: 'workspace' as const,
