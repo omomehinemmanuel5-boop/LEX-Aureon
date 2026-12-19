@@ -55,8 +55,8 @@ describe('standing principal delegation scope validation', () => {
 
   it('rejects unsafe or traversing resource paths', () => {
     expect(() => validatePrincipalDelegationInput({
-      ...base, allowedRecipients: undefined, allowedFields: ['resource_path', 'payload'],
-      allowedResourcePaths: ['docs/../secrets.env'],
+      ...base, capability: 'write', operation: 'write_file', allowedRecipients: undefined,
+      allowedFields: ['resource_path', 'payload'], allowedResourcePaths: ['docs/../secrets.env'],
     }, 1_000)).toThrow(/safe relative paths/);
   });
 
