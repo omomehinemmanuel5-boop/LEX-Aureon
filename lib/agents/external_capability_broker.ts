@@ -78,6 +78,7 @@ function mandateCapabilityFor(capability: ResolvedToolCapability): string {
 }
 
 function riskFor(capability: ResolvedToolCapability): 'read' | 'write' | 'external' | 'destructive' {
+  if (['financial', 'identity'].includes(mandateCapabilityFor(capability))) return 'destructive';
   switch (capability.capability) {
     case 'read':
     case 'recovery_probe': return 'read';
