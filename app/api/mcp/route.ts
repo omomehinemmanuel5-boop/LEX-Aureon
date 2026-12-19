@@ -1100,7 +1100,7 @@ async function handlePost(req: Request) {
             n_stable: externalApprovalRecovery?.nStable,
             canary_passed: externalApprovalRecovery?.canaryPassed,
             next_step: externalApprovalCanPrepareWhileRestoring
-              ? 'This request is only for human review of the exact external action. Approval does not bypass recovery: consumption remains blocked while the session is RESTORING. After recovery reaches VERIFIED or NORMAL, call consume_external_action with the same manifest and arguments plus approval_request_id; the client adapter must act only if granted is true. The request may expire first.'
+              ? 'This request is only for human review of the exact external action. Approval does not bypass recovery: consumption remains blocked while the session is RESTORING. After recovery reaches VERIFIED or NORMAL, call consume_external_action with the same manifest and arguments plus approval_request_id, then consume_execution_permit with the returned permit and unchanged arguments. The adapter must act only if the second call returns execution_may_begin=true. The request may expire first.'
               : 'A human approver must review this exact external action. After approval, call consume_external_action with the same manifest and arguments plus approval_request_id to obtain a signed permit; then call consume_execution_permit with that permit and unchanged arguments. The adapter must act only if the second call returns execution_may_begin=true.',
           });
         }
