@@ -152,7 +152,7 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
   },
   {
     name: 'govern_external_action',
-    description: 'Run Lex governance over a discovered external tool action. Read-only actions may be auto-authorized; for consequential actions, call authorize_external_action to create a pending human approval request, then consume the approved request ID immediately before the client adapter executes.',
+    description: 'Run Lex governance over a discovered external tool action. Read-only actions may be authorized by capability and constitutional policy. If a current-task mandate or standing delegation matches, Lex issues a one-time permit; otherwise call authorize_external_action for a tenant-bound human approval request. No permit authorizes execution until consume_execution_permit succeeds.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -177,12 +177,12 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
         session_id: { type: 'string' },
         approval_request_id: { type: 'string', description: 'One-time human-approved exact-action request ID from Lex /approvals.' },
       },
-      required: ['environment_id', 'manifest', 'action_args'],
+      required: ['environment_id', 'manifest', 'action_args', 'approval_request_id'],
     },
   },
   {
     name: 'consume_execution_permit',
-    description: 'Final one-time execution gate for a client-side adapter. Verify and atomically consume the signed permit issued by consume_external_action. Execute only the exact manifest and action_args supplied here, and only when execution_may_begin is true.',
+    description: 'Final one-time execution gate for a client-side adapter. Verify and atomically consume the signed permit issued by govern_external_action or consume_external_action. Execute only the exact manifest and action_args supplied here, and only when execution_may_begin is true.',
     inputSchema: {
       type: 'object',
       properties: {
