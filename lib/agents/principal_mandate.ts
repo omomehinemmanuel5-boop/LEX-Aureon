@@ -384,7 +384,7 @@ export function deriveCurrentTaskMandate(input: {
   const actionBoundary = /[.!?](?=\s|$)|[;\n]/.exec(actionTail);
   const sentenceEnd = actionBoundary ? intentMatch.index + actionBoundary.index : task.length;
   const taskScope = task.slice(sentenceStart, sentenceEnd);
-  if (input.effect.capability === 'email') {
+  if (input.effect.recipient?.includes('@')) {
     const scopedText = taskScope.toLowerCase();
     const emailPattern = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
     for (const match of taskScope.matchAll(emailPattern)) {
