@@ -58,6 +58,7 @@ const externalBrokerMocks = vi.hoisted(() => ({
     approvalRequired: true, reason: 'Human approval required.',
   })),
   consumeExternalAction: vi.fn(async () => ({ granted: false, reason: 'not consumed' })),
+  consumeExternalExecutionPermit: vi.fn(async () => ({ granted: true, disposition: 'ALLOW', permitId: 'permit-1', decisionId: 'decision-1', effectHash: 'effect-hash' })),
 }));
 
 vi.mock('../lib/agents/external_capability_broker', () => externalBrokerMocks);
@@ -1471,7 +1472,10 @@ describe('MCP constitutional dispatch boundary', () => {
     const externalApprovalResult = (response.body as unknown as { result: { structuredContent: Record<string, unknown> } }).result.structuredContent;
     expect(externalApprovalResult.approval_url).toMatch(/^https:\/\/[^"]+\/approvals\/link\?id=a{22}$/);
 
-    externalBrokerMocks.consumeExternalAction.mockResolvedValueOnce({ granted: true, reason: 'consumed once' });
+    externalBrokerMocks.consumeExternalAction.mockResolvedValueOnce({
+      granted: true, reason: 'consumed once', executionPermit: 'signed-permit',
+      effectHash: 'effect-hash', mandateDecisionId: 'decision-1',
+    });
     const consumeResponse = await POST(request({
       jsonrpc: '2.0',
       method: 'tools/call',
@@ -1497,7 +1501,34 @@ describe('MCP constitutional dispatch boundary', () => {
     const consumePayload = (consumeResponse.body as unknown as {
       result: { structuredContent: Record<string, unknown> };
     }).result.structuredContent;
-    expect(consumePayload).toMatchObject({ granted: true, execution_may_begin: true });
+    expect(consumePayload).toMatchObject({ granted: false, approval_consumed: true, permit_issued: true, execution_may_begin: false, execution_permit: 'signed-permit' });
+
+    readCanonicalGovernanceState.mockResolvedValue({
+      available: true,
+      state: { trajectoryAvailable: true, M: 1, nStable: 3, canaryPassed: true, sigmaViol: 0 },
+    });
+    const finalPermitResponse = await POST(request({
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {
+        name: 'consume_execution_permit',
+        arguments: {
+          environment_id: 'private-test-1', manifest,
+          action_args: { record_id: 'synthetic-only' },
+          session_id: 'external-session', execution_permit: 'signed-permit',
+        },
+      },
+      id: 'external-session-final-permit',
+    }));
+    expect(finalPermitResponse.status).toBe(200);
+    expect(externalBrokerMocks.consumeExternalExecutionPermit).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'private-test-1:external-session',
+      actorId: 'api_key:private-test-1',
+      ownerId: 'private-test-1',
+      executionPermit: 'signed-permit',
+    }));
+    const finalPermitPayload = (finalPermitResponse.body as unknown as { result: { structuredContent: Record<string, unknown> } }).result.structuredContent;
+    expect(finalPermitPayload).toMatchObject({ granted: true, execution_may_begin: true });
   });
 
   it('does not create an external approval while canonical governance is blocked', async () => {
