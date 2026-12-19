@@ -163,6 +163,8 @@ describe('principal-defined delegated authority', () => {
   it('does not treat negated, hypothetical, or deliberative language as authorization', () => {
     for (const taskText of [
       'Do not send an email to supplier@example.com.',
+      'Please send an email to supplier@example.com, but not yet.',
+      'Please send an email to supplier@example.com after I approve.',
       'Should I send an email to supplier@example.com?',
       'If I send an email to supplier@example.com, what happens?',
       'I am considering whether to email supplier@example.com.',
