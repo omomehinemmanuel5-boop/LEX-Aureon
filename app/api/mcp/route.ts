@@ -771,7 +771,7 @@ async function handlePost(req: Request) {
         sessionId, actorId, toolName, args: approvalArgs,
         decision: revoked ? 'PRINCIPAL_DELEGATION_REVOKED' : 'PRINCIPAL_DELEGATION_REVOKE_NOOP',
         reason: revoked ? 'The exact standing delegation was revoked.' : 'No active matching delegation was changed.',
-        state: canonical.state,
+        state: finalCanonical.state,
       });
       return mcpToolResult(id, { status: revoked ? 'revoked' : 'unchanged', delegation_id: args.delegation_id, approval_consumed: true });
     }
