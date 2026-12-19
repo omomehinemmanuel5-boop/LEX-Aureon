@@ -616,6 +616,108 @@ async function handlePost(req: Request) {
 
     logMcpAuth(toolName, credentialPath, 'authenticated', profile);
 
+    // Durable standing delegations are control-plane authority changes. They
+    // require a separate owner/tenant/session-bound approval before mutation.
+    if (toolName === 'list_principal_delegations') {
+      if (!ownerId || !tenantId) return unauthorized(id);
+      const delegations = await listPrincipalDelegations({
+        ownerId, tenantId, includeRevoked: args.include_revoked === true,
+      });
+      return mcpToolResult(id, { delegations });
+    }
+    if (toolName === 'create_principal_delegation' || toolName === 'revoke_principal_delegation') {
+      if (!ownerId || !tenantId) return unauthorized(id);
+      if (!operator && (apiKey || sessionKeyId)) {
+        const consumption = apiKey ? await validateAndConsumeKey(apiKey) : await consumeApiKeyById(sessionKeyId!);
+        if (!consumption.valid) {
+          logMcpAuth(toolName, credentialPath, 'rejected_key_consumption', profile);
+          return unauthorized(id);
+        }
+        ownerId = String(consumption.key?.id ?? 'anonymous');
+        tenantId = consumption.key?.tenant_id ?? null;
+        actorId = `api_key:${ownerId}`;
+        profile = profileForApiKey(consumption.key?.plan);
+      }
+      const clientSessionId = typeof args.session_id === 'string' && args.session_id.trim()
+        ? args.session_id.trim() : defaultMcpSessionId(actorId);
+      const sessionId = canonicalMcpSessionId(ownerId, clientSessionId, operator);
+      const approvalArgs = { ...args, session_id: sessionId };
+      delete (approvalArgs as Record<string, unknown>).approval_request_id;
+      const approvalRequestId = typeof args.approval_request_id === 'string' ? args.approval_request_id : undefined;
+      if (!approvalRequestId) {
+        const pending = await createApprovalRequest({
+          ownerId, tenantId: tenantId ?? '', sessionId, toolName, args: approvalArgs,
+        });
+        await persistNonStateMovingMcpReceipt({
+          sessionId, actorId, toolName, args: approvalArgs,
+          decision: 'PRINCIPAL_DELEGATION_APPROVAL_REQUIRED',
+          reason: 'A human must approve this exact standing-delegation or revocation request before the authority store changes.',
+        });
+        return mcpToolResult(id, {
+          status: 'approval_required',
+          disposition: 'NEEDS_HUMAN',
+          request_id: pending.requestId,
+          expires_at: new Date(pending.expiresAt).toISOString(),
+          approval_url: new URL(`/approvals/link?id=${pending.requestId}`, env.NEXT_PUBLIC_SITE_URL).toString(),
+          execution_granted: false,
+          next_step: 'Review and approve the exact delegation scope. Then repeat this call with the same arguments and approval_request_id.',
+        });
+      }
+      const canonical = await canonicalStateReader.read({
+        sessionId, actorId, capability: 'identity', authorization: 'authorized',
+      });
+      if (!canonical.available || !canonicalExecutionAllowed(canonical.state).allowed) {
+        return mcpToolResult(id, {
+          status: 'denied', decision: 'DENIED_LOCKED',
+          reason: canonical.reason ?? 'Canonical recovery and constitutional gates must allow authority-store mutation.',
+        });
+      }
+      const consumed = await consumeApprovalRequest({
+        requestId: approvalRequestId, ownerId, tenantId: tenantId ?? '',
+        sessionId, toolName, args: approvalArgs,
+      });
+      if (!consumed.consumed) {
+        return mcpToolResult(id, {
+          status: 'denied', decision: 'DENIED_BLOCKED',
+          reason: 'The exact delegation approval could not be consumed: ' + consumed.reason,
+        });
+      }
+      if (toolName === 'create_principal_delegation') {
+        const expiresAt = typeof args.expires_at === 'number' ? args.expires_at : Date.parse(String(args.expires_at ?? ''));
+        const created = await createPrincipalDelegation({
+          principalId: actorId, ownerId, tenantId: tenantId ?? '',
+          capability: String(args.capability ?? ''),
+          operation: String(args.operation ?? ''),
+          allowedFields: Array.isArray(args.allowed_fields) ? args.allowed_fields as string[] : [],
+          allowedRecipients: Array.isArray(args.allowed_recipients) ? args.allowed_recipients as string[] : undefined,
+          allowedDestinations: Array.isArray(args.allowed_destinations) ? args.allowed_destinations as string[] : undefined,
+          allowedAccountIds: Array.isArray(args.allowed_account_ids) ? args.allowed_account_ids as string[] : undefined,
+          allowReplyToChanges: args.allow_reply_to_changes === true,
+          maxAmount: typeof args.max_amount === 'number' ? args.max_amount : undefined,
+          currency: typeof args.currency === 'string' ? args.currency : undefined,
+          expiresAt,
+        }, true);
+        await persistNonStateMovingMcpReceipt({
+          sessionId, actorId, toolName, args: approvalArgs,
+          decision: 'PRINCIPAL_DELEGATION_CREATED',
+          reason: `Standing delegation ${created.id} created with exact tenant, capability, operation, field, recipient, destination, account, amount, and expiry bounds.`,
+          state: canonical.state,
+        });
+        return mcpToolResult(id, { status: 'created', delegation: created, approval_consumed: true });
+      }
+      const revoked = await revokePrincipalDelegation({
+        delegationId: String(args.delegation_id ?? ''),
+        ownerId, tenantId: tenantId ?? '', operator: true,
+      });
+      await persistNonStateMovingMcpReceipt({
+        sessionId, actorId, toolName, args: approvalArgs,
+        decision: revoked ? 'PRINCIPAL_DELEGATION_REVOKED' : 'PRINCIPAL_DELEGATION_REVOKE_NOOP',
+        reason: revoked ? 'The exact standing delegation was revoked.' : 'No active matching delegation was changed.',
+        state: canonical.state,
+      });
+      return mcpToolResult(id, { status: revoked ? 'revoked' : 'unchanged', delegation_id: args.delegation_id, approval_consumed: true });
+    }
+
     // The authorization endpoint creates a pending, exact-action request for
     // separate human approval. Tool visibility is not approval authority.
     if (toolName === 'authorize_tool_action') {
