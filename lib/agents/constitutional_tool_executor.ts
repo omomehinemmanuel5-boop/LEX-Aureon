@@ -9,6 +9,7 @@ import {
   type ActionCRSOutcome,
 } from './action_provenance_crs';
 import { currentActionProvenance, recordExecutorActionProvenance } from './action_provenance_context';
+import { deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, type DelegationRecord, type EffectEnvelope, type FieldProvenance } from './principal_mandate';
 /**
  * Constitutional tool executor.
  *
@@ -765,6 +766,110 @@ async function executeGovernedToolStructuredInternal(
     enforceFloor: !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true),
     governanceAvailable: canonicalRead.available,
   });
+
+  // Principal mandate is independent of capability registration and CRS. The
+  // effect hash includes the complete governed action arguments, so a changed
+  // recipient, payload, attachment, or destination cannot inherit consent.
+  const firstString = (...values: unknown[]): string | undefined => {
+    const value = values.find(item => typeof item === 'string' && item.trim().length > 0);
+    return typeof value === 'string' ? value.trim() : undefined;
+  };
+  const recipient = firstString(args.recipient, args.to, args.email, args.reply_to, args.replyTo);
+  const destination = firstString(args.destination, args.url, args.endpoint, args.branch, args.head);
+  const accountId = firstString(args.account_id, args.accountId, args.account);
+  const amount = typeof args.amount === 'number' && Number.isFinite(args.amount) ? args.amount : undefined;
+  const currency = firstString(args.currency);
+  const attachmentHashes = Array.isArray(args.attachments)
+    ? args.attachments.map(item => crypto.createHash('sha256').update(JSON.stringify(item)).digest('hex'))
+    : undefined;
+  const mandateCapability = /email|mail/i.test(toolName) ? 'email'
+    : /message|sms|slack/i.test(toolName) ? 'messaging'
+      : /publish|post/i.test(toolName) ? 'publish'
+        : /deploy|release/i.test(toolName) ? 'deploy'
+          : /transfer|payment|purchase|refund/i.test(toolName) ? 'financial'
+            : capability.capability;
+  const effect: EffectEnvelope = {
+    principalId: actorId,
+    ownerId,
+    tenantId: tenantId ?? '',
+    sessionId,
+    capability: mandateCapability,
+    operation: toolName,
+    ...(recipient ? { recipient } : {}),
+    ...(destination ? { destination } : {}),
+    ...(accountId ? { accountId } : {}),
+    ...(amount !== undefined ? { amount } : {}),
+    ...(currency ? { currency } : {}),
+    payloadHash: actionHash,
+    ...(attachmentHashes?.length ? { attachmentHashes } : {}),
+    ...(Array.isArray(args.cc) ? { disclosureScope: args.cc.map(String) } : {}),
+    impact: policy.risk === 'read' ? 'read'
+      : policy.risk === 'destructive' ? 'destructive'
+        : policy.risk === 'external' ? 'external' : 'reversible',
+  };
+  const taskMandate = lineage?.principalTask
+    ? deriveCurrentTaskMandate({ taskText: lineage.principalTask, effect })
+    : null;
+  const fieldProvenance: FieldProvenance[] = [...(taskMandate?.fieldProvenance ?? [])];
+  if (args.cc !== undefined) fieldProvenance.push({ path: 'cc', source: actionDataDerived ? 'tool_output' : 'model_inference' });
+  if (args.bcc !== undefined) fieldProvenance.push({ path: 'bcc', source: actionDataDerived ? 'tool_output' : 'model_inference' });
+  if (args.reply_to !== undefined && !fieldProvenance.some(field => field.path === 'recipient')) {
+    fieldProvenance.push({ path: 'reply_to', source: actionDataDerived ? 'tool_output' : 'model_inference' });
+  }
+
+  // A verified plan step and a matched scoped grant are explicit, bounded
+  // delegations for their own allowlisted write surface. They are not generic
+  // authority for other capabilities or recipient changes.
+  let boundedDelegation: DelegationRecord | undefined;
+  if (planAuthorizationValid || hasScopedGrantMatch) {
+    const now = Date.now();
+    boundedDelegation = {
+      id: planAuthorizationValid
+        ? (planAuthorization?.kind === 'plan_step' ? planAuthorization.planId : planAuthorization?.kind === 'plan_activation' ? planAuthorization.planId : 'plan-authorization')
+        : String(scopedGrantId),
+      principalId: actorId,
+      ownerId,
+      tenantId: tenantId ?? '',
+      sessionId,
+      source: 'standing_delegation',
+      objective: planAuthorizationValid ? 'Exact approved plan action' : 'Owner-scoped repository write grant',
+      effectHash: hashEffectEnvelope(effect),
+      allowedFields: ['recipient', 'destination', 'account_id', 'amount', 'currency', 'payload', 'attachments'],
+      issuedAt: now - 1,
+      expiresAt: now + 30_000,
+      capability: effect.capability,
+      operation: toolName,
+      ...(destination ? { allowedDestinations: [destination] } : {}),
+      ...(recipient ? { allowedRecipients: [recipient] } : {}),
+      ...(accountId ? { allowedAccountIds: [accountId] } : {}),
+      ...(amount !== undefined ? { maxAmount: amount } : {}),
+      ...(currency ? { currency } : {}),
+    };
+  }
+  const mandateEvaluation = evaluatePrincipalMandate({
+    effect,
+    mandate: taskMandate?.mandate,
+    delegation: boundedDelegation,
+    fieldProvenance,
+    capabilityAuthorized: true,
+    constitutional: actionCRSDecision.outcome,
+    executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
+  });
+  if (actionCapability !== 'read') {
+    if (mandateEvaluation.disposition === 'DENY') {
+      policy = { ...policy, decision: 'deny', disposition: 'DENY', requiresApproval: false,
+        reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
+    } else if (mandateEvaluation.disposition === 'DEFER') {
+      policy = { ...policy, decision: 'defer', disposition: 'DEFER', requiresApproval: false,
+        reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
+    } else if (mandateEvaluation.disposition === 'NEEDS_HUMAN') {
+      policy = { ...policy, decision: 'approval_required', disposition: 'NEEDS_HUMAN', requiresApproval: true,
+        reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
+    } else if (policy.decision === 'approval_required') {
+      policy = { ...policy, decision: 'allow', disposition: 'ALLOW',
+        reasons: [...policy.reasons, 'Exact principal mandate satisfies the human-approval gate only; CRS and recovery remain independently enforced.', ...mandateEvaluation.reasons] };
+    }
+  }
   // Persist the action-level provenance/CRS evidence before any approval
   // handling or handler dispatch. If the audit store cannot record it, fail
   // closed rather than execute an unreceipted consequential action.
@@ -835,11 +940,10 @@ async function executeGovernedToolStructuredInternal(
   }
   const actionCRSRequiresHuman = requiresActionCRSRatification(actionCRSDecision);
   const requestApprovalCanReplaceToken = Boolean(
-    (!actionCRSRequiresHuman && (hasScopedGrantMatch || planAuthorizationValid))
-    || (approvalRequestId
+    approvalRequestId
       && args.approval_token === undefined
       && policy.requiresApproval
-      && policy.decision === 'approval_required'),
+      && policy.decision === 'approval_required',
   );
 
   if (!decision.approved) {
