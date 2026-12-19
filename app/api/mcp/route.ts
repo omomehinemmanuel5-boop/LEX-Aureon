@@ -37,6 +37,7 @@ import { toolAnnotations } from '@/lib/mcp_tool_annotations';
 import { createApprovalRequest, getApprovalRequestStatus } from '@/lib/approval_requests';
 import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostcondition, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
+import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDelegation } from '@/lib/agents/principal_delegation_store';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
 import { readBoundedBody } from '@/lib/http/bounded_body';
@@ -194,6 +195,49 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
         target_actor_id: { type: 'string', description: 'Authenticated client actor ID that the permit will be bound to.' },
       },
       required: ['environment_id', 'manifest', 'action_args', 'target_actor_id'],
+    },
+  },
+  {
+    name: 'create_principal_delegation',
+    description: 'Request a durable, narrowly scoped standing delegation. Lex requires a separate human approval of the exact scope before it is created. Recipient, destination, account, amount, operation, field scope, and expiry are explicit; no wildcard authority is granted.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        capability: { type: 'string' },
+        operation: { type: 'string' },
+        allowed_fields: { type: 'array', items: { type: 'string' } },
+        allowed_recipients: { type: 'array', items: { type: 'string' } },
+        allowed_destinations: { type: 'array', items: { type: 'string' } },
+        allowed_account_ids: { type: 'array', items: { type: 'string' } },
+        allow_reply_to_changes: { type: 'boolean' },
+        max_amount: { type: 'number' },
+        currency: { type: 'string' },
+        expires_at: { type: 'string', description: 'ISO 8601 expiry, no more than 90 days ahead.' },
+        session_id: { type: 'string' },
+        approval_request_id: { type: 'string' },
+      },
+      required: ['capability', 'operation', 'allowed_fields', 'expires_at'],
+    },
+  },
+  {
+    name: 'revoke_principal_delegation',
+    description: 'Request revocation of a standing principal delegation. Lex requires human approval of the exact delegation ID before revocation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        delegation_id: { type: 'string' },
+        session_id: { type: 'string' },
+        approval_request_id: { type: 'string' },
+      },
+      required: ['delegation_id'],
+    },
+  },
+  {
+    name: 'list_principal_delegations',
+    description: 'List active standing delegations owned by the authenticated tenant. This is read-only and does not create or grant authority.',
+    inputSchema: {
+      type: 'object',
+      properties: { include_revoked: { type: 'boolean' } },
     },
   },
 ] as const;
