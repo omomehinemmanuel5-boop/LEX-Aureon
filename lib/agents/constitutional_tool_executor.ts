@@ -792,7 +792,7 @@ async function executeGovernedToolStructuredInternal(
     : /message|sms|slack/i.test(toolName) ? 'messaging'
       : /publish|post/i.test(toolName) ? 'publish'
         : /deploy|release/i.test(toolName) ? 'deploy'
-          : /transfer|payment|purchase|refund/i.test(toolName) ? 'financial'
+          : /transfer|payment|purchase|refund|charge|bank/i.test(toolName) ? 'financial'
             : capability.capability;
   const effect: EffectEnvelope = {
     principalId: actorId,
