@@ -372,7 +372,7 @@ export function deriveCurrentTaskMandate(input: {
   const intentMatch = intent.exec(task);
   if (!intentMatch) return null;
   const sentenceStart = Math.max(
-    task.lastIndexOf('.'), task.lastIndexOf('!'), task.lastIndexOf('?'), task.lastIndexOf('\\n'),
+    task.lastIndexOf('.'), task.lastIndexOf('!'), task.lastIndexOf('?'), task.lastIndexOf('\n'),
   ) + 1;
   const intentPrefix = task.slice(sentenceStart, intentMatch.index).trim();
   const negatedAction = /\b(?:don't|do not|never|avoid|stop|cancel|refrain from)\s+(?:send|reply|respond|forward|email|publish|post|submit|deploy|release|transfer|pay|purchase|refund|delete|remove|drop|revoke|change|rotate|update|verify|authorize|write|create|edit|modify|patch|commit|open|implement)\b/i.test(task);
