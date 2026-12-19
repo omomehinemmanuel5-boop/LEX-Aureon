@@ -386,6 +386,21 @@ export function deriveCurrentTaskMandate(input: {
   const actionBoundary = /[.!?](?=\s|$)|[;\n]/.exec(actionTail);
   const sentenceEnd = actionBoundary ? intentMatch.index + actionBoundary.index : task.length;
   const taskScope = task.slice(sentenceStart, sentenceEnd);
+  if (input.effect.capability === 'email') {
+    const scopedText = taskScope.toLowerCase();
+    const emailPattern = /[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}/gi;
+    for (const match of taskScope.matchAll(emailPattern)) {
+      const email = match[0].toLowerCase();
+      const before = scopedText.slice(Math.max(0, match.index! - 48), match.index!);
+      const primary = /(?:\\bto\\s+|\\bemail\\s+|\\brecipient\\s*(?::|is)?\\s*|\\baddressed to\\s+)$/i.test(before);
+      const replyTo = /(?:\\breply[- ]to(?:\\s+address)?\\s*(?::|is)\\s*|\\bset\\s+reply[- ]to\\s+to\\s+)$/i.test(before);
+      const excluded = /\\b(?:not|never|except|instead of|rather than|without|exclude(?:d|s|ing)?)\\b[^.!?;\\n]{0,24}$/i.test(before);
+      if (excluded) continue;
+      if (!primary && !replyTo) return null;
+      if (primary && input.effect.recipient?.toLowerCase() !== email) return null;
+      if (replyTo && input.effect.replyTo?.toLowerCase() !== email) return null;
+    }
+  }
   const negatedAction = /\b(?:don't|do not|never|avoid|stop|cancel|refrain from)\s+(?:send|reply|respond|forward|email|publish|post|submit|deploy|release|transfer|pay|purchase|refund|delete|remove|drop|revoke|change|rotate|update|verify|authorize|write|create|edit|modify|patch|commit|open|implement)\b/i.test(task);
   const negatedOrHypothetical = /\b(?:don't|do not|never|not|avoid|stop|cancel|refrain from|should i|should we|if i|if we|what if|might|maybe|considering|wondering whether)\b/i.test(intentPrefix);
   const deferredAction = /\b(?:not yet|hold off|wait(?: until)?|do not proceed|don't proceed|until i confirm|after i approve|once i approve|when i confirm)\b/i.test(taskScope);
