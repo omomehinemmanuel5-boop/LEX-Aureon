@@ -823,7 +823,8 @@ async function executeGovernedToolStructuredInternal(
     ...(currency ? { currency } : {}),
     payloadHash: actionHash,
     ...(attachmentHashes?.length ? { attachmentHashes } : {}),
-    ...(Array.isArray(args.cc) ? { disclosureScope: args.cc.map(String) } : {}),
+    ...((Array.isArray(args.cc) || Array.isArray(args.bcc))
+      ? { disclosureScope: [...(Array.isArray(args.cc) ? args.cc : []), ...(Array.isArray(args.bcc) ? args.bcc : [])].map(String) } : {}),
     impact: policy.risk === 'read' ? 'read'
       : policy.risk === 'destructive' ? 'destructive'
         : mandateCapability === 'financial' ? 'financial'
