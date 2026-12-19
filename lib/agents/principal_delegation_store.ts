@@ -98,7 +98,11 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   ] as Array<[string, string[]]>) {
     if (values.some(value => value.includes('*'))) throw new Error(name + ' cannot contain wildcard values.');
   }
-  const capability = input.capability.toLowerCase();
+  const capability = input.capability.trim().toLowerCase();
+  const delegableCapabilities = new Set(['email', 'messaging', 'publish', 'deploy', 'write', 'financial', 'external']);
+  if (!delegableCapabilities.has(capability)) {
+    throw new Error('Capability is not eligible for standing delegation because its effect fields are not explicitly modeled.');
+  }
   if (['email', 'messaging'].includes(capability) && !allowedRecipients.length) {
     throw new Error('Email and messaging delegations require explicit allowedRecipients.');
   }
