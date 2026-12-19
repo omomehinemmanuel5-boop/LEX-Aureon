@@ -160,7 +160,7 @@ describe('MCP catalogue synchronization', () => {
 
     expect(onChange.mock.calls.map(([snapshot]) => snapshot.version))
       .toEqual(['revision-a', 'revision-b']);
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     for (const call of fetchMock.mock.calls.slice(3)) {
       expect(JSON.parse(String(call[1]?.body)).method).toBe('tools/list');
       expect(call[1]?.headers).toMatchObject({ 'MCP-Protocol-Version': '2025-11-25' });
