@@ -79,6 +79,16 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
     throw new Error('allowedResourcePaths must contain safe relative paths without traversal.');
   }
   const allowedAccountIds = input.allowedAccountIds === undefined ? [] : strings(input.allowedAccountIds, 'allowedAccountIds');
+  const capability = input.capability.toLowerCase();
+  if (['email', 'messaging'].includes(capability) && !allowedRecipients.length) {
+    throw new Error('Email and messaging delegations require explicit allowedRecipients.');
+  }
+  if (['publish', 'deploy'].includes(capability) && !allowedDestinations.length) {
+    throw new Error('Publish and deploy delegations require explicit allowedDestinations.');
+  }
+  if (capability === 'financial' && input.maxAmount === undefined && !allowedAccountIds.length) {
+    throw new Error('Financial delegations require an amount ceiling or explicit allowedAccountIds.');
+  }
   const expiresAt = Number(input.expiresAt);
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 90 * 24 * 60 * 60 * 1000) {
     throw new Error('expiresAt must be in the future and no more than 90 days ahead.');
