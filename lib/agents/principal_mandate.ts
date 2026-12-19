@@ -434,7 +434,7 @@ export function deriveCurrentTaskMandate(input: {
     let negatedMatch = false;
     while (offset <= loweredTask.length - literal.length) {
       const index = loweredTask.indexOf(literal, offset);
-      if (index < 0) return false;
+      if (index < 0) break;
       const before = index > 0 ? loweredTask[index - 1] : '';
       const afterIndex = index + literal.length;
       const after = afterIndex < loweredTask.length ? loweredTask[afterIndex] : '';
