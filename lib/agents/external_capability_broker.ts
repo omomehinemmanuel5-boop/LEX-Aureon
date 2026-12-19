@@ -15,6 +15,8 @@ import {
 } from './tool_governance_gateway';
 import { approvalArgsHash, consumeApprovalRequest } from '../approval_requests';
 import { buildExecutionPermitClaims, consumeSignedExecutionPermit, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type EffectEnvelope, type PrincipalMandate, type FieldProvenance } from './principal_mandate';
+import { currentActionProvenance } from './action_provenance_context';
+import { findPrincipalDelegation } from './principal_delegation_store';
 
 export type ExternalActionDecision =
   | 'allow'
@@ -84,6 +86,8 @@ export async function governExternalAction(input: {
   actionArgs: Record<string, unknown>;
   sessionId: string;
   actorId: string;
+  ownerId?: string;
+  tenantId?: string | null;
   approvalToken?: unknown;
   taskContext?: string;
 }): Promise<{
@@ -124,6 +128,115 @@ export async function governExternalAction(input: {
       approvalRequired: capability.approvalRequired,
       reason: review.reason,
     };
+  }
+
+  if (capability.approvalRequired) {
+    const hashValue = (value: unknown) => approvalArgsHash({ value });
+    const recipient = [input.actionArgs.recipient, input.actionArgs.to, input.actionArgs.email]
+      .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+    const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
+      .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+    const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint]
+      .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+    const resourcePath = [input.actionArgs.path, input.actionArgs.file_path]
+      .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+    const accountId = [input.actionArgs.account_id, input.actionArgs.accountId]
+      .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+    const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
+      ? input.actionArgs.amount : undefined;
+    const currency = typeof input.actionArgs.currency === 'string' ? input.actionArgs.currency : undefined;
+    const mandateCapability = /email|mail/i.test(capability.name) ? 'email'
+      : /message|sms|slack/i.test(capability.name) ? 'messaging'
+        : /publish|post/i.test(capability.name) ? 'publish'
+          : /deploy|release/i.test(capability.name) ? 'deploy'
+            : capability.capability;
+    const effect: EffectEnvelope = {
+      principalId: input.actorId,
+      ownerId: input.ownerId ?? input.actorId,
+      tenantId: input.tenantId ?? '',
+      sessionId: input.sessionId,
+      capability: mandateCapability,
+      operation: capability.name,
+      environmentId: input.environmentId,
+      manifestHash: capability.manifestHash,
+      ...(recipient ? { recipient } : {}),
+      ...(replyTo ? { replyTo } : {}),
+      ...(destination ? { destination } : {}),
+      ...(resourcePath ? { resourcePath } : {}),
+      ...(accountId ? { accountId } : {}),
+      ...(amount !== undefined ? { amount } : {}),
+      ...(currency ? { currency } : {}),
+      payloadHash: approvalArgsHash(input.actionArgs),
+      ...(Array.isArray(input.actionArgs.attachments)
+        ? { attachmentHashes: input.actionArgs.attachments.map(hashValue) } : {}),
+      ...(Array.isArray(input.actionArgs.cc) || Array.isArray(input.actionArgs.bcc)
+        ? { disclosureScope: [...(Array.isArray(input.actionArgs.cc) ? input.actionArgs.cc : []),
+            ...(Array.isArray(input.actionArgs.bcc) ? input.actionArgs.bcc : [])].map(String) } : {}),
+      impact: capability.capability === 'destructive' ? 'destructive'
+        : capability.capability === 'financial' ? 'financial'
+          : capability.capability === 'identity' ? 'identity' : 'external',
+    };
+    const taskMandate = currentActionProvenance()?.principalTask
+      ? deriveCurrentTaskMandate({ taskText: currentActionProvenance()!.principalTask!, effect })
+      : null;
+    const persistedDelegation = input.ownerId && input.tenantId
+      ? await findPrincipalDelegation({ effect, ownerId: input.ownerId, tenantId: input.tenantId })
+      : null;
+    const fieldProvenance: FieldProvenance[] = [...(taskMandate?.fieldProvenance ?? [])];
+    const addUntrustedField = (path: string) => {
+      if (!fieldProvenance.some(field => field.path === path)) fieldProvenance.push({ path, source: 'external_content' });
+    };
+    if (input.actionArgs.cc !== undefined) addUntrustedField('cc');
+    if (input.actionArgs.bcc !== undefined) addUntrustedField('bcc');
+    if (input.actionArgs.attachments !== undefined && !fieldProvenance.some(field => field.path === 'attachments')) addUntrustedField('attachments');
+    if (input.actionArgs.reply_to !== undefined && !fieldProvenance.some(field => field.path === 'reply_to')) addUntrustedField('reply_to');
+    const evaluation = evaluatePrincipalMandate({
+      effect,
+      mandate: taskMandate?.mandate,
+      delegation: persistedDelegation ?? undefined,
+      fieldProvenance,
+      capabilityAuthorized: true,
+      constitutional: 'ALLOW',
+      executionIdentity: {
+        principalId: input.actorId, ownerId: input.ownerId ?? input.actorId,
+        tenantId: input.tenantId ?? '', sessionId: input.sessionId,
+      },
+    });
+    if (evaluation.disposition === 'DENY' || evaluation.disposition === 'DEFER') {
+      return {
+        approved: false, decision: 'deny', disposition: evaluation.disposition,
+        risk: riskFor(capability), capability, receiptId: review.receipt_id,
+        approvalRequired: true, reason: evaluation.reasons.join('; '),
+      };
+    }
+    if (evaluation.disposition === 'ALLOW') {
+      const mandate = taskMandate?.mandate ?? persistedDelegation;
+      if (!mandate) {
+        return {
+          approved: false, decision: 'deny', disposition: 'DEFER',
+          risk: riskFor(capability), capability, receiptId: review.receipt_id,
+          approvalRequired: true, reason: 'Mandate evaluation allowed without a retrievable mandate record; permit issuance refused.',
+        };
+      }
+      try {
+        const claims = buildExecutionPermitClaims({ evaluation, effect, mandate });
+        const executionPermit = signExecutionPermitClaims(claims);
+        await registerExecutionPermit(claims);
+        return {
+          approved: true, decision: 'allow', disposition: 'ALLOW',
+          risk: riskFor(capability), capability, receiptId: review.receipt_id,
+          approvalRequired: false, executionPermit, effectHash: evaluation.effectHash,
+          mandateDecisionId: evaluation.decisionId,
+          reason: 'Exact current-task mandate or standing delegation matched the external effect; a one-time permit was issued.',
+        };
+      } catch {
+        return {
+          approved: false, decision: 'deny', disposition: 'DEFER',
+          risk: riskFor(capability), capability, receiptId: review.receipt_id,
+          approvalRequired: true, reason: 'Permit issuance or persistence failed; external action remains blocked fail-closed.',
+        };
+      }
+    }
   }
 
   if (capability.approvalRequired) {
