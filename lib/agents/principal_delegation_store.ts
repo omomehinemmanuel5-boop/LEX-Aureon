@@ -203,7 +203,8 @@ export async function findPrincipalDelegation(input: {
         || (delegation.allowedDestinations?.length && !input.effect.destination)) continue;
       if ((input.effect.resourcePath && !delegation.allowedResourcePaths?.includes(input.effect.resourcePath))
         || (delegation.allowedResourcePaths?.length && !input.effect.resourcePath)) continue;
-      if (input.effect.capability === 'financial' && (!input.effect.accountId || input.effect.amount === undefined || !input.effect.currency)) continue;
+      if (input.effect.capability === 'financial' && (!input.effect.accountId || input.effect.amount === undefined || !input.effect.currency
+        || input.effect.sourceAccountId || input.effect.destinationAccountId)) continue;
       if ((input.effect.accountId && !delegation.allowedAccountIds?.includes(input.effect.accountId))
         || (delegation.allowedAccountIds?.length && !input.effect.accountId)) continue;
       if (input.effect.amount !== undefined
