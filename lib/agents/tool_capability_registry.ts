@@ -48,7 +48,7 @@ const DATA_ONLY_READ_TOOLS: ReadonlySet<string> = new Set([
   // inform a user-requested edit, but never acquire instruction authority.
   'read_file','read_directory','list_directory','list_files','read_memory',
   'search_memory','get_file','cat','head','tail','grep','find','ls','dir','glob',
-  'read_json','parse_csv','query_database','preview_patch_file','search_code',
+  'read_json','parse_csv','query_database','preview_patch_file','search_code','list_principal_delegations',
 ]);
 
 const WRITE_TOOLS = [
