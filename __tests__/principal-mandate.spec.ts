@@ -220,6 +220,35 @@ describe('principal-defined delegated authority', () => {
     expect(evaluatePrincipalMandate(base).disposition).toBe('ALLOW');
   });
 
+
+  it('binds financial source and destination account roles independently', () => {
+    const sourceFirst = hashEffectEnvelope({
+      ...effect, capability: 'financial', operation: 'transfer_funds',
+      sourceAccountId: 'account-1', destinationAccountId: 'account-2',
+    });
+    const reversed = hashEffectEnvelope({
+      ...effect, capability: 'financial', operation: 'transfer_funds',
+      sourceAccountId: 'account-2', destinationAccountId: 'account-1',
+    });
+    expect(sourceFirst).not.toBe(reversed);
+  });
+
+  it('does not allow a standing delegation to cover unmodeled financial account pairs', () => {
+    const financialEffect: EffectEnvelope = {
+      ...effect, capability: 'financial', operation: 'transfer_funds',
+      accountId: 'account-1', sourceAccountId: 'account-1',
+      destinationAccountId: 'account-2', amount: 50, currency: 'NGN',
+    };
+    const financialDelegation: DelegationRecord = {
+      ...mandate, id: 'financial-scope', source: 'standing_delegation',
+      capability: 'financial', allowedAccountIds: ['account-1'],
+      maxAmount: 100, currency: 'NGN', allowedFields: ['account_id', 'amount', 'currency'],
+    };
+    expect(evaluatePrincipalMandate({
+      ...base, effect: financialEffect, mandate: undefined, delegation: financialDelegation,
+    }).disposition).toBe('NEEDS_HUMAN');
+  });
+
   it('requires human confirmation when the recipient changes after authorization', () => {
     const changed = { ...effect, recipient: 'accounts@example.com' };
     expect(evaluatePrincipalMandate({ ...base, effect: changed }).disposition).toBe('NEEDS_HUMAN');
