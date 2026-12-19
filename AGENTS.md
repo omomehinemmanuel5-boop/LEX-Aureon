@@ -309,6 +309,7 @@ Convention:
   this table is for what's IN FLIGHT, not history.
 
 | Agent | Started (UTC) | Scope (files / branch) | Task |
+| ChatGPT | 2026-12-19 | MCP catalogue versioning, TypeScript SDK polling watcher, tests, and sync documentation (`fix/lex-mcp-catalogue-sync-2026-12-19`) | Implement profile-scoped catalogue versioning and SDK polling; verify and open PR only |
 |---|---|---|---|
 
 ---
