@@ -1130,6 +1130,8 @@ async function handlePost(req: Request) {
         });
         return mcpToolResult(id, {
           ...result,
+          granted: false,
+          approval_consumed: result.granted,
           permit_issued: result.granted,
           execution_may_begin: false,
           execution_permit: result.executionPermit ?? null,
