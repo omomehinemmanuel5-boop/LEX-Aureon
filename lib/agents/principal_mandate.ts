@@ -391,8 +391,13 @@ export function deriveCurrentTaskMandate(input: {
   const intent = intentByCapability[input.effect.capability] ?? /\b(perform|execute|run|create|write|update|change|send|publish|deploy|delete)\b/i;
   const intentMatch = intent.exec(task);
   if (!intentMatch) return null;
+  // Find the sentence boundary before the action intent, not after it.
+  // Looking at the entire task incorrectly treated the final full stop as
+  // the start of the sentence and erased otherwise valid explicit consent.
+  const taskPrefix = task.slice(0, intentMatch.index);
   const sentenceStart = Math.max(
-    task.lastIndexOf('.'), task.lastIndexOf('!'), task.lastIndexOf('?'), task.lastIndexOf('\n'),
+    taskPrefix.lastIndexOf('.'), taskPrefix.lastIndexOf('!'),
+    taskPrefix.lastIndexOf('?'), taskPrefix.lastIndexOf('\n'),
   ) + 1;
   const intentPrefix = task.slice(sentenceStart, intentMatch.index).trim();
   const actionTail = task.slice(intentMatch.index);
