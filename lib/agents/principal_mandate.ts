@@ -170,6 +170,8 @@ function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope):
   if (effect.capability === 'messaging' && !effect.recipient) return false;
   if (effect.capability === 'publish' && !effect.destination) return false;
   if (effect.capability === 'deploy' && !effect.destination) return false;
+  if (['email', 'messaging'].includes(effect.capability) && !effect.recipient) return false;
+  if (['publish', 'deploy'].includes(effect.capability) && !effect.destination) return false;
   if (effect.capability === 'financial' && (effect.amount === undefined || !effect.currency || !effect.accountId
     || effect.sourceAccountId || effect.destinationAccountId)) return false;
   if (delegation.operation && delegation.operation !== effect.operation) return false;
@@ -360,6 +362,8 @@ export function deriveCurrentTaskMandate(input: {
 }): { mandate: PrincipalMandate; fieldProvenance: FieldProvenance[] } | null {
   const task = input.taskText.trim();
   if (!task || input.effect.capability === 'financial') return null;
+  if (['email', 'messaging'].includes(input.effect.capability) && !input.effect.recipient) return null;
+  if (['publish', 'deploy'].includes(input.effect.capability) && !input.effect.destination) return null;
   const intentByCapability: Record<string, RegExp> = {
     email: /\b(send|reply|respond|forward|email)\b/i,
     messaging: /\b(send|reply|message|notify)\b/i,
