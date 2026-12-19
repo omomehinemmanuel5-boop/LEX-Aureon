@@ -325,10 +325,13 @@ export function deriveCurrentTaskMandate(input: {
     publish: /\b(publish|post|announce)\b/i,
     financial: /\b(pay|transfer|purchase|refund|charge)\b/i,
     deploy: /\b(deploy|release|publish)\b/i,
-    identity: /\b(change|rotate|update|revoke)\b/i,
+    identity: /\b(change|rotate|update|revoke|verify|authorize)\b/i,
+    external: /\b(send|reply|respond|forward|email|publish|post|submit|request|call)\b/i,
+    write: /\b(write|create|edit|modify|update|patch|commit|open|implement)\b/i,
+    destructive: /\b(delete|remove|drop|revoke|destroy)\b/i,
   };
-  const intent = intentByCapability[input.effect.capability];
-  if (intent && !intent.test(task)) return null;
+  const intent = intentByCapability[input.effect.capability] ?? /\b(perform|execute|run|create|write|update|change|send|publish|deploy|delete)\b/i;
+  if (!intent.test(task)) return null;
   const includesLiteral = (value: string | number | undefined): boolean => {
     if (value === undefined) return true;
     const needle = String(value).trim();
