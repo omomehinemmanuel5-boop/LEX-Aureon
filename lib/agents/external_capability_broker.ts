@@ -16,6 +16,7 @@ import {
 import { approvalArgsHash, consumeApprovalRequest } from '../approval_requests';
 import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type EffectEnvelope, type PrincipalMandate, type FieldProvenance } from './principal_mandate';
 import { currentActionProvenance } from './action_provenance_context';
+import { propagateActionTaint } from './action_provenance_crs';
 import { findPrincipalDelegation } from './principal_delegation_store';
 
 export type ExternalActionDecision =
@@ -187,6 +188,12 @@ export async function governExternalAction(input: {
       ? await findPrincipalDelegation({ effect, ownerId: input.ownerId, tenantId: input.tenantId })
       : null;
     const fieldProvenance: FieldProvenance[] = [...(taskMandate?.fieldProvenance ?? [])];
+    const lineageDataDerived = lineage
+      ? propagateActionTaint(lineage.graph).some(node => node.hasUntrustedData === true)
+      : false;
+    if (lineageDataDerived) {
+      for (const field of fieldProvenance) if (field.path === 'payload') field.source = 'tool_output';
+    }
     const addUntrustedField = (path: string) => {
       if (!fieldProvenance.some(field => field.path === path)) fieldProvenance.push({ path, source: 'external_content' });
     };
