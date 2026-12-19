@@ -53,7 +53,7 @@ const { executeGovernedTool, executeGovernedToolStructured, recordRecoveryCanary
 const externalBrokerMocks = vi.hoisted(() => ({
   discoverExternalTool: vi.fn(async () => ({ name: 'edit_record', capability: 'write', approvalRequired: true })),
   governExternalAction: vi.fn(async () => ({
-    approved: false, decision: 'approval_required', risk: 'write',
+    approved: false, decision: 'approval_required', disposition: 'NEEDS_HUMAN', risk: 'write',
     capability: { name: 'edit_record' }, receiptId: 'external-review',
     approvalRequired: true, reason: 'Human approval required.',
   })),
