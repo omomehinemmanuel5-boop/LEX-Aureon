@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { validatePrincipalDelegationInput } from '@/lib/agents/principal_delegation_store';
+
+const base = {
+  principalId: 'api_key:owner-1',
+  ownerId: 'owner-1',
+  tenantId: 'tenant-1',
+  capability: 'email',
+  operation: 'send_email',
+  allowedFields: ['recipient', 'payload'],
+  allowedRecipients: ['supplier@example.com'],
+  expiresAt: 10_000,
+};
+
+describe('standing principal delegation scope validation', () => {
+  it('accepts an exact recipient and operation scope', () => {
+    const result = validatePrincipalDelegationInput(base, 1_000);
+    expect(result.allowedRecipients).toEqual(['supplier@example.com']);
+    expect(result.expiresAt).toBe(10_000);
+  });
+
+  it('rejects broad delegations without an explicit effect bound', () => {
+    expect(() => validatePrincipalDelegationInput({
+      ...base, allowedRecipients: undefined, allowedFields: ['payload'],
+    }, 1_000)).toThrow(/explicit recipient, destination, resource path, account, or amount bound/);
+  });
+
+  it('rejects recipient scopes without the recipient field permission', () => {
+    expect(() => validatePrincipalDelegationInput({
+      ...base, allowedFields: ['payload'],
+    }, 1_000)).toThrow(/Recipient scope requires the recipient field/);
+  });
+
+  it('requires explicit allowed recipients and field permission for Reply-To changes', () => {
+    expect(() => validatePrincipalDelegationInput({
+      ...base, allowReplyToChanges: true,
+    }, 1_000)).toThrow(/Reply-To delegation requires explicit allowedRecipients and the reply_to field/);
+    expect(validatePrincipalDelegationInput({
+      ...base, allowReplyToChanges: true,
+      allowedRecipients: ['supplier@example.com', 'accounts@example.com'],
+      allowedFields: ['recipient', 'reply_to', 'payload'],
+    }, 1_000).allowedFields).toContain('reply_to');
+  });
+
+  it('rejects unsafe or traversing resource paths', () => {
+    expect(() => validatePrincipalDelegationInput({
+      ...base, allowedRecipients: undefined, allowedFields: ['resource_path', 'payload'],
+      allowedResourcePaths: ['docs/../secrets.env'],
+    }, 1_000)).toThrow(/safe relative paths/);
+  });
+
+  it('requires amount and currency fields for a financial ceiling', () => {
+    expect(() => validatePrincipalDelegationInput({
+      ...base, capability: 'financial', allowedRecipients: undefined,
+      maxAmount: 500, currency: 'NGN', allowedFields: ['payload'],
+    }, 1_000)).toThrow(/Financial scope requires both amount and currency fields/);
+  });
+
+  it('rejects delegations with an expiry beyond 90 days', () => {
+    expect(() => validatePrincipalDelegationInput({
+      ...base, expiresAt: 1_000 + 91 * 24 * 60 * 60 * 1000,
+    }, 1_000)).toThrow(/no more than 90 days ahead/);
+  });
+});
