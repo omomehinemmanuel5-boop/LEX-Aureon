@@ -168,9 +168,9 @@ function standingIdentityMatches(
 function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope): boolean {
   if (delegation.capability !== effect.capability) return false;
   if (['email', 'messaging'].includes(effect.capability) && !effect.recipient) return false;
-  if (effect.capability === 'email' && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(effect.recipient ?? '')) return false;
+  if (effect.capability === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effect.recipient ?? '')) return false;
   if (effect.capability === 'email' && effect.replyTo && effect.replyTo !== effect.recipient
-    && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(effect.replyTo)) return false;
+    && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effect.replyTo)) return false;
   if (['publish', 'deploy'].includes(effect.capability) && !effect.destination) return false;
   if (effect.capability === 'write' && !effect.resourcePath) return false;
   if (effect.capability === 'financial' && (effect.amount === undefined || !effect.currency || !effect.accountId
@@ -370,9 +370,9 @@ export function deriveCurrentTaskMandate(input: {
   const task = input.taskText.trim();
   if (!task || input.effect.capability === 'financial') return null;
   if (['email', 'messaging'].includes(input.effect.capability) && !input.effect.recipient) return null;
-  if (input.effect.capability === 'email' && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(input.effect.recipient ?? '')) return null;
+  if (input.effect.capability === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.effect.recipient ?? '')) return null;
   if (input.effect.capability === 'email' && input.effect.replyTo && input.effect.replyTo !== input.effect.recipient
-    && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(input.effect.replyTo)) return null;
+    && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.effect.replyTo)) return null;
   if (['publish', 'deploy'].includes(input.effect.capability) && !input.effect.destination) return null;
   if (input.effect.capability === 'write' && !input.effect.resourcePath) return null;
   const intentByCapability: Record<string, RegExp> = {
