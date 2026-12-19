@@ -51,7 +51,7 @@ function tokenArgs(envelope: ExternalActionEnvelope): Record<string, unknown> {
 function singleResourcePath(args: Record<string, unknown>): string | undefined {
   const candidates = [args.path, args.file_path, args.repository_path]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
-  const arrayValues = [args.paths, args.file_paths, args.resource_paths]
+  const arrayValues = [args.paths, args.file_paths, args.resource_paths, args.files]
     .filter(Array.isArray) as unknown[][];
   if (arrayValues.some(values => values.length !== 1 || typeof values[0] !== 'string')) return undefined;
   for (const values of arrayValues) candidates.push(values[0] as string);
