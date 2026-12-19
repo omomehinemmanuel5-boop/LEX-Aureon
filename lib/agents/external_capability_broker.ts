@@ -13,7 +13,7 @@ import {
   consumeGovernanceApprovalToken,
   type GovernanceDisposition,
 } from './tool_governance_gateway';
-import { consumeApprovalRequest } from '../approval_requests';
+import { approvalArgsHash, consumeApprovalRequest } from '../approval_requests';
 import { buildExecutionPermitClaims, consumeSignedExecutionPermit, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type EffectEnvelope, type PrincipalMandate, type FieldProvenance } from './principal_mandate';
 
 export type ExternalActionDecision =
@@ -318,7 +318,7 @@ export async function consumeExternalAction(input: {
   // Human approval becomes a distinct, exact-effect mandate. The resulting
   // permit is bound to principal, owner, tenant, session, manifest-derived
   // capability, and every effect-carrying argument.
-  const hashValue = (value: unknown) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const hashValue = (value: unknown) => approvalArgsHash({ value });
   const recipient = [input.actionArgs.recipient, input.actionArgs.to, input.actionArgs.email]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
@@ -345,7 +345,7 @@ export async function consumeExternalAction(input: {
     ...(accountId ? { accountId } : {}),
     ...(amount !== undefined ? { amount } : {}),
     ...(currency ? { currency } : {}),
-    payloadHash: hashValue(input.actionArgs),
+    payloadHash: approvalArgsHash(input.actionArgs),
     ...(Array.isArray(input.actionArgs.attachments)
       ? { attachmentHashes: input.actionArgs.attachments.map(hashValue) } : {}),
     ...(Array.isArray(input.actionArgs.cc) || Array.isArray(input.actionArgs.bcc)
