@@ -35,6 +35,8 @@ export interface EffectEnvelope {
   recipient?: string;
   replyTo?: string;
   accountId?: string;
+  sourceAccountId?: string;
+  destinationAccountId?: string;
   amount?: number;
   currency?: string;
   payloadHash?: string;
@@ -168,7 +170,8 @@ function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope):
   if (effect.capability === 'messaging' && !effect.recipient) return false;
   if (effect.capability === 'publish' && !effect.destination) return false;
   if (effect.capability === 'deploy' && !effect.destination) return false;
-  if (effect.capability === 'financial' && (effect.amount === undefined || !effect.currency || !effect.accountId)) return false;
+  if (effect.capability === 'financial' && (effect.amount === undefined || !effect.currency || !effect.accountId
+    || effect.sourceAccountId || effect.destinationAccountId)) return false;
   if (delegation.operation && delegation.operation !== effect.operation) return false;
   if ((effect.destination && !delegation.allowedDestinations?.includes(effect.destination))
     || (delegation.allowedDestinations?.length && !effect.destination)) return false;
