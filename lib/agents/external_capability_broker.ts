@@ -337,6 +337,8 @@ export async function consumeExternalAction(input: {
     sessionId: input.sessionId,
     capability: capability.capability,
     operation: capability.name,
+    environmentId: input.environmentId,
+    manifestHash: capability.manifestHash,
     ...(recipient ? { recipient } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(destination ? { destination } : {}),
