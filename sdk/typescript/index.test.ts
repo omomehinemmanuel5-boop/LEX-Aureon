@@ -3,6 +3,7 @@ import { LexAureonClient } from './index';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('LexAureonClient HTTP contract', () => {
@@ -83,5 +84,76 @@ describe('LexAureonClient HTTP contract', () => {
 
     const client = new LexAureonClient({ baseURL: 'https://example.test' });
     await expect(client.healthCheck()).resolves.toBe(true);
+  });
+});
+
+
+describe('MCP catalogue synchronization', () => {
+  const tool = { name: 'read_file', inputSchema: { type: 'object' } };
+  const json = (body: unknown) => new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+  const sequence = (version: string) => [
+    json({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'lex', version: '1' } } }),
+    new Response(null, { status: 204 }),
+    json({ jsonrpc: '2.0', id: 2, result: { tools: [tool], _meta: { 'com.lexaureon/catalogueVersion': version } } }),
+  ];
+
+  it('initializes and retrieves the authenticated full catalogue', async () => {
+    const responses = sequence('revision-a');
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(responses[0])
+      .mockResolvedValueOnce(responses[1])
+      .mockResolvedValueOnce(responses[2]);
+    const client = new LexAureonClient({
+      baseURL: 'https://example.test/',
+      apiKey: 'lex_test_key',
+    });
+
+    await expect(client.listMcpTools()).resolves.toEqual({
+      tools: [tool],
+      version: 'revision-a',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://example.test/api/mcp');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).method).toBe('initialize');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).method).toBe('notifications/initialized');
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body)).method).toBe('tools/list');
+    expect(fetchMock.mock.calls[2]?.[1]?.headers).toMatchObject({
+      Authorization: 'Bearer lex_test_key',
+      'MCP-Protocol-Version': '2025-11-25',
+    });
+  });
+
+  it('uses a local fingerprint when an older server omits catalogue metadata', async () => {
+    const responses = sequence('unused');
+    responses[2] = json({ jsonrpc: '2.0', id: 2, result: { tools: [tool] } });
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(responses[0])
+      .mockResolvedValueOnce(responses[1])
+      .mockResolvedValueOnce(responses[2]);
+
+    const catalogue = await new LexAureonClient().listMcpTools();
+    expect(catalogue.version).toBe(JSON.stringify([tool]));
+  });
+
+  it('emits only changed full snapshots and stops polling on cleanup', async () => {
+    vi.useFakeTimers();
+    const responses = [...sequence('revision-a'), ...sequence('revision-b'), ...sequence('revision-c')];
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockImplementation(() => Promise.resolve(responses.shift() as Response));
+    const onChange = vi.fn();
+    const stop = new LexAureonClient().watchMcpTools(onChange, { intervalMs: 15_000 });
+
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(2));
+    stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(onChange.mock.calls.map(([snapshot]) => snapshot.version))
+      .toEqual(['revision-a', 'revision-b']);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 });
