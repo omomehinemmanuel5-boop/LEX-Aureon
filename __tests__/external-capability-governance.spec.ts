@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   getDiscoveredToolCapability: vi.fn(async () => null),
   interceptToolCall: vi.fn(async () => ({ approved: true, decision: 'APPROVED_MEDIUM', reason: 'approved', receipt_id: 'receipt-1' })),
   consumeApprovalRequest: vi.fn(async () => ({ consumed: true, reason: 'human request consumed once' })),
+  approvalArgsHash: vi.fn(() => 'exact-approval-args-hash'),
+  releaseConsumedApprovalRequest: vi.fn(async () => true),
   deriveCurrentTaskMandate: vi.fn(() => null),
   findPrincipalDelegation: vi.fn(async () => null),
   evaluatePrincipalMandate: vi.fn(() => ({
@@ -35,6 +37,8 @@ vi.mock('../lib/agents/tool_interceptor', () => ({
 
 vi.mock('../lib/approval_requests', () => ({
   consumeApprovalRequest: mocks.consumeApprovalRequest,
+  approvalArgsHash: mocks.approvalArgsHash,
+  releaseConsumedApprovalRequest: mocks.releaseConsumedApprovalRequest,
 }));
 
 vi.mock('../lib/agents/principal_mandate', () => ({
