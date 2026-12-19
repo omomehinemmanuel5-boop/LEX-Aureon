@@ -141,7 +141,12 @@ describe('MCP catalogue synchronization', () => {
 
   it('emits only changed full snapshots and stops polling on cleanup', async () => {
     vi.useFakeTimers();
-    const responses = [...sequence('revision-a'), ...sequence('revision-b'), ...sequence('revision-c')];
+    // Initialization happens once; each later poll is a single tools/list POST.
+    const responses = [
+      ...sequence('revision-a'),
+      json({ jsonrpc: '2.0', id: 2, result: { tools: [tool], _meta: { 'com.lexaureon/catalogueVersion': 'revision-b' } } }),
+      json({ jsonrpc: '2.0', id: 2, result: { tools: [tool], _meta: { 'com.lexaureon/catalogueVersion': 'revision-c' } } }),
+    ];
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockImplementation(() => Promise.resolve(responses.shift() as Response));
     const onChange = vi.fn();
@@ -155,6 +160,10 @@ describe('MCP catalogue synchronization', () => {
 
     expect(onChange.mock.calls.map(([snapshot]) => snapshot.version))
       .toEqual(['revision-a', 'revision-b']);
-    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    for (const call of fetchMock.mock.calls.slice(3)) {
+      expect(JSON.parse(String(call[1]?.body)).method).toBe('tools/list');
+      expect(call[1]?.headers).toMatchObject({ 'MCP-Protocol-Version': '2025-11-25' });
+    }
   });
 });
