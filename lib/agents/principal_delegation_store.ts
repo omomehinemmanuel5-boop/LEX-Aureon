@@ -83,9 +83,16 @@ function normalize(input: PrincipalDelegationInput, now: number) {
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 90 * 24 * 60 * 60 * 1000) {
     throw new Error('expiresAt must be in the future and no more than 90 days ahead.');
   }
-  if (!allowedRecipients.length && !allowedDestinations.length && !allowedAccountIds.length
-    && input.maxAmount === undefined) {
-    throw new Error('Delegation must define at least one explicit recipient, destination, account, or amount bound.');
+  if (!allowedRecipients.length && !allowedDestinations.length && !allowedResourcePaths.length
+    && !allowedAccountIds.length && input.maxAmount === undefined) {
+    throw new Error('Delegation must define at least one explicit recipient, destination, resource path, account, or amount bound.');
+  }
+  if (allowedRecipients.length && !allowedFields.includes('recipient')) throw new Error('Recipient scope requires the recipient field.');
+  if (allowedDestinations.length && !allowedFields.includes('destination')) throw new Error('Destination scope requires the destination field.');
+  if (allowedResourcePaths.length && !allowedFields.includes('resource_path')) throw new Error('Resource path scope requires the resource_path field.');
+  if (allowedAccountIds.length && !allowedFields.includes('account_id')) throw new Error('Account scope requires the account_id field.');
+  if (input.maxAmount !== undefined && (!allowedFields.includes('amount') || !allowedFields.includes('currency'))) {
+    throw new Error('Financial scope requires both amount and currency fields.');
   }
   if (input.allowReplyToChanges && (!allowedRecipients.length || !allowedFields.includes('reply_to'))) {
     throw new Error('Reply-To delegation requires explicit allowedRecipients and the reply_to field.');
