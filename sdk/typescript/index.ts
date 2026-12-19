@@ -76,6 +76,8 @@ export class LexAureonClient {
   private apiKey?: string;
   private timeout: number;
   private retries: number;
+  private mcpProtocolVersion?: string;
+  private mcpInitialization?: Promise<string>;
 
   constructor(config: LexAureonClientConfig = {}) {
     this.baseURL = config.baseURL ?? 'https://lexaureon.com';
@@ -204,24 +206,44 @@ export class LexAureonClient {
       };
     };
 
-    const initialized = await post({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-11-25',
-        capabilities: {},
-        clientInfo: { name: '@lex-aureon/sdk', version: '1.0.0' },
-      },
-    });
-    if (initialized?.error) {
-      throw new Error(initialized.error.message ?? 'MCP initialize failed');
+    // MCP initialization is client-scoped. Reuse the negotiated protocol
+    // version for every subsequent stateless HTTP request instead of consuming
+    // three rate-limited POSTs on every catalogue poll.
+    let negotiatedProtocolVersion = this.mcpProtocolVersion;
+    if (!negotiatedProtocolVersion) {
+      if (!this.mcpInitialization) {
+        this.mcpInitialization = (async () => {
+          const initialized = await post({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-11-25',
+              capabilities: {},
+              clientInfo: { name: '@lex-aureon/sdk', version: '1.0.0' },
+            },
+          });
+          if (initialized?.error) {
+            throw new Error(initialized.error.message ?? 'MCP initialize failed');
+          }
+          const version = initialized?.result?.protocolVersion;
+          if (typeof version !== 'string' || version.length === 0) {
+            throw new Error('MCP initialize response did not include a negotiated protocol version');
+          }
+          await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, version);
+          return version;
+        })();
+      }
+      try {
+        negotiatedProtocolVersion = await this.mcpInitialization;
+        this.mcpProtocolVersion = negotiatedProtocolVersion;
+      } catch (error) {
+        this.mcpInitialization = undefined;
+        throw error;
+      } finally {
+        this.mcpInitialization = undefined;
+      }
     }
-    const negotiatedProtocolVersion = initialized?.result?.protocolVersion;
-    if (typeof negotiatedProtocolVersion !== 'string' || negotiatedProtocolVersion.length === 0) {
-      throw new Error('MCP initialize response did not include a negotiated protocol version');
-    }
-    await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, negotiatedProtocolVersion);
     const listed = await post({
       jsonrpc: '2.0',
       id: 2,
