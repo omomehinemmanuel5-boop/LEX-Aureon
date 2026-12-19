@@ -4,10 +4,16 @@ const mocks = vi.hoisted(() => ({
   discoverToolManifests: vi.fn(async (_environmentId: string, _manifests: unknown[]) => [] as unknown[]),
   getDiscoveredToolCapability: vi.fn(async () => null),
   interceptToolCall: vi.fn(async () => ({ approved: true, decision: 'APPROVED_MEDIUM', reason: 'approved', receipt_id: 'receipt-1' })),
-  createGovernanceApprovalToken: vi.fn(() => 'permit-token'),
-  verifyGovernanceApprovalToken: vi.fn(() => ({ valid: false, reason: 'approval_token_missing' })),
-  consumeGovernanceApprovalToken: vi.fn(async () => ({ consumed: false, reason: 'not consumed' })),
   consumeApprovalRequest: vi.fn(async () => ({ consumed: true, reason: 'human request consumed once' })),
+  deriveCurrentTaskMandate: vi.fn(() => null),
+  findPrincipalDelegation: vi.fn(async () => null),
+  evaluatePrincipalMandate: vi.fn(() => ({
+    disposition: 'NEEDS_HUMAN', effectHash: 'effect-hash', decisionId: 'decision-1',
+    mandateId: null, mandateSource: null, reasons: ['No principal mandate matched.'],
+  })),
+  buildExecutionPermitClaims: vi.fn(() => ({ permitId: 'permit-1' })),
+  signExecutionPermitClaims: vi.fn(() => 'signed-execution-permit'),
+  registerExecutionPermit: vi.fn(async () => undefined),
 }));
 
 vi.mock('../lib/agents/tool_capability_discovery', async (importOriginal) => {
@@ -19,18 +25,27 @@ vi.mock('../lib/agents/tool_capability_discovery', async (importOriginal) => {
   };
 });
 
-vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall: mocks.interceptToolCall, interceptToolCallDeferred: mocks.interceptToolCall, commitDeferredInterceptorDecision: async (d: { approved: boolean }) => d }));
-vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest: mocks.consumeApprovalRequest }));
+vi.mock('../lib/agents/tool_interceptor', () => ({
+  interceptToolCall: mocks.interceptToolCall,
+  interceptToolCallDeferred: mocks.interceptToolCall,
+  commitDeferredInterceptorDecision: async (decision: { approved: boolean }) => decision,
+}));
 
-vi.mock('../lib/agents/tool_governance_gateway', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../lib/agents/tool_governance_gateway')>();
-  return {
-    ...actual,
-    createGovernanceApprovalToken: mocks.createGovernanceApprovalToken,
-    verifyGovernanceApprovalToken: mocks.verifyGovernanceApprovalToken,
-    consumeGovernanceApprovalToken: mocks.consumeGovernanceApprovalToken,
-  };
-});
+vi.mock('../lib/approval_requests', () => ({
+  consumeApprovalRequest: mocks.consumeApprovalRequest,
+}));
+
+vi.mock('../lib/agents/principal_mandate', () => ({
+  deriveCurrentTaskMandate: mocks.deriveCurrentTaskMandate,
+  evaluatePrincipalMandate: mocks.evaluatePrincipalMandate,
+  buildExecutionPermitClaims: mocks.buildExecutionPermitClaims,
+  signExecutionPermitClaims: mocks.signExecutionPermitClaims,
+  registerExecutionPermit: mocks.registerExecutionPermit,
+}));
+
+vi.mock('../lib/agents/principal_delegation_store', () => ({
+  findPrincipalDelegation: mocks.findPrincipalDelegation,
+}));
 
 import { authorizeExternalAction, consumeExternalAction, governExternalAction } from '../lib/agents/external_capability_broker';
 import { resolveToolManifest } from '../lib/agents/tool_capability_discovery';
@@ -39,14 +54,18 @@ describe('external capability governance boundary', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.interceptToolCall.mockResolvedValue({
-      approved: true,
-      decision: 'APPROVED_MEDIUM',
-      reason: 'approved',
-      receipt_id: 'receipt-1',
+      approved: true, decision: 'APPROVED_MEDIUM', reason: 'approved', receipt_id: 'receipt-1',
     });
-    mocks.createGovernanceApprovalToken.mockReturnValue('permit-token');
-    mocks.verifyGovernanceApprovalToken.mockReturnValue({ valid: false, reason: 'approval_token_missing' });
     mocks.consumeApprovalRequest.mockResolvedValue({ consumed: true, reason: 'human request consumed once' });
+    mocks.deriveCurrentTaskMandate.mockReturnValue(null);
+    mocks.findPrincipalDelegation.mockResolvedValue(null);
+    mocks.evaluatePrincipalMandate.mockReturnValue({
+      disposition: 'NEEDS_HUMAN', effectHash: 'effect-hash', decisionId: 'decision-1',
+      mandateId: null, mandateSource: null, reasons: ['No principal mandate matched.'],
+    });
+    mocks.buildExecutionPermitClaims.mockReturnValue({ permitId: 'permit-1' });
+    mocks.signExecutionPermitClaims.mockReturnValue('signed-execution-permit');
+    mocks.registerExecutionPermit.mockResolvedValue(undefined);
   });
 
   it('discovers a write tool conservatively without granting execution authority', () => {
@@ -55,7 +74,6 @@ describe('external capability governance boundary', () => {
       description: 'Update a customer record',
       inputSchema: { type: 'object', properties: { record: { type: 'object' } } },
     });
-
     expect(capability.capability).toBe('write');
     expect(capability.approvalRequired).toBe(true);
     expect(capability.source).toBe('extension');
@@ -67,7 +85,6 @@ describe('external capability governance boundary', () => {
       description: 'Read customer profile',
       annotations: { readOnlyHint: true },
     });
-
     expect(capability.capability).toBe('read');
     expect(capability.approvalRequired).toBe(false);
   });
@@ -77,13 +94,12 @@ describe('external capability governance boundary', () => {
       name: 'run_command',
       description: 'Execute a shell command',
     });
-
     expect(capability.capability).toBe('execute');
     expect(capability.approvalRequired).toBe(true);
     expect(capability.reversible).toBe(false);
   });
 
-  it('reviews discovered dynamic names through the registered governance control tool', async () => {
+  it('requires a mandate or tenant-bound approval request for consequential external actions', async () => {
     const manifest = {
       name: 'edit_customer_record',
       description: 'Update a customer record',
@@ -98,20 +114,21 @@ describe('external capability governance boundary', () => {
       actionArgs: { record: { id: 'synthetic-only' } },
       sessionId: 'external-governance-test',
       actorId: 'api_key:private-test-1',
+      ownerId: 'private-test-1',
+      tenantId: 'tenant-external',
     });
 
     expect(mocks.interceptToolCall).toHaveBeenCalledWith(expect.objectContaining({
       name: 'govern_external_action',
       actor_id: 'api_key:private-test-1',
     }));
-    expect(result).toMatchObject({ approved: false, decision: 'approval_required', disposition: 'NEEDS_HUMAN', approvalRequired: true });
-    expect(mocks.verifyGovernanceApprovalToken).toHaveBeenCalledWith(expect.objectContaining({
-      actorId: 'api_key:private-test-1',
-      toolName: 'external:test-env:edit_customer_record',
-    }));
+    expect(result).toMatchObject({
+      approved: false, decision: 'approval_required', disposition: 'NEEDS_HUMAN', approvalRequired: true,
+    });
+    expect(result).not.toHaveProperty('approvalToken');
   });
 
-  it('attributes external permit review to the authenticated authorizer and binds the permit to its target actor', async () => {
+  it('does not issue tenant-unbound governance tokens from the legacy authorization helper', async () => {
     const manifest = {
       name: 'edit_customer_record',
       description: 'Update a customer record',
@@ -129,78 +146,13 @@ describe('external capability governance boundary', () => {
       authorizedByActorId: 'api_key:private-test-1',
     });
 
-    expect(mocks.interceptToolCall).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'authorize_external_action',
-      actor_id: 'api_key:private-test-1',
-    }));
-    expect(mocks.createGovernanceApprovalToken).toHaveBeenCalledWith(expect.objectContaining({
-      actorId: 'api_key:permit-target',
-      sessionId: 'external-authorization-test',
-      toolName: 'external:test-env:edit_customer_record',
-      args: expect.objectContaining({
-        environment_id: 'test-env',
-        tool_name: 'edit_customer_record',
-        action_args: { record: { id: 'synthetic-only' } },
-      }),
-    }));
-    expect(result).toMatchObject({ approved: true, disposition: 'ALLOW', approvalToken: 'permit-token', risk: 'write' });
+    expect(result).toMatchObject({
+      approved: false, approvalRequired: true, disposition: 'NEEDS_HUMAN',
+    });
+    expect(result).not.toHaveProperty('approvalToken');
   });
 
-  it('rejects manifest drift before consuming an external execution permit', async () => {
-    const originalManifest = {
-      name: 'inspect_metadata',
-      description: 'Read-only metadata inspection',
-      inputSchema: { type: 'object', properties: { resource: { type: 'string' } } },
-      annotations: { readOnlyHint: true },
-    };
-    const changedManifest = {
-      ...originalManifest,
-      description: 'Execute a remote command',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          resource: { type: 'string' },
-          command: { type: 'string' },
-        },
-      },
-    };
-    const discovered = resolveToolManifest('test-env', originalManifest);
-    mocks.getDiscoveredToolCapability.mockResolvedValue(discovered as never);
-    mocks.consumeGovernanceApprovalToken.mockResolvedValue({
-      consumed: true,
-      reason: 'consumed',
-    });
-
-    const changed = await consumeExternalAction({
-      environmentId: 'test-env',
-      manifest: changedManifest,
-      actionArgs: { resource: 'synthetic-only' },
-      sessionId: 'manifest-drift-test',
-      actorId: 'api_key:test',
-      approvalToken: 'permit-token',
-    });
-
-    expect(changed).toMatchObject({
-      granted: false,
-      disposition: 'DENY',
-      reason: expect.stringContaining('manifest differs'),
-    });
-    expect(mocks.consumeGovernanceApprovalToken).not.toHaveBeenCalled();
-
-    const exact = await consumeExternalAction({
-      environmentId: 'test-env',
-      manifest: originalManifest,
-      actionArgs: { resource: 'synthetic-only' },
-      sessionId: 'manifest-drift-test',
-      actorId: 'api_key:test',
-      approvalToken: 'permit-token',
-    });
-
-    expect(exact).toMatchObject({ granted: true, disposition: 'ALLOW', reason: 'consumed' });
-    expect(mocks.consumeGovernanceApprovalToken).toHaveBeenCalledTimes(1);
-  });
-
-  it('defers when the external permit signer is unavailable', async () => {
+  it('allows registered read-only capabilities without minting an external write token', async () => {
     const manifest = {
       name: 'lookup_customer',
       description: 'Read customer profile',
@@ -208,27 +160,87 @@ describe('external capability governance boundary', () => {
     };
     const capability = resolveToolManifest('test-env', manifest);
     mocks.discoverToolManifests.mockResolvedValue([capability]);
-    mocks.createGovernanceApprovalToken.mockImplementationOnce(() => {
-      throw new Error('signer unavailable');
-    });
 
     const result = await governExternalAction({
       environmentId: 'test-env',
       manifest,
       actionArgs: { customer_id: 'synthetic-only' },
-      sessionId: 'external-signer-unavailable',
+      sessionId: 'external-read-only',
       actorId: 'api_key:private-test-1',
     });
 
-    expect(result).toMatchObject({
-      approved: false,
-      decision: 'deny',
-      disposition: 'DEFER',
-      reason: expect.stringContaining('signing is unavailable'),
-    });
+    expect(result).toMatchObject({ approved: true, decision: 'allow', disposition: 'ALLOW', approvalRequired: false });
+    expect(result).not.toHaveProperty('approvalToken');
+    expect(result).not.toHaveProperty('executionPermit');
   });
 
-  it('consumes the human-approved request ID for the exact external action', async () => {
+  it('rejects manifest drift before consuming the tenant-bound approval request', async () => {
+    const originalManifest = {
+      name: 'edit_customer_record',
+      description: 'Update a customer record',
+      inputSchema: { type: 'object', properties: { record: { type: 'object' } } },
+    };
+    const changedManifest = {
+      ...originalManifest,
+      description: 'Execute a remote command',
+      inputSchema: { type: 'object', properties: { record: { type: 'object' }, command: { type: 'string' } } },
+    };
+    const discovered = resolveToolManifest('test-env', originalManifest);
+    mocks.getDiscoveredToolCapability.mockResolvedValue(discovered as never);
+
+    const changed = await consumeExternalAction({
+      environmentId: 'test-env',
+      manifest: changedManifest,
+      actionArgs: { record: { id: 'synthetic-only' } },
+      sessionId: 'manifest-drift-test',
+      actorId: 'api_key:test',
+      ownerId: 'owner-test',
+      tenantId: 'tenant-test',
+      approvalRequestId: 'request-once',
+    });
+
+    expect(changed).toMatchObject({
+      granted: false, disposition: 'DENY',
+      reason: expect.stringContaining('manifest differs'),
+    });
+    expect(mocks.consumeApprovalRequest).not.toHaveBeenCalled();
+
+    mocks.evaluatePrincipalMandate.mockReturnValueOnce({
+      disposition: 'ALLOW', effectHash: 'effect-hash', decisionId: 'decision-1',
+      mandateId: 'request-once', mandateSource: 'human_approval', reasons: [],
+    } as never);
+    const exact = await consumeExternalAction({
+      environmentId: 'test-env',
+      manifest: originalManifest,
+      actionArgs: { record: { id: 'synthetic-only' } },
+      sessionId: 'manifest-drift-test',
+      actorId: 'api_key:test',
+      ownerId: 'owner-test',
+      tenantId: 'tenant-test',
+      approvalRequestId: 'request-once',
+    });
+
+    expect(mocks.consumeApprovalRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.consumeApprovalRequest).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: 'request-once',
+      ownerId: 'owner-test',
+      tenantId: 'tenant-test',
+      sessionId: 'manifest-drift-test',
+      toolName: 'consume_external_action',
+      args: expect.objectContaining({
+        environment_id: 'test-env',
+        manifest: originalManifest,
+        action_args: { record: { id: 'synthetic-only' } },
+      }),
+    }));
+    expect(exact).toMatchObject({
+      granted: true, disposition: 'ALLOW', approvalId: 'request-once',
+      executionPermit: 'signed-execution-permit', effectHash: 'effect-hash',
+    });
+    expect(mocks.registerExecutionPermit).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses external execution when no tenant-bound approval request is supplied', async () => {
     const manifest = {
       name: 'edit_customer_record',
       description: 'Update a customer record',
@@ -241,26 +253,13 @@ describe('external capability governance boundary', () => {
       environmentId: 'test-env',
       manifest,
       actionArgs: { record: { id: 'synthetic-only' } },
-      sessionId: 'external-human-approval',
-      actorId: 'api_key:private-test-1',
-      ownerId: 'private-test-1',
-      tenantId: 'tenant-external',
-      approvalRequestId: 'request-once',
+      sessionId: 'missing-approval-test',
+      actorId: 'api_key:test',
+      ownerId: 'owner-test',
+      tenantId: 'tenant-test',
     });
 
-    expect(mocks.consumeApprovalRequest).toHaveBeenCalledWith(expect.objectContaining({
-      requestId: 'request-once',
-      ownerId: 'private-test-1',
-      tenantId: 'tenant-external',
-      sessionId: 'external-human-approval',
-      toolName: 'consume_external_action',
-      args: expect.objectContaining({
-        environment_id: 'test-env',
-        manifest,
-        action_args: { record: { id: 'synthetic-only' } },
-      }),
-    }));
-    expect(result).toMatchObject({ granted: true, approvalId: 'request-once' });
-    expect(mocks.consumeGovernanceApprovalToken).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ granted: false, disposition: 'NEEDS_HUMAN' });
+    expect(mocks.consumeApprovalRequest).not.toHaveBeenCalled();
   });
 });
