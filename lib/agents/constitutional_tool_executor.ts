@@ -782,7 +782,7 @@ async function executeGovernedToolStructuredInternal(
   const destination = uniqueDestinations.length === 1 ? uniqueDestinations[0] : undefined;
   const resourceCandidates = [args.path, args.file_path, args.repository_path]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
-  const resourceArrays = [args.paths, args.file_paths, args.resource_paths].filter(Array.isArray) as unknown[][];
+  const resourceArrays = [args.paths, args.file_paths, args.resource_paths, args.files].filter(Array.isArray) as unknown[][];
   const resourceArrayAmbiguous = resourceArrays.some(values => values.length !== 1 || typeof values[0] !== 'string');
   for (const values of resourceArrays) if (values.length === 1 && typeof values[0] === 'string') resourceCandidates.push(values[0]);
   const uniqueResourcePaths = [...new Set(resourceCandidates)];
