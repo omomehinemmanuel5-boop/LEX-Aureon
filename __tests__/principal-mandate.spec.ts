@@ -245,6 +245,8 @@ describe('principal-defined delegated authority', () => {
       ...mandate,
       id: 'plan-1',
       source: 'plan_authorization',
+      capability: 'email',
+      operation: 'send',
       effectHash: hashEffectEnvelope(effect),
       allowedFields: ['recipient', 'payload'],
     };
