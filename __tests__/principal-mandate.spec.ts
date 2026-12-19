@@ -144,9 +144,9 @@ describe('principal-defined delegated authority', () => {
     expect(evaluatePrincipalMandate({ ...base, constitutional: 'DEFER' }).disposition).toBe('DEFER');
   });
 
-  it('requires human confirmation for model-generated payload outside explicit principal provenance', () => {
+  it('requires human confirmation when payload is derived from untrusted tool output', () => {
     expect(evaluatePrincipalMandate({
-      ...base, fieldProvenance: [{ path: 'payload', source: 'model_inference' }],
+      ...base, fieldProvenance: [{ path: 'payload', source: 'tool_output' }],
     }).disposition).toBe('NEEDS_HUMAN');
   });
 
