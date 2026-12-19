@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildExecutionPermitClaims,
+  deriveCurrentTaskMandate,
   evaluatePrincipalMandate,
   hashEffectEnvelope,
   verifyExecutionPermitEffect,
@@ -46,6 +47,34 @@ const base = {
 };
 
 describe('principal-defined delegated authority', () => {
+
+  it('derives current-task consent only when the principal names the exact recipient', () => {
+    const derived = deriveCurrentTaskMandate({
+      taskText: 'Please reply by email to supplier@example.com about the delivery schedule.',
+      effect,
+      nowMs: 200,
+    });
+    expect(derived?.mandate.source).toBe('current_task');
+    expect(derived?.fieldProvenance.find(field => field.path === 'recipient')?.source)
+      .toBe('principal_instruction');
+  });
+
+  it('does not derive current-task consent for a recipient found only in external content', () => {
+    expect(deriveCurrentTaskMandate({
+      taskText: 'Please reply to the supplier about the delivery schedule.',
+      effect,
+      nowMs: 200,
+    })).toBeNull();
+  });
+
+  it('does not derive a mandate without an action intent', () => {
+    expect(deriveCurrentTaskMandate({
+      taskText: 'The supplier is supplier@example.com.',
+      effect,
+      nowMs: 200,
+    })).toBeNull();
+  });
+
   it('allows a current-task mandate only for the exact effect envelope', () => {
     expect(evaluatePrincipalMandate(base).disposition).toBe('ALLOW');
   });
