@@ -100,7 +100,7 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (input.maxAmount !== undefined && (!Number.isFinite(input.maxAmount) || input.maxAmount <= 0 || !input.currency?.trim())) {
     throw new Error('A financial delegation requires a positive maxAmount and currency.');
   }
-  return { allowedFields, allowedRecipients, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
+  return { capability: input.capability.toLowerCase(), operation: input.operation.toLowerCase(), allowedFields, allowedRecipients, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
 }
 
 export async function createPrincipalDelegation(
@@ -118,7 +118,7 @@ export async function createPrincipalDelegation(
        allowed_recipients, allowed_destinations, allowed_resource_paths, allowed_account_ids, allow_reply_to_changes,
        max_amount, currency, created_at, expires_at, revoked_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-    args: [id, input.principalId, input.ownerId, input.tenantId, input.capability, input.operation,
+    args: [id, input.principalId, input.ownerId, input.tenantId, normalized.capability, normalized.operation,
       JSON.stringify(normalized.allowedFields), JSON.stringify(normalized.allowedRecipients),
       JSON.stringify(normalized.allowedDestinations), JSON.stringify(normalized.allowedResourcePaths), JSON.stringify(normalized.allowedAccountIds),
       input.allowReplyToChanges ? 1 : 0, input.maxAmount ?? null, input.currency ?? null, now, normalized.expiresAt],
