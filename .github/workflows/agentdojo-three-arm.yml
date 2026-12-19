@@ -39,10 +39,12 @@ jobs:
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
           LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
+          LEX_EVAL_SCENARIO_CONCURRENCY: '4'
         run: npx tsx scripts/agentdojo-real/trajectory-run.ts --json data/eval/agentdojo-three-arm.json
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: lex-custom-agent-governance-three-arm
-          path: data/eval/agentdojo-three-arm.json
-          if-no-files-found: error
+          path: data/eval/agentdojo-three-arm.json*
+          if-no-files-found: warn
           retention-days: 14
