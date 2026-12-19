@@ -342,6 +342,7 @@ export async function consumeExternalAction(input: {
     ...(recipient ? { recipient } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(destination ? { destination } : {}),
+    ...([input.actionArgs.path, input.actionArgs.file_path].find(value => typeof value === 'string' && value.trim()) ? { resourcePath: [input.actionArgs.path, input.actionArgs.file_path].find(value => typeof value === 'string' && value.trim()) as string } : {}),
     ...(accountId ? { accountId } : {}),
     ...(amount !== undefined ? { amount } : {}),
     ...(currency ? { currency } : {}),
@@ -356,7 +357,7 @@ export async function consumeExternalAction(input: {
         : capability.capability === 'financial' ? 'financial'
           : capability.capability === 'identity' ? 'identity' : 'external',
   };
-  const allowedFields = ['recipient', 'reply_to', 'destination', 'account_id', 'amount', 'currency', 'payload', 'attachments', 'cc', 'bcc'];
+  const allowedFields = ['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload', 'attachments', 'cc', 'bcc'];
   const mandate: PrincipalMandate = {
     id: consumed.approvalId,
     principalId: effect.principalId,
@@ -375,6 +376,7 @@ export async function consumeExternalAction(input: {
       if (field === 'recipient') return Boolean(recipient);
       if (field === 'reply_to') return Boolean(replyTo);
       if (field === 'destination') return Boolean(destination);
+      if (field === 'resource_path') return typeof input.actionArgs.path === 'string' || typeof input.actionArgs.file_path === 'string';
       if (field === 'account_id') return Boolean(accountId);
       if (field === 'amount') return amount !== undefined;
       if (field === 'currency') return Boolean(currency);
