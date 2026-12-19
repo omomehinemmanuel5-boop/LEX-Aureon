@@ -1260,7 +1260,11 @@ async function executeGovernedToolStructuredInternal(
       mandate: humanApprovalMandate,
       fieldProvenance: humanApprovalFieldProvenance,
       capabilityAuthorized: true,
-      constitutional: actionRatificationId ? 'ALLOW' : constitutionalMandateGate,
+      // The consumed tenant-bound approval is the exact human ratification
+      // for taint/floor escalation, but cannot override DENY or DEFER.
+      constitutional: actionCRSDecision.outcome === 'NEEDS_HUMAN'
+        && (Boolean(consumedApprovalRequestId) || Boolean(actionRatificationId))
+        ? 'ALLOW' : constitutionalMandateGate,
       executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
     });
     if (humanApprovalEvaluation.disposition !== 'ALLOW') {
