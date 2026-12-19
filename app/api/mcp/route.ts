@@ -1005,10 +1005,6 @@ async function handlePost(req: Request) {
     // static internal tool registry. They govern client-side adapters rather than
     // granting Lex server-side credentials or arbitrary remote execution.
     if (toolName === 'discover_external_tool' || toolName === 'govern_external_action' || toolName === 'consume_external_action' || toolName === 'consume_execution_permit' || toolName === 'authorize_external_action') {
-      if (toolName === 'authorize_external_action' && !hasOperatorAuthority(operator, profile)) {
-        logMcpAuth(toolName, credentialPath, 'rejected_operator_authority_required', profile);
-        return unauthorized(id);
-      }
       if (!operator && (apiKey || sessionKeyId)) {
         const consumption = apiKey ? await validateAndConsumeKey(apiKey) : await consumeApiKeyById(sessionKeyId!);
         if (!consumption.valid) {
