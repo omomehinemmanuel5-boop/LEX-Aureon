@@ -594,7 +594,7 @@ export async function consumeExternalExecutionPermit(input: {
     impact: capability.capability === 'read' ? 'read'
       : capability.capability === 'destructive' ? 'destructive'
         : mandateCapabilityFor(capability) === 'financial' ? 'financial'
-          : capability.capability === 'identity' ? 'identity' : 'external',
+          : mandateCapabilityFor(capability) === 'identity' ? 'identity' : 'external',
   };
   const consumed = await consumeSignedExecutionPermit({
     token: input.executionPermit,
