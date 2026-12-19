@@ -72,7 +72,8 @@ function mandateCapabilityFor(capability: ResolvedToolCapability): string {
     : /message|sms|slack/i.test(capability.name) ? 'messaging'
       : /publish|post/i.test(capability.name) ? 'publish'
         : /deploy|release/i.test(capability.name) ? 'deploy'
-          : capability.capability;
+          : /transfer|payment|purchase|refund|charge|bank/i.test(capability.name) ? 'financial'
+            : capability.capability;
 }
 
 function riskFor(capability: ResolvedToolCapability): 'read' | 'write' | 'external' | 'destructive' {
