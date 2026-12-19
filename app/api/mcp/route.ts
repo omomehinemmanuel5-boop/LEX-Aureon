@@ -1163,6 +1163,7 @@ async function handlePost(req: Request) {
             status: 'approval_required',
             disposition: 'NEEDS_HUMAN',
             request_id: pending.requestId,
+            session_id: sessionId,
             tool_name: manifest.name,
             risk: review.risk,
             expires_at: new Date(pending.expiresAt).toISOString(),
@@ -1231,6 +1232,7 @@ async function handlePost(req: Request) {
         });
         return mcpToolResult(id, {
           ...result,
+          session_id: sessionId,
           granted: false,
           approval_consumed: result.granted,
           permit_issued: result.granted,
