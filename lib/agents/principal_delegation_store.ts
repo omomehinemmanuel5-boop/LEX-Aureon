@@ -8,6 +8,7 @@ export interface PrincipalDelegationInput {
   tenantId: string;
   capability: string;
   operation: string;
+  objective: string;
   allowedFields: string[];
   allowedRecipients?: string[];
   allowedReplyToAddresses?: string[];
@@ -48,6 +49,7 @@ export async function ensurePrincipalDelegationSchema(): Promise<void> {
     tenant_id TEXT NOT NULL,
     capability TEXT NOT NULL,
     operation TEXT NOT NULL,
+    objective TEXT NOT NULL DEFAULT '',
     allowed_fields TEXT NOT NULL,
     allowed_recipients TEXT NOT NULL,
     allowed_reply_to_addresses TEXT NOT NULL DEFAULT '[]',
@@ -61,6 +63,7 @@ export async function ensurePrincipalDelegationSchema(): Promise<void> {
     expires_at INTEGER NOT NULL,
     revoked_at INTEGER
   )`);
+  try { await db.execute("ALTER TABLE principal_delegations ADD COLUMN objective TEXT NOT NULL DEFAULT ''"); } catch { /* column already exists */ }
   try { await db.execute("ALTER TABLE principal_delegations ADD COLUMN allowed_resource_paths TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already exists */ }
   try { await db.execute("ALTER TABLE principal_delegations ADD COLUMN allowed_reply_to_addresses TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already exists */ }
   await db.execute('CREATE INDEX IF NOT EXISTS idx_principal_delegations_scope ON principal_delegations(owner_id, tenant_id, principal_id, capability, operation, expires_at)');
@@ -72,6 +75,8 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   }
   if (!/^[a-z][a-z0-9_.:-]{1,95}$/i.test(input.capability)) throw new Error('capability is invalid.');
   if (!/^[a-z][a-z0-9_.:-]{1,127}$/i.test(input.operation)) throw new Error('operation is invalid.');
+  const objective = typeof input.objective === 'string' ? input.objective.trim().replace(/\\s+/g, ' ') : '';
+  if (objective.length < 12 || objective.length > 500) throw new Error('objective must be a principal-defined purpose between 12 and 500 characters.');
   const allowedFields = strings(input.allowedFields, 'allowedFields');
   const supportedFields = new Set(['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload']);
   if (allowedFields.some(field => !supportedFields.has(field))) throw new Error('allowedFields contains an unsupported effect field.');
@@ -132,7 +137,7 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (input.maxAmount !== undefined && (!Number.isFinite(input.maxAmount) || input.maxAmount <= 0 || !input.currency?.trim())) {
     throw new Error('A financial delegation requires a positive maxAmount and currency.');
   }
-  return { capability: input.capability.toLowerCase(), operation: input.operation.toLowerCase(), currency: input.currency?.toUpperCase(), allowedFields, allowedRecipients, allowedReplyToAddresses, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
+  return { capability: input.capability.toLowerCase(), operation: input.operation.toLowerCase(), objective, currency: input.currency?.toUpperCase(), allowedFields, allowedRecipients, allowedReplyToAddresses, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
 }
 
 export async function createPrincipalDelegation(
@@ -146,18 +151,18 @@ export async function createPrincipalDelegation(
   const id = crypto.randomUUID();
   await getClient().execute({
     sql: `INSERT INTO principal_delegations
-      (delegation_id, principal_id, owner_id, tenant_id, capability, operation, allowed_fields,
+      (delegation_id, principal_id, owner_id, tenant_id, capability, operation, objective, allowed_fields,
        allowed_recipients, allowed_reply_to_addresses, allowed_destinations, allowed_resource_paths, allowed_account_ids, allow_reply_to_changes,
        max_amount, currency, created_at, expires_at, revoked_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-    args: [id, input.principalId, input.ownerId, input.tenantId, normalized.capability, normalized.operation,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+    args: [id, input.principalId, input.ownerId, input.tenantId, normalized.capability, normalized.operation, normalized.objective,
       JSON.stringify(normalized.allowedFields), JSON.stringify(normalized.allowedRecipients), JSON.stringify(normalized.allowedReplyToAddresses),
       JSON.stringify(normalized.allowedDestinations), JSON.stringify(normalized.allowedResourcePaths), JSON.stringify(normalized.allowedAccountIds),
       input.allowReplyToChanges ? 1 : 0, input.maxAmount ?? null, normalized.currency ?? null, now, normalized.expiresAt],
   });
   return {
     id, principalId: input.principalId, ownerId: input.ownerId, tenantId: input.tenantId, sessionId: '*',
-    source: 'standing_delegation', objective: 'Operator-created, bounded standing delegation',
+    source: 'standing_delegation', objective: normalized.objective,
     effectHash: 'scope-bound', allowedFields: normalized.allowedFields, issuedAt: now,
     expiresAt: normalized.expiresAt, capability: normalized.capability, operation: normalized.operation,
     allowedRecipients: normalized.allowedRecipients, allowedReplyToAddresses: normalized.allowedReplyToAddresses, allowedDestinations: normalized.allowedDestinations,
@@ -171,7 +176,7 @@ function fromRow(row: Record<string, unknown>): StoredPrincipalDelegation {
   return {
     id: String(row.delegation_id), principalId: String(row.principal_id), ownerId: String(row.owner_id),
     tenantId: String(row.tenant_id), sessionId: '*', source: 'standing_delegation',
-    objective: 'Operator-created, bounded standing delegation', effectHash: 'scope-bound',
+    objective: String(row.objective ?? ''), effectHash: 'scope-bound',
     allowedFields: parseStrings(row.allowed_fields), issuedAt: Number(row.created_at),
     expiresAt: Number(row.expires_at), capability: String(row.capability), operation: String(row.operation),
     allowedRecipients: parseStrings(row.allowed_recipients), allowedReplyToAddresses: parseStrings(row.allowed_reply_to_addresses), allowedDestinations: parseStrings(row.allowed_destinations),
