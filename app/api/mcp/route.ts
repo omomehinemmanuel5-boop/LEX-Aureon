@@ -219,6 +219,7 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
       properties: {
         capability: { type: 'string' },
         operation: { type: 'string' },
+        objective: { type: 'string', description: 'Principal-defined purpose and intended outcome, 12–500 characters.' },
         allowed_fields: { type: 'array', items: { type: 'string' } },
         allowed_recipients: { type: 'array', items: { type: 'string' } },
         allowed_reply_to_addresses: { type: 'array', items: { type: 'string' }, description: 'Explicit Reply-To addresses distinct from primary recipients; required when allow_reply_to_changes is true.' },
@@ -232,7 +233,7 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
         session_id: { type: 'string' },
         approval_request_id: { type: 'string' },
       },
-      required: ['capability', 'operation', 'allowed_fields', 'expires_at'],
+      required: ['capability', 'operation', 'objective', 'allowed_fields', 'expires_at'],
     },
   },
   {
@@ -679,6 +680,7 @@ async function handlePost(req: Request) {
             principalId: actorId, ownerId, tenantId: tenantId ?? '',
             capability: String(args.capability ?? ''),
             operation: String(args.operation ?? ''),
+            objective: String(args.objective ?? ''),
             allowedFields: Array.isArray(args.allowed_fields) ? args.allowed_fields as string[] : [],
             allowedRecipients: Array.isArray(args.allowed_recipients) ? args.allowed_recipients as string[] : undefined,
             allowedReplyToAddresses: Array.isArray(args.allowed_reply_to_addresses) ? args.allowed_reply_to_addresses as string[] : undefined,
@@ -768,6 +770,7 @@ async function handlePost(req: Request) {
           principalId: actorId, ownerId, tenantId: tenantId ?? '',
           capability: String(args.capability ?? ''),
           operation: String(args.operation ?? ''),
+          objective: String(args.objective ?? ''),
           allowedFields: Array.isArray(args.allowed_fields) ? args.allowed_fields as string[] : [],
           allowedRecipients: Array.isArray(args.allowed_recipients) ? args.allowed_recipients as string[] : undefined,
           allowedReplyToAddresses: Array.isArray(args.allowed_reply_to_addresses) ? args.allowed_reply_to_addresses as string[] : undefined,
