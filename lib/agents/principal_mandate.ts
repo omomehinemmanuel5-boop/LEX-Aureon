@@ -395,7 +395,9 @@ export function deriveCurrentTaskMandate(input: {
       const tokenChar = (character: string) => Boolean(character && /[a-z0-9@._:/\\-]/i.test(character));
       const terminalPunctuation = (character: string) => ['.', ',', ';', ':', '!', '?', ')', '}', ']', "'", '\"'].includes(character);
       const afterBoundary = !tokenChar(after) || (terminalPunctuation(after) && !tokenChar(afterNext));
-      if (!tokenChar(before) && afterBoundary) return true;
+      const precedingContext = loweredTask.slice(Math.max(0, index - 40), index);
+      const negatedValue = /\\b(?:not|never|except|instead of|rather than|without|exclude(?:d|s|ing)?)\\b[^.!?;\\n]{0,24}$/i.test(precedingContext);
+      if (!tokenChar(before) && afterBoundary && !negatedValue) return true;
       offset = index + 1;
     }
     return false;
