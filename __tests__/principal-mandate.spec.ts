@@ -168,7 +168,7 @@ describe('principal-defined delegated authority', () => {
     };
     const wrongAmount = deriveCurrentTaskMandate({
       taskText: 'Transfer 15 USD to account-1.',
-      effect: Object.fromEntries(Object.entries(financialEffect).filter(([, value]) => value !== undefined)) as EffectEnvelope,
+      effect: (() => { const bounded = { ...financialEffect }; delete bounded.recipient; return bounded; })(),
       nowMs: 200,
     });
     expect(wrongAmount).toBeNull();
