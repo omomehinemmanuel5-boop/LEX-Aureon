@@ -75,7 +75,7 @@ function normalize(input: PrincipalDelegationInput, now: number) {
   const allowedRecipients = input.allowedRecipients === undefined ? [] : strings(input.allowedRecipients, 'allowedRecipients');
   const allowedDestinations = input.allowedDestinations === undefined ? [] : strings(input.allowedDestinations, 'allowedDestinations');
   const allowedResourcePaths = input.allowedResourcePaths === undefined ? [] : strings(input.allowedResourcePaths, 'allowedResourcePaths');
-  if (allowedResourcePaths.some(path => path.startsWith('/') || path.includes('\\\\') || path.split('/').some(part => !part || part === '.' || part === '..'))) {
+  if (allowedResourcePaths.some(path => path.startsWith('/') || path.includes(String.fromCharCode(92)) || path.split('/').some(part => !part || part === '.' || part === '..'))) {
     throw new Error('allowedResourcePaths must contain safe relative paths without traversal.');
   }
   const allowedAccountIds = input.allowedAccountIds === undefined ? [] : strings(input.allowedAccountIds, 'allowedAccountIds');
