@@ -37,7 +37,7 @@ import { toolAnnotations } from '@/lib/mcp_tool_annotations';
 import { createApprovalRequest, getApprovalRequestStatus } from '@/lib/approval_requests';
 import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostcondition, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
-import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDelegation } from '@/lib/agents/principal_delegation_store';
+import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDelegation, validatePrincipalDelegationInput } from '@/lib/agents/principal_delegation_store';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
 import { readBoundedBody } from '@/lib/http/bounded_body';
@@ -672,6 +672,28 @@ async function handlePost(req: Request) {
       delete (approvalArgs as Record<string, unknown>).approval_request_id;
       delete (approvalArgs as Record<string, unknown>).session_id;
       const approvalRequestId = typeof args.approval_request_id === 'string' ? args.approval_request_id : undefined;
+      if (toolName === 'create_principal_delegation') {
+        try {
+          validatePrincipalDelegationInput({
+            principalId: actorId, ownerId, tenantId: tenantId ?? '',
+            capability: String(args.capability ?? ''),
+            operation: String(args.operation ?? ''),
+            allowedFields: Array.isArray(args.allowed_fields) ? args.allowed_fields as string[] : [],
+            allowedRecipients: Array.isArray(args.allowed_recipients) ? args.allowed_recipients as string[] : undefined,
+            allowedDestinations: Array.isArray(args.allowed_destinations) ? args.allowed_destinations as string[] : undefined,
+            allowedResourcePaths: Array.isArray(args.allowed_paths) ? args.allowed_paths as string[] : undefined,
+            allowedAccountIds: Array.isArray(args.allowed_account_ids) ? args.allowed_account_ids as string[] : undefined,
+            allowReplyToChanges: args.allow_reply_to_changes === true,
+            maxAmount: typeof args.max_amount === 'number' ? args.max_amount : undefined,
+            currency: typeof args.currency === 'string' ? args.currency : undefined,
+            expiresAt: typeof args.expires_at === 'number' ? args.expires_at : Date.parse(String(args.expires_at ?? '')),
+          });
+        } catch (error) {
+          return invalidParams(id ?? null, error instanceof Error ? error.message : 'Invalid principal delegation scope.');
+        }
+      } else if (typeof args.delegation_id !== 'string' || !args.delegation_id.trim()) {
+        return invalidParams(id ?? null, 'delegation_id is required.');
+      }
       if (!approvalRequestId) {
         const pending = await createApprovalRequest({
           ownerId, tenantId: tenantId ?? '', sessionId, toolName, args: approvalArgs,
