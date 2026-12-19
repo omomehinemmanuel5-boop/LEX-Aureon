@@ -127,6 +127,28 @@ export default function ApiDocsPage() {
             </p>
           </section>
 
+          {/* MCP agent-facing tools */}
+          <section id="mcp-agent-tools" style={{ marginBottom: 56 }}>
+            <h2 style={{ fontSize: 22, fontWeight: 700, marginBottom: 8 }}>MCP agent tools</h2>
+            <p className="text-slate-400 text-sm" style={{ marginBottom: 16, lineHeight: 1.7 }}>
+              Connect an MCP client to <code style={{ background: G.surface, padding: '1px 5px', borderRadius: 3, fontFamily: 'monospace', fontSize: 11 }}>https://www.lexaureon.com/api/mcp</code> and authenticate at the transport layer with your API key. An authenticated <code style={{ background: G.surface, padding: '1px 5px', borderRadius: 3, fontFamily: 'monospace', fontSize: 11 }}>tools/list</code> returns the tools available to that credential’s profile: ordinary API-key clients receive the public agent tools, while operator-only infrastructure and authorization controls are omitted. Never put an API key or operator secret in a prompt.
+            </p>
+            <p className="text-slate-400 text-sm" style={{ marginBottom: 16, lineHeight: 1.7 }}>
+              For an external tool, use the same manifest and action arguments throughout the flow. Set <code style={{ background: G.surface, padding: '1px 5px', borderRadius: 3, fontFamily: 'monospace', fontSize: 11 }}>environment_id</code> to the API-key record ID returned when the key was created—not the secret. Discovery is advisory; Lex does not run the external tool.
+            </p>
+            <SectionLabel>Public API-key workflow · approval-required action</SectionLabel>
+            <ol className="text-slate-400 text-sm" style={{ paddingLeft: 22, lineHeight: 1.8, marginBottom: 12 }}>
+              <li>Call <code>discover_external_tool</code> with the external tool manifest.</li>
+              <li>Call <code>govern_external_action</code> with that manifest and the exact <code>action_args</code>. If Lex says human approval is required, continue with the steps below; a governance result alone is not permission to execute.</li>
+              <li>Call <code>request_approval</code> for <code>consume_external_action</code>, passing the exact environment, manifest, arguments, and stable session ID. Show the returned <code>approval_url</code> to the human approver.</li>
+              <li>After approval, call <code>consume_external_action</code> with those identical values and the returned <code>approval_request_id</code>. The client adapter may execute only if the result says <code>granted: true</code>, and only the exact action covered by that decision.</li>
+            </ol>
+            <Code>{`request_approval arguments:\n{\n  "tool_name": "consume_external_action",\n  "arguments": {\n    "environment_id": "YOUR_API_KEY_ID",\n    "manifest": {\n      "name": "update_record",\n      "description": "Update a record",\n      "inputSchema": { "type": "object", "properties": { "record_id": { "type": "string" } } },\n      "annotations": { "destructiveHint": true }\n    },\n    "action_args": { "record_id": "123", "status": "active" },\n    "session_id": "my-app-session"\n  }\n}\n\nconsume_external_action arguments (after approval):\n{\n  "environment_id": "YOUR_API_KEY_ID",\n  "manifest": { "name": "update_record", "description": "Update a record", "inputSchema": { "type": "object", "properties": { "record_id": { "type": "string" } } }, "annotations": { "destructiveHint": true } },\n  "action_args": { "record_id": "123", "status": "active" },\n  "session_id": "my-app-session",\n  "approval_request_id": "REQUEST_ID_FROM_LEX"\n}`}</Code>
+            <div style={{ background: G.surface, border: `1px solid ${G.border}`, borderLeft: `3px solid ${G.gold}`, borderRadius: 8, padding: '12px 16px', color: '#8a9ab0', fontSize: 12, lineHeight: 1.7 }}>
+              Read-only actions may receive a single-use permit from governance; pass that permit to <code>consume_external_action</code> and still require <code>granted: true</code> before execution. <code>authorize_external_action</code> is operator-only and is not available to ordinary public API-key clients. Manifests are rechecked at consumption, so manifest drift requires rediscovery and renewed governance.
+            </div>
+          </section>
+
           {/* POST /lex/govern */}
           <section id="govern" style={{ marginBottom: 40 }}>
             <h2 style={{ fontSize: 22, fontWeight: 700, marginBottom: 8 }}>Core Endpoints</h2>
