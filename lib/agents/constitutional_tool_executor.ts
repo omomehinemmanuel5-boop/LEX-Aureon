@@ -1230,6 +1230,61 @@ async function executeGovernedToolStructuredInternal(
     }
   }
 
+  if (mandateEvaluation.disposition !== 'ALLOW'
+    && (consumedApprovalRequestId || consumedApprovalTokenId)) {
+    const approvedAt = Date.now();
+    const humanApprovalFieldProvenance: FieldProvenance[] = fieldProvenance.map(field => ({
+      ...field,
+      source: 'human_approval',
+    }));
+    const humanApprovalMandate: PrincipalMandate = {
+      id: consumedApprovalRequestId ?? consumedApprovalTokenId ?? `human-approval-${crypto.randomUUID()}`,
+      principalId: actorId,
+      ownerId,
+      tenantId: tenantId ?? '',
+      sessionId,
+      source: 'human_approval',
+      objective: `Human approved the exact ${toolName} effect.`,
+      effectHash: hashEffectEnvelope(effect),
+      issuedAt: approvedAt - 1,
+      expiresAt: approvedAt + 30_000,
+      capability: effect.capability,
+      operation: toolName,
+      allowedFields: [...new Set(humanApprovalFieldProvenance.map(field => field.path))],
+    };
+    const humanApprovalEvaluation = evaluatePrincipalMandate({
+      effect,
+      mandate: humanApprovalMandate,
+      fieldProvenance: humanApprovalFieldProvenance,
+      capabilityAuthorized: true,
+      constitutional: actionRatificationId ? 'ALLOW' : constitutionalMandateGate,
+      executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
+    });
+    if (humanApprovalEvaluation.disposition !== 'ALLOW') {
+      const reason = 'The consumed human approval did not satisfy the exact mandate and constitutional gates: '
+        + humanApprovalEvaluation.reasons.join(' ');
+      const released = await releaseConsumedApproval();
+      await persistExecutorDenialReceipt({
+        receiptId: `MANDATE-DENY-${crypto.randomUUID()}`,
+        sessionId, actorId, toolName, args, decision: 'DENIED_BLOCKED',
+        crs: decision.crs, sigmaViol: canonicalRead.state.sigmaViol, reason,
+      });
+      const denied: ToolCallDecision = {
+        ...decision, approved: false, decision: 'DENIED_BLOCKED', reason,
+        warning: released === false ? 'Consumed approval restoration failed; request a new approval.' : undefined,
+      };
+      const verification = verifyToolResult(toolName, undefined, policy.risk);
+      return {
+        result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+        approved: false, decision: denied.decision, receiptId: denied.receipt_id ?? null,
+        risk: policy.risk, policy, verification,
+      };
+    }
+    executionMandateEvaluation = humanApprovalEvaluation;
+    executionMandateForPermit = humanApprovalMandate;
+    executionFieldProvenance = humanApprovalFieldProvenance;
+  }
+
   // The cached value itself is never an authorization artifact. Recheck the
   // kernel immediately before serving it; if that state read fails, emit a
   // separate actor-attributed denial receipt where storage is available.
