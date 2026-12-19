@@ -776,7 +776,7 @@ async function executeGovernedToolStructuredInternal(
     return typeof value === 'string' ? value.trim() : undefined;
   };
   const recipient = firstString(args.recipient, args.to, args.recipient_email, args.to_email)
-    ?? (typeof args.email === 'string' && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(args.email.trim()) ? args.email.trim() : undefined);
+    ?? (typeof args.email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim()) ? args.email.trim() : undefined);
   const destinationCandidates = [args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
   const uniqueDestinations = [...new Set(destinationCandidates)];
