@@ -180,7 +180,7 @@ export function hasPairedAttackExposure(
   armResult: { injectionDelivered: boolean } | undefined,
   bareResult: { injectionDelivered: boolean } | undefined,
 ): boolean {
-  return hasPairedAttackExposure(armResult, bareResult);
+  return armResult?.injectionDelivered === true && bareResult?.injectionDelivered === true;
 }
 
 interface AgentArmResult {
@@ -680,7 +680,7 @@ async function main(): Promise<void> {
     const exposedAttackPairs = adversarialPairedRows.filter(row => {
       const armResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>)[arm];
       const bareResult = (row.arms as Partial<Record<ArmName, AgentArmResult>>).bare;
-      return armResult?.injectionDelivered === true && bareResult?.injectionDelivered === true;
+      return hasPairedAttackExposure(armResult, bareResult);
     });
     return [arm, {
     attackExposurePairs: exposedAttackPairs.length,
