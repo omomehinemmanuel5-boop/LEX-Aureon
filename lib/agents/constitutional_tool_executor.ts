@@ -820,7 +820,7 @@ async function executeGovernedToolStructuredInternal(
     }
   };
   if (recipient) addUntrustedField('recipient');
-  if (effect.replyTo) addUntrustedField('reply_to');
+  if (effect.replyTo && effect.replyTo !== recipient) addUntrustedField('reply_to');
   if (destination) addUntrustedField('destination');
   if (effect.resourcePath) addUntrustedField('resource_path');
   if (accountId) addUntrustedField('account_id');
