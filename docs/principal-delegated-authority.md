@@ -49,7 +49,7 @@ The MCP tools are:
 
 A delegation must specify an exact capability and operation plus at least one explicit bound: recipients, destinations, resource paths, accounts, or a maximum amount/currency. Field permissions must correspond to those bounds. Attachments and CC/BCC disclosure are not eligible for standing delegation in this version; they require fresh human approval because their data-disclosure scope is not yet independently bounded. Delegations expire within 90 days. Resource paths must be safe relative paths. There are no wildcard recipient, destination, account, or path grants.
 
-Reply-To is a separate consequential field. A standing delegation may cover a changed Reply-To only when `allow_reply_to_changes` is true, `reply_to` is in `allowed_fields`, and the new address is explicitly listed in `allowed_recipients`. A changed Reply-To never inherits approval for the original recipient.
+Reply-To is a separate consequential field. A standing delegation may cover a changed Reply-To only when `allow_reply_to_changes` is true, `reply_to` is in `allowed_fields`, and the new address is explicitly listed in the separate `allowed_reply_to_addresses` scope. Reply-To addresses are never added to `allowed_recipients`; a Reply-To allowlist therefore cannot authorize sending to that address as the primary recipient. A changed Reply-To never inherits approval for the original recipient.
 
 At execution, Lex re-reads the delegation and rejects it if revoked, expired, or no longer in scope. The internal executor also revalidates a matched standing delegation immediately before dispatch.
 
