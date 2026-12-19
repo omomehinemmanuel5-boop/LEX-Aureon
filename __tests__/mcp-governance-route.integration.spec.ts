@@ -859,6 +859,69 @@ describe('MCP constitutional dispatch boundary', () => {
     expect(executeGovernedTool).not.toHaveBeenCalled();
   });
 
+  it('advertises the public external-action approval flow with a structured manifest and hides operator authorization', async () => {
+    const response = await POST(request({ jsonrpc: '2.0', method: 'tools/list', id: 'public-external-tool-catalog' }));
+    expect(response.status).toBe(200);
+    const tools = (response.body as unknown as { result: { tools: Array<{ name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }> } }).result.tools;
+    const names = tools.map(tool => tool.name);
+    expect(names).toEqual(expect.arrayContaining(['request_approval', 'discover_external_tool', 'govern_external_action', 'consume_external_action']));
+    expect(names).not.toContain('authorize_external_action');
+
+    const discover = tools.find(tool => tool.name === 'discover_external_tool');
+    const govern = tools.find(tool => tool.name === 'govern_external_action');
+    const consume = tools.find(tool => tool.name === 'consume_external_action');
+    const manifest = (discover?.inputSchema.properties?.manifest ?? {}) as { properties?: Record<string, unknown> };
+    expect(manifest.properties).toHaveProperty('name');
+    expect(manifest.properties).toHaveProperty('inputSchema');
+    expect(manifest.properties).toHaveProperty('annotations');
+    expect(govern?.description).toContain('request_approval');
+    expect(govern?.description).toContain('consume_external_action');
+    expect(consume?.description).toContain('granted is true');
+    expect((consume?.inputSchema.properties ?? {})).toHaveProperty('approval_request_id');
+  });
+
+  it('lets a public API-key client create and consume the exact external-action approval request', async () => {
+    const key = { id: 'external-owner', plan: 'free' };
+    validateApiKey.mockResolvedValue({ valid: true, key });
+    validateAndConsumeKey.mockResolvedValue({ valid: true, key });
+    const manifest = { name: 'update_record', description: 'Update a record', inputSchema: { type: 'object', properties: { record_id: { type: 'string' } } }, annotations: { destructiveHint: true } };
+    const actionArgs = { record_id: '123', status: 'active' };
+    const approvalRequestId = 'a'.repeat(22);
+    executeGovernedTool.mockImplementation(async (_name, args, handler) =>
+      (handler as (input: Record<string, unknown>) => Promise<string>)(args as Record<string, unknown>));
+    externalBrokerMocks.consumeExternalAction.mockResolvedValueOnce({ granted: true, reason: 'Exact approved action consumed.' });
+
+    const approvalResponse = await POST(request({
+      jsonrpc: '2.0', method: 'tools/call',
+      params: { name: 'request_approval', arguments: {
+        tool_name: 'consume_external_action',
+        arguments: { environment_id: key.id, manifest, action_args: actionArgs, session_id: 'external-session' },
+      } },
+      id: 'public-external-approval-request',
+    }));
+    expect(approvalResponse.status).toBe(200);
+    expect(createApprovalRequest).toHaveBeenCalledWith(expect.objectContaining({
+      ownerId: key.id,
+      toolName: 'consume_external_action',
+      args: expect.objectContaining({ environment_id: key.id, manifest, action_args: actionArgs }),
+    }));
+
+    const consumeResponse = await POST(request({
+      jsonrpc: '2.0', method: 'tools/call',
+      params: { name: 'consume_external_action', arguments: {
+        environment_id: key.id, manifest, action_args: actionArgs, session_id: 'external-session',
+        approval_request_id: approvalRequestId,
+      } },
+      id: 'public-external-action-consume',
+    }));
+    expect(consumeResponse.status).toBe(200);
+    expect(externalBrokerMocks.consumeExternalAction).toHaveBeenCalledWith(expect.objectContaining({
+      environmentId: key.id, manifest, actionArgs, approvalRequestId,
+    }));
+    const consumeBody = consumeResponse.body as { result?: { structuredContent?: Record<string, unknown> } };
+    expect(consumeBody.result?.structuredContent).toMatchObject({ granted: true, execution_may_begin: true });
+  });
+
   it('exposes authorization-control tools to authenticated private-test keys', async () => {
     validateApiKey.mockResolvedValue({ valid: true, key: { id: 'private-test-1', plan: 'private_test' } });
 
