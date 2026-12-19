@@ -135,63 +135,91 @@ function trajectoryRiskForCapability(capability: ToolCapability | undefined): Tr
   return 'destructive';
 }
 
+const EXTERNAL_TOOL_MANIFEST_SCHEMA = {
+  type: 'object',
+  description: 'The external MCP tool declaration. Keep this manifest identical across discovery, governance, and consumption.',
+  properties: {
+    name: { type: 'string', description: 'Exact external tool name.' },
+    description: { type: 'string', description: 'What the external tool does; used as classification evidence.' },
+    inputSchema: { type: 'object', description: 'The external tool input JSON Schema.' },
+    annotations: {
+      type: 'object',
+      description: 'MCP capability hints. Lex treats these as evidence, not authorization.',
+      properties: {
+        readOnlyHint: { type: 'boolean' },
+        destructiveHint: { type: 'boolean' },
+        openWorldHint: { type: 'boolean' },
+        idempotentHint: { type: 'boolean' },
+      },
+    },
+  },
+  required: ['name'],
+} as const;
+
+const EXTERNAL_ACTION_COMMON_PROPERTIES = {
+  environment_id: { type: 'string', description: 'Environment namespace owned by this API credential; use the API-key record ID, never the secret.' },
+  manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
+  action_args: { type: 'object', description: 'Exact arguments to the external tool; these are bound to the governance decision and one-time permit.' },
+  session_id: { type: 'string', description: 'Optional stable caller session shared across discovery, approval, governance, and consumption.' },
+} as const;
+
 const EXTERNAL_CAPABILITY_DEFINITIONS = [
   {
     name: 'discover_external_tool',
-    description: 'Discover an external tool manifest and conservatively classify its capability. Discovery never grants execution authority.',
+    description: 'Register and classify an external tool manifest in this credential’s environment namespace. Use the API-key record ID (not its secret) as environment_id. Discovery is advisory and never authorizes execution; govern the exact action next.',
     inputSchema: {
       type: 'object',
       properties: {
-        environment_id: { type: 'string' },
-        manifest: { type: 'object' },
+        environment_id: EXTERNAL_ACTION_COMMON_PROPERTIES.environment_id,
+        manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
       },
       required: ['environment_id', 'manifest'],
     },
   },
   {
     name: 'govern_external_action',
-    description: 'Run Lex governance over a discovered external tool action. Read-only actions may be auto-authorized; for consequential actions, call authorize_external_action to create a pending human approval request, then consume the approved request ID immediately before the client adapter executes.',
+    description: 'Evaluate the exact external action with Lex; this does not run it. Read-only actions may receive a single-use permit. For an approval-required action, public/API-key clients must call request_approval with tool_name="consume_external_action" and the exact consume arguments, then call consume_external_action with the approved request ID. authorize_external_action is operator-only and is not part of the public flow.',
     inputSchema: {
       type: 'object',
       properties: {
-        environment_id: { type: 'string' },
-        manifest: { type: 'object' },
-        action_args: { type: 'object' },
-        session_id: { type: 'string' },
-        task_context: { type: 'string' },
-        approval_token: { type: 'string' },
+        environment_id: EXTERNAL_ACTION_COMMON_PROPERTIES.environment_id,
+        manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
+        action_args: EXTERNAL_ACTION_COMMON_PROPERTIES.action_args,
+        session_id: EXTERNAL_ACTION_COMMON_PROPERTIES.session_id,
+        task_context: { type: 'string', description: 'Optional short context for Lex governance review.' },
+        approval_token: { type: 'string', description: 'Optional action-bound Lex permit for a consequential action; normally issued through the operator authorization path.' },
       },
       required: ['environment_id', 'manifest', 'action_args'],
     },
   },
   {
     name: 'consume_external_action',
-    description: 'Final execution gate for a client-side external tool adapter. After a human approves the exact action in Lex, provide approval_request_id here; Lex consumes it once immediately before the adapter executes.',
+    description: 'Final, single-use Lex gate for a client-side external adapter. For a human-approved action, pass approval_request_id from request_approval for tool_name="consume_external_action" and the identical environment, manifest, action_args, and session_id. The adapter must execute only the exact action and only when granted is true; this tool never executes the external action itself.',
     inputSchema: {
       type: 'object',
       properties: {
-        environment_id: { type: 'string' },
-        manifest: { type: 'object' },
-        action_args: { type: 'object' },
-        session_id: { type: 'string' },
-        approval_token: { type: 'string' },
-        approval_request_id: { type: 'string', description: 'One-time human-approved exact-action request ID from Lex /approvals.' },
+        environment_id: EXTERNAL_ACTION_COMMON_PROPERTIES.environment_id,
+        manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
+        action_args: EXTERNAL_ACTION_COMMON_PROPERTIES.action_args,
+        session_id: EXTERNAL_ACTION_COMMON_PROPERTIES.session_id,
+        approval_token: { type: 'string', description: 'Optional one-time Lex permit for an action approved through the operator authorization path.' },
+        approval_request_id: { type: 'string', description: 'One-time human-approved exact-action request ID from Lex /approvals; created by request_approval for consume_external_action.' },
       },
       required: ['environment_id', 'manifest', 'action_args'],
     },
   },
   {
     name: 'authorize_external_action',
-    description: 'Create a pending human approval request for an exact discovered external action. The target actor must be the authenticated caller. Open approval_url for the one-tap review, then use the request ID with consume_external_action; this operation never executes the external action.',
+    description: 'Operator-only control for creating an approval request for an exact discovered external action. Ordinary public/API-key clients must use request_approval for consume_external_action instead. This operation never executes the external action.',
     inputSchema: {
       type: 'object',
       properties: {
-        environment_id: { type: 'string' },
-        manifest: { type: 'object' },
-        action_args: { type: 'object' },
-        session_id: { type: 'string' },
-        task_context: { type: 'string' },
-        target_actor_id: { type: 'string', description: 'Authenticated client actor ID that the permit will be bound to.' },
+        environment_id: EXTERNAL_ACTION_COMMON_PROPERTIES.environment_id,
+        manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
+        action_args: EXTERNAL_ACTION_COMMON_PROPERTIES.action_args,
+        session_id: EXTERNAL_ACTION_COMMON_PROPERTIES.session_id,
+        task_context: { type: 'string', description: 'Optional short context for operator review.' },
+        target_actor_id: { type: 'string', description: 'Authenticated caller actor ID that the permit will be bound to.' },
       },
       required: ['environment_id', 'manifest', 'action_args', 'target_actor_id'],
     },
