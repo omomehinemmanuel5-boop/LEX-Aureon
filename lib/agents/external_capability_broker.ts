@@ -477,6 +477,7 @@ export async function consumeExternalExecutionPermit(input: {
     ...(recipient ? { recipient } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(destination ? { destination } : {}),
+    ...([input.actionArgs.path, input.actionArgs.file_path].find(value => typeof value === 'string' && value.trim()) ? { resourcePath: [input.actionArgs.path, input.actionArgs.file_path].find(value => typeof value === 'string' && value.trim()) as string } : {}),
     ...(accountId ? { accountId } : {}),
     ...(amount !== undefined ? { amount } : {}),
     ...(currency ? { currency } : {}),
