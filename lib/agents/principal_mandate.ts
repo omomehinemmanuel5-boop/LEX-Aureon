@@ -253,6 +253,12 @@ export function evaluatePrincipalMandate(input: MandateEvaluationInput): Mandate
     }
   }
 
+  const fallbackToDelegation = (reason: string) => {
+    if (input.delegation && mandate !== input.delegation) {
+      return evaluatePrincipalMandate({ ...input, mandate: undefined });
+    }
+    return disposition('NEEDS_HUMAN', effectHash, [reason], mandate);
+  };
   const permittedFields = new Set(mandate.allowedFields);
   const sensitive = new Set(['recipient', 'reply_to', 'to', 'cc', 'bcc', 'destination', 'resource_path', 'account_id', 'source_account_id', 'destination_account_id', 'amount', 'currency', 'payload', 'attachments']);
   for (const field of input.fieldProvenance) {
@@ -260,7 +266,7 @@ export function evaluatePrincipalMandate(input: MandateEvaluationInput): Mandate
     const fieldName = normalizedPath.split(/[.\[]/)[0].replace(/\]$/, '');
     if (!sensitive.has(fieldName)) continue;
     if (!permittedFields.has(normalizedPath) && !permittedFields.has(fieldName)) {
-      return disposition('NEEDS_HUMAN', effectHash, ['mandate_does_not_cover_effect_field:' + fieldName], mandate);
+      return fallbackToDelegation('mandate_does_not_cover_effect_field:' + fieldName);
     }
     if (!['principal_instruction', 'standing_delegation', 'human_approval'].includes(field.source)) {
       const delegatedField = ['standing_delegation', 'plan_authorization', 'scoped_grant'].includes(mandate.source)
@@ -271,7 +277,7 @@ export function evaluatePrincipalMandate(input: MandateEvaluationInput): Mandate
         && fieldName === 'reply_to' && input.delegation?.allowReplyToChanges === true
         && input.delegation.allowedReplyToAddresses?.includes(String(input.effect.replyTo ?? ''));
       if (!delegatedField && !taskScopedPayload && !delegatedReplyTo) {
-        return disposition('NEEDS_HUMAN', effectHash, ['consequential_field_has_untrusted_or_model_derived_provenance:' + fieldName], mandate);
+        return fallbackToDelegation('consequential_field_has_untrusted_or_model_derived_provenance:' + fieldName);
       }
     }
   }
