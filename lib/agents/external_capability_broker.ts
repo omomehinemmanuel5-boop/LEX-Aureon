@@ -194,7 +194,7 @@ export async function governExternalAction(input: {
         ? { disclosureScope: [...(Array.isArray(input.actionArgs.cc) ? input.actionArgs.cc : []),
             ...(Array.isArray(input.actionArgs.bcc) ? input.actionArgs.bcc : [])].map(String) } : {}),
       impact: capability.capability === 'destructive' ? 'destructive'
-        : capability.capability === 'financial' ? 'financial'
+        : mandateCapability === 'financial' ? 'financial'
           : capability.capability === 'identity' ? 'identity' : 'external',
     };
     const lineage = currentActionProvenance();
@@ -453,7 +453,7 @@ export async function consumeExternalAction(input: {
           ...(Array.isArray(input.actionArgs.bcc) ? input.actionArgs.bcc : [])].map(String) } : {}),
     impact: capability.capability === 'read' ? 'read'
       : capability.capability === 'destructive' ? 'destructive'
-        : capability.capability === 'financial' ? 'financial'
+        : mandateCapabilityFor(capability) === 'financial' ? 'financial'
           : capability.capability === 'identity' ? 'identity' : 'external',
   };
   const allowedFields = ['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'source_account_id', 'destination_account_id', 'amount', 'currency', 'payload', 'attachments', 'cc', 'bcc'];
