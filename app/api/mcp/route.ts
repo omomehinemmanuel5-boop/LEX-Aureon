@@ -197,7 +197,7 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
   },
   {
     name: 'authorize_external_action',
-    description: 'Create a pending human approval request for an exact discovered external action. The target actor must be the authenticated caller. Open approval_url for the one-tap review, then use the request ID with consume_external_action; this operation never executes the external action.',
+    description: 'Create a pending human approval request for an exact discovered external action. The target defaults to the authenticated caller; any explicit target_actor_id must match that caller. Open approval_url for the one-tap review, then use the tenant-bound request ID with consume_external_action; this operation never executes the external action.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -213,7 +213,7 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
   },
   {
     name: 'create_principal_delegation',
-    description: 'Request a durable, narrowly scoped standing delegation. Lex requires a separate human approval of the exact scope before it is created. Recipient, destination, account, amount, operation, field scope, and expiry are explicit; no wildcard authority is granted.',
+    description: 'Request a durable, narrowly scoped standing delegation. Lex requires a separate human approval of the exact scope before it is created. Primary recipients and Reply-To addresses use separate allowlists. Destination, resource path, account, amount, operation, field scope, and expiry are explicit; no wildcard authority is granted.',
     inputSchema: {
       type: 'object',
       properties: {
