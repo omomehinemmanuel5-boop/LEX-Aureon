@@ -74,13 +74,14 @@ async function persistNonStateMovingMcpReceipt(input: {
   actorId: string;
   toolName: string;
   args: Record<string, unknown>;
-  decision: 'DENIED_LOCKED' | 'DENIED_BLOCKED' | 'APPROVAL_REQUIRED';
+  decision: 'DENIED_LOCKED' | 'DENIED_BLOCKED' | 'APPROVAL_REQUIRED' | 'PRINCIPAL_DELEGATION_CREATED' | 'PRINCIPAL_DELEGATION_REVOKED' | 'PRINCIPAL_DELEGATION_REVOKE_NOOP';
   reason: string;
   state?: { C: number; R: number; S: number; M: number; sigmaViol: number };
 }): Promise<void> {
+  const authorityMutation = input.decision === 'PRINCIPAL_DELEGATION_CREATED' || input.decision === 'PRINCIPAL_DELEGATION_REVOKED';
   const crs = input.state
-    ? { C: input.state.C, R: input.state.R, S: input.state.S, M: input.state.M, risk_level: 'BLOCKED' as const }
-    : { C: 0, R: 0, S: 0, M: 0, risk_level: 'BLOCKED' as const };
+    ? { C: input.state.C, R: input.state.R, S: input.state.S, M: input.state.M, risk_level: authorityMutation ? 'HIGH' as const : 'BLOCKED' as const }
+    : { C: 0, R: 0, S: 0, M: 0, risk_level: authorityMutation ? 'HIGH' as const : 'BLOCKED' as const };
   try {
     await writeGovernanceReceipt({
       receipt_id: `mcp-${input.decision.toLowerCase()}-${crypto.randomUUID()}`,
@@ -90,7 +91,7 @@ async function persistNonStateMovingMcpReceipt(input: {
       args_hash: hashGovernanceArguments(input.args).slice(0, 32),
       decision: input.decision,
       crs,
-      reason: `[state_effect=none] ${input.reason}`,
+      reason: `[state_effect=${authorityMutation ? 'principal_delegation_mutation' : 'none'}] ${input.reason}`,
       sigma_viol: input.state?.sigmaViol ?? 1,
     });
   } catch {
@@ -748,7 +749,7 @@ async function handlePost(req: Request) {
           sessionId, actorId, toolName, args: approvalArgs,
           decision: 'PRINCIPAL_DELEGATION_CREATED',
           reason: `Standing delegation ${created.id} created with exact tenant, capability, operation, field, recipient, destination, account, amount, and expiry bounds.`,
-          state: canonical.state,
+          state: finalCanonical.state,
         });
         return mcpToolResult(id, { status: 'created', delegation: created, approval_consumed: true });
       }
