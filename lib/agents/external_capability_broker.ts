@@ -546,7 +546,7 @@ export async function consumeExternalExecutionPermit(input: {
     ownerId: input.ownerId,
     tenantId: input.tenantId,
     sessionId: input.sessionId,
-    capability: capability.capability,
+    capability: mandateCapabilityFor(capability),
     operation: capability.name,
     environmentId: input.environmentId,
     manifestHash: capability.manifestHash,
