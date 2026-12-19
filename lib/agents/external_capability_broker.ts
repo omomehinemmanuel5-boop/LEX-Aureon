@@ -302,6 +302,11 @@ export async function governExternalAction(input: {
   };
 }
 
+/**
+ * Legacy advisory helper. It deliberately cannot mint an execution credential:
+ * external execution requires the MCP route's owner/tenant/session-bound
+ * approval_requests record or a PDDA mandate followed by a one-time permit.
+ */
 export async function authorizeExternalAction(input: {
   environmentId: string;
   manifest: ToolManifest;
@@ -312,9 +317,8 @@ export async function authorizeExternalAction(input: {
   taskContext?: string;
 }): Promise<{
   approved: boolean;
+  approvalRequired: boolean;
   disposition: GovernanceDisposition;
-  approvalToken?: string;
-  approvalId?: string;
   receiptId?: string;
   risk?: string;
   reason: string;
@@ -325,40 +329,27 @@ export async function authorizeExternalAction(input: {
     capability,
     actionArgs: input.actionArgs,
   });
-  const toolName = stableToolName(input.environmentId, capability.name);
   const review = await interceptToolCall({
     id: crypto.randomUUID(),
     name: 'authorize_external_action',
     arguments: tokenArgs(envelope),
     session_id: input.sessionId,
     actor_id: input.authorizedByActorId,
-    task_context: input.taskContext ?? `Authorize external action ${capability.name}`,
+    task_context: input.taskContext ?? `Review external action ${capability.name}`,
   });
   if (!review.approved) {
     return {
-      approved: false,
-      disposition: 'DENY',
-      receiptId: review.receipt_id,
-      risk: riskFor(capability),
-      reason: review.reason,
+      approved: false, approvalRequired: true, disposition: 'DENY',
+      receiptId: review.receipt_id, risk: riskFor(capability), reason: review.reason,
     };
   }
-  const approvalId = crypto.randomUUID();
-  const approvalToken = createGovernanceApprovalToken({
-    actorId: input.actorId,
-    sessionId: input.sessionId,
-    toolName,
-    args: tokenArgs(envelope),
-    approvalId,
-  });
   return {
-    approved: true,
-    disposition: 'ALLOW',
-    approvalToken,
-    approvalId,
+    approved: false,
+    approvalRequired: true,
+    disposition: 'NEEDS_HUMAN',
     receiptId: review.receipt_id,
     risk: riskFor(capability),
-    reason: 'Operator-authorized, action-bound external execution permit issued.',
+    reason: 'This helper cannot create a tenant-bound approval record. Use the authorize_external_action MCP route; only its owner/tenant/session-bound approval request can authorize external execution.',
   };
 }
 
