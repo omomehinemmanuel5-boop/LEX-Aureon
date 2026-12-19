@@ -57,7 +57,7 @@ const externalBrokerMocks = vi.hoisted(() => ({
     capability: { name: 'edit_record' }, receiptId: 'external-review',
     approvalRequired: true, reason: 'Human approval required.',
   })),
-  consumeExternalAction: vi.fn(async () => ({ granted: false, reason: 'not consumed' })),
+  consumeExternalAction: vi.fn(async (): Promise<{ granted: boolean; reason: string; executionPermit?: string; effectHash?: string; mandateDecisionId?: string }> => ({ granted: false, reason: 'not consumed' })),
   consumeExternalExecutionPermit: vi.fn(async () => ({ granted: true, disposition: 'ALLOW', permitId: 'permit-1', decisionId: 'decision-1', effectHash: 'effect-hash' })),
 }));
 
