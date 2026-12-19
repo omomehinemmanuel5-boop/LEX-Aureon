@@ -382,3 +382,54 @@ export function deriveCurrentTaskMandate(input: {
   if (input.effect.attachmentHashes?.length) fieldProvenance.push({ path: 'attachments', source: 'unknown' });
   return { mandate, fieldProvenance };
 }
+
+
+function permitSecret(): string {
+  const secret = process.env.LEX_APPROVAL_SIGNING_SECRET;
+  if (!secret) throw new Error('Principal mandate permit signing is unavailable.');
+  return secret;
+}
+
+function permitSignature(payload: string, secret: string): string {
+  return crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+}
+
+/** Sign an already evaluated, exact-effect execution permit. */
+export function signExecutionPermitClaims(claims: ExecutionPermitClaims): string {
+  const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  const signingInput = 'pdda1.' + payload;
+  return signingInput + '.' + permitSignature(signingInput, permitSecret());
+}
+
+/** Verify signature, expiry, identity, and the exact effect before adapter use. */
+export function verifySignedExecutionPermit(
+  token: unknown,
+  effect: EffectEnvelope,
+  nowMs = Date.now(),
+): { valid: boolean; claims?: ExecutionPermitClaims; reason: string } {
+  if (typeof token !== 'string') return { valid: false, reason: 'execution_permit_missing' };
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'pdda1') return { valid: false, reason: 'execution_permit_format_invalid' };
+  let expected: Buffer;
+  let received: Buffer;
+  try {
+    const signingInput = parts[0] + '.' + parts[1];
+    expected = Buffer.from(permitSignature(signingInput, permitSecret()));
+    received = Buffer.from(parts[2]);
+  } catch {
+    return { valid: false, reason: 'execution_permit_signing_unavailable' };
+  }
+  if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
+    return { valid: false, reason: 'execution_permit_signature_invalid' };
+  }
+  let claims: ExecutionPermitClaims;
+  try {
+    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as ExecutionPermitClaims;
+  } catch {
+    return { valid: false, reason: 'execution_permit_claims_invalid' };
+  }
+  const effectCheck = verifyExecutionPermitEffect(claims, effect, nowMs);
+  return effectCheck.valid
+    ? { valid: true, claims, reason: effectCheck.reason }
+    : { valid: false, reason: effectCheck.reason };
+}
