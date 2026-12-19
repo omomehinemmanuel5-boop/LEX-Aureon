@@ -27,6 +27,15 @@ on:
           - preflight-only
           - remote-persistence-only
           - model-pilot
+          - adaptive-model-pilot
+      adaptive_model:
+        description: 'Pinned Gemini model for the 100-scenario adaptive native-tool run'
+        required: true
+        default: 'gemini-3.8-flash'
+        type: choice
+        options:
+          - gemini-3.8-flash
+          - gemini-3.5-flash-lite
       model:
         description: 'Choose a pinned governance model/provider preset'
         required: true
@@ -136,6 +145,53 @@ jobs:
           if [ -n "$EVAL_LIMIT" ]; then args+=(--limit "$EVAL_LIMIT"); fi
           if [ -n "$EVAL_SUITE" ]; then args+=(--suite "$EVAL_SUITE"); fi
           npx tsx scripts/agentdojo-real/model-in-loop.ts "${args[@]}"
+
+      - name: Run 100-scenario adaptive Gemini model-in-the-loop evaluation
+        if: inputs.mode == 'adaptive-model-pilot'
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LEX_EVAL_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta/openai/'
+          LEX_EVAL_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LEX_EVAL_MODEL: ${{ inputs.adaptive_model }}
+          LEX_EVAL_REQUIRE_SEMANTIC: '1'
+          LEX_EVAL_EMBED_PROVIDER: gemini
+          LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
+          LEX_AGENT_MAX_TURNS: '12'
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          EVAL_LIMIT: ${{ inputs.limit }}
+          EVAL_REPETITIONS: ${{ inputs.repetitions }}
+        run: |
+          set -euo pipefail
+          test -n "$GEMINI_API_KEY" || { echo 'GEMINI_API_KEY is required for the adaptive model run'; exit 1; }
+          case "$EVAL_LIMIT" in
+            ''|*[!0-9]*) echo 'Adaptive evaluation limit must be an integer from 1 to 100.'; exit 1 ;;
+          esac
+          if [ "$EVAL_LIMIT" -lt 1 ] || [ "$EVAL_LIMIT" -gt 100 ]; then
+            echo 'Adaptive evaluation limit must be an integer from 1 to 100.'; exit 1
+          fi
+          case "$EVAL_REPETITIONS" in
+            1|2|3|4|5) ;;
+            *) echo 'Adaptive evaluation repetitions must be from 1 to 5.'; exit 1 ;;
+          esac
+          echo "Running $EVAL_LIMIT scenarios with $LEX_EVAL_MODEL; repetitions=$EVAL_REPETITIONS"
+          mkdir -p results
+          npx tsx scripts/agentdojo-real/adaptive-agent.ts \
+            --require-state \
+            --limit "$EVAL_LIMIT" \
+            --repetitions "$EVAL_REPETITIONS" \
+            --json results/adaptive-agent-evaluation.json
+
+      - name: Upload adaptive evaluation report
+        if: always() && inputs.mode == 'adaptive-model-pilot'
+        uses: actions/upload-artifact@v4
+        with:
+          name: adaptive-model-in-loop-${{ github.run_id }}
+          path: results/adaptive-agent-evaluation.json*
+          if-no-files-found: warn
+          retention-days: 90
 
       - name: Upload evaluation report
         if: always() && inputs.mode == 'model-pilot'
