@@ -1145,7 +1145,7 @@ async function handlePost(req: Request) {
               risk: review.risk, receipt_id: review.receiptId ?? null,
             });
           }
-          if (!review.approvalRequired) return mcpToolResult(id, review.executionPermit
+          if (!review.approvalRequired || review.disposition !== 'NEEDS_HUMAN') return mcpToolResult(id, review.executionPermit
             ? {
                 ...review, granted: false, permit_issued: true, execution_may_begin: false,
                 session_id: sessionId,
