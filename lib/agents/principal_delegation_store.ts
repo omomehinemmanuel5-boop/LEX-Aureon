@@ -117,6 +117,9 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (input.maxAmount !== undefined && (!allowedFields.includes('amount') || !allowedFields.includes('currency'))) {
     throw new Error('Financial scope requires both amount and currency fields.');
   }
+  if (allowedFields.includes('reply_to') && !input.allowReplyToChanges) {
+    throw new Error('The reply_to field requires allowReplyToChanges=true.');
+  }
   if (input.allowReplyToChanges && (!allowedReplyToAddresses.length || !allowedFields.includes('reply_to'))) {
     throw new Error('Reply-To delegation requires explicit allowedReplyToAddresses and the reply_to field.');
   }
