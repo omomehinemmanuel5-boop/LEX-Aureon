@@ -511,6 +511,26 @@ export async function consumeSignedExecutionPermit(input: {
     return { consumed: false, reason: 'execution_permit_caller_identity_mismatch' };
   }
   try {
+    if (claims.mandateSource === 'standing_delegation') {
+      await getClient().execute(`CREATE TABLE IF NOT EXISTS principal_delegations (
+        delegation_id TEXT PRIMARY KEY, principal_id TEXT NOT NULL, owner_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL, capability TEXT NOT NULL, operation TEXT NOT NULL,
+        allowed_fields TEXT NOT NULL, allowed_recipients TEXT NOT NULL, allowed_destinations TEXT NOT NULL,
+        allowed_resource_paths TEXT NOT NULL DEFAULT '[]', allowed_account_ids TEXT NOT NULL,
+        allow_reply_to_changes INTEGER NOT NULL DEFAULT 0, max_amount REAL, currency TEXT,
+        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER
+      )`);
+      const activeDelegation = await getClient().execute({
+        sql: `SELECT delegation_id FROM principal_delegations
+              WHERE delegation_id = ? AND principal_id = ? AND owner_id = ? AND tenant_id = ?
+                AND revoked_at IS NULL AND expires_at > ? LIMIT 1`,
+        args: [claims.mandateId, claims.principalId, claims.ownerId, claims.tenantId, now],
+      });
+      if (activeDelegation.rows.length !== 1) {
+        return { consumed: false, permitId: claims.permitId, decisionId: claims.decisionId,
+          reason: 'standing_delegation_revoked_or_expired_before_execution' };
+      }
+    }
     await ensureExecutionPermitSchema();
     const result = await getClient().execute({
       sql: `UPDATE principal_execution_permits SET status = 'consumed', consumed_at = ?
