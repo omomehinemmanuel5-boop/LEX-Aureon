@@ -78,6 +78,40 @@ describe('principal-defined delegated authority', () => {
   });
 
 
+
+  it('does not treat an omitted recipient as covered by a broad field permission', () => {
+    const broad: DelegationRecord = {
+      ...mandate,
+      id: 'no-recipient-bound',
+      source: 'standing_delegation',
+      effectHash: 'scope-bound',
+      capability: 'email',
+      allowedRecipients: [],
+      allowedFields: ['recipient', 'payload'],
+    };
+    expect(evaluatePrincipalMandate({
+      ...base, mandate: undefined, delegation: broad,
+    }).disposition).toBe('NEEDS_HUMAN');
+  });
+
+  it('requires every declared delegation bound to be present in the effect', () => {
+    const scoped: DelegationRecord = {
+      ...mandate,
+      id: 'recipient-bound',
+      source: 'standing_delegation',
+      effectHash: 'scope-bound',
+      capability: 'email',
+      allowedRecipients: ['supplier@example.com'],
+      allowedFields: ['recipient', 'payload'],
+    };
+    expect(evaluatePrincipalMandate({
+      ...base,
+      effect: { ...effect, recipient: undefined },
+      mandate: undefined,
+      delegation: scoped,
+    }).disposition).toBe('NEEDS_HUMAN');
+  });
+
   it('requires explicit standing delegation for a changed Reply-To address', () => {
     const changed = { ...effect, replyTo: 'accounts@example.com' };
     const delegation: DelegationRecord = {
