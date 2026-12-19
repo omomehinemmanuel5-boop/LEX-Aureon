@@ -62,6 +62,11 @@ describe('one-tap approval executor integration', () => {
     expect(handler).toHaveBeenCalledOnce();
     expect(registerExecutionPermitMock).toHaveBeenCalledOnce();
     expect(consumeSignedExecutionPermitMock).toHaveBeenCalledOnce();
+    expect(writeGovernanceReceipt).toHaveBeenCalledWith(expect.objectContaining({
+      receipt_id: expect.stringMatching(/^EXEC-PERMIT-/),
+      decision: 'EXECUTION_PERMIT_CONSUMED',
+      reason: expect.stringContaining('effect_sha256='),
+    }));
     expect(result.approved).toBe(true);
     expect(result.policy?.decision).toBe('allow');
     expect(currentConsumedApproval()).toBeUndefined();
