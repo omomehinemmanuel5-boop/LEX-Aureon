@@ -178,6 +178,12 @@ describe('principal-defined delegated authority', () => {
       nowMs: 200,
     });
     expect(wrongRecipient).toBeNull();
+    const negatedRecipient = deriveCurrentTaskMandate({
+      taskText: 'Please send an email to supplier@example.com, not accounts@example.com.',
+      effect: { ...effect, recipient: 'accounts@example.com' },
+      nowMs: 200,
+    });
+    expect(negatedRecipient).toBeNull();
 
     const financialEffect: EffectEnvelope = {
       ...effect,
