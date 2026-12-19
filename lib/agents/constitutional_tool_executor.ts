@@ -1429,28 +1429,37 @@ async function executeGovernedToolStructuredInternal(
   // Revalidate the exact mandate immediately before dispatch. This catches
   // current-task expiry, standing-delegation revocation, and short-lived plan
   // or scoped-grant authorization expiring while earlier checks were running.
-  if (mandateEvaluation.disposition === 'ALLOW') {
+  if (actionCapability !== 'read' && executionMandateEvaluation.disposition === 'ALLOW') {
     let latestDelegation = persistedDelegation;
-    if (mandateEvaluation.mandateSource === 'standing_delegation'
+    if (executionMandateEvaluation.mandateSource === 'standing_delegation'
       && persistedDelegation
-      && mandateEvaluation.mandateId === persistedDelegation.id) {
+      && executionMandateEvaluation.mandateId === persistedDelegation.id) {
       latestDelegation = await findPrincipalDelegation({
         effect, ownerId, tenantId: tenantId ?? '',
       });
     }
+    const humanApproval = executionMandateForPermit?.source === 'human_approval';
+    const finalMandate = humanApproval ? executionMandateForPermit : taskMandate?.mandate;
+    const finalDelegation = humanApproval ? undefined : latestDelegation ?? boundedDelegation;
     const finalMandateEvaluation = evaluatePrincipalMandate({
       effect,
-      mandate: taskMandate?.mandate,
-      delegation: latestDelegation ?? boundedDelegation,
-      fieldProvenance,
+      mandate: finalMandate,
+      delegation: finalDelegation,
+      fieldProvenance: executionFieldProvenance,
       capabilityAuthorized: true,
-      constitutional: constitutionalMandateGate,
+      constitutional: humanApproval && actionRatificationId ? 'ALLOW' : constitutionalMandateGate,
       executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
     });
+    const permitMandate = [finalMandate, finalDelegation].find(candidate =>
+      candidate
+      && candidate.id === finalMandateEvaluation.mandateId
+      && candidate.source === finalMandateEvaluation.mandateSource,
+    );
     if (finalMandateEvaluation.disposition !== 'ALLOW'
-      || finalMandateEvaluation.effectHash !== mandateEvaluation.effectHash
-      || finalMandateEvaluation.mandateId !== mandateEvaluation.mandateId
-      || finalMandateEvaluation.mandateSource !== mandateEvaluation.mandateSource) {
+      || finalMandateEvaluation.effectHash !== executionMandateEvaluation.effectHash
+      || finalMandateEvaluation.mandateId !== executionMandateEvaluation.mandateId
+      || finalMandateEvaluation.mandateSource !== executionMandateEvaluation.mandateSource
+      || !permitMandate) {
       const reason = 'The exact mandate expired, was revoked, or no longer authorizes this effect at dispatch time.';
       const released = await releaseConsumedApproval();
       await persistExecutorDenialReceipt({
@@ -1469,6 +1478,28 @@ async function executeGovernedToolStructuredInternal(
         risk: policy.risk, policy, verification,
       };
     }
+    executionMandateEvaluation = finalMandateEvaluation;
+    executionPermitContext = { evaluation: finalMandateEvaluation, mandate: permitMandate };
+  }
+
+  if (actionCapability !== 'read' && !executionPermitContext) {
+    const reason = 'No cryptographically bound execution permit could be established; handler dispatch is blocked.';
+    const released = await releaseConsumedApproval();
+    await persistExecutorDenialReceipt({
+      receiptId: `MANDATE-DENY-${crypto.randomUUID()}`,
+      sessionId, actorId, toolName, args, decision: 'DENIED_BLOCKED',
+      crs: decision.crs, sigmaViol: canonicalRead.state.sigmaViol, reason,
+    });
+    const denied: ToolCallDecision = {
+      ...decision, approved: false, decision: 'DENIED_BLOCKED', reason,
+      warning: released === false ? 'Consumed approval restoration failed; request a new approval.' : undefined,
+    };
+    const verification = verifyToolResult(toolName, undefined, policy.risk);
+    return {
+      result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+      approved: false, decision: denied.decision, receiptId: denied.receipt_id ?? null,
+      risk: policy.risk, policy, verification,
+    };
   }
 
   // Commit the approved interceptor telemetry only now. Every cancellation,
