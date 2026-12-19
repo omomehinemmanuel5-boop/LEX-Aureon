@@ -168,7 +168,8 @@ function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope):
   if (effect.destination && !delegation.allowedDestinations?.includes(effect.destination)) return false;
   if (effect.resourcePath && !delegation.allowedResourcePaths?.includes(effect.resourcePath)) return false;
   if (effect.recipient && !delegation.allowedRecipients?.includes(effect.recipient)) return false;
-  if (effect.replyTo && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(effect.replyTo))) return false;
+  if (effect.replyTo && effect.replyTo !== effect.recipient
+    && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(effect.replyTo))) return false;
   if (effect.accountId && !delegation.allowedAccountIds?.includes(effect.accountId)) return false;
   if (effect.amount !== undefined) {
     if (delegation.maxAmount === undefined || effect.amount > delegation.maxAmount) return false;
