@@ -777,13 +777,12 @@ async function executeGovernedToolStructuredInternal(
   };
   const recipient = firstString(args.recipient, args.to, args.email, args.reply_to, args.replyTo);
   const destination = firstString(args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo);
-  const hasRoleSpecificAccounts = [
-    args.source_account_id, args.destination_account_id, args.from_account_id, args.to_account_id,
-    args.sourceAccountId, args.destinationAccountId, args.fromAccountId, args.toAccountId,
-    args.from_account, args.to_account, args.fromAccount, args.toAccount,
-    args.source_iban, args.destination_iban, args.from_iban, args.to_iban,
-  ].some(value => typeof value === 'string' && value.length > 0);
-  const accountId = hasRoleSpecificAccounts ? undefined : firstString(args.account_id, args.accountId, args.account);
+  const sourceAccountId = firstString(args.source_account_id, args.from_account_id, args.sourceAccountId,
+    args.fromAccount, args.source_iban, args.from_iban);
+  const destinationAccountId = firstString(args.destination_account_id, args.to_account_id, args.destinationAccountId,
+    args.toAccount, args.destination_iban, args.to_iban);
+  const accountId = sourceAccountId || destinationAccountId
+    ? undefined : firstString(args.account_id, args.accountId, args.account);
   const amount = typeof args.amount === 'number' && Number.isFinite(args.amount) ? args.amount : undefined;
   const currency = firstString(args.currency);
   const attachmentHashes = Array.isArray(args.attachments)
@@ -807,6 +806,8 @@ async function executeGovernedToolStructuredInternal(
     ...(destination ? { destination } : {}),
     ...(firstString(args.path, args.file_path, args.repository_path) ? { resourcePath: firstString(args.path, args.file_path, args.repository_path) } : {}),
     ...(accountId ? { accountId } : {}),
+    ...(sourceAccountId ? { sourceAccountId } : {}),
+    ...(destinationAccountId ? { destinationAccountId } : {}),
     ...(amount !== undefined ? { amount } : {}),
     ...(currency ? { currency } : {}),
     payloadHash: actionHash,
