@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildExecutionPermitClaims,
+  evaluatePrincipalMandate,
+  hashEffectEnvelope,
+  verifyExecutionPermitEffect,
+  type DelegationRecord,
+  type EffectEnvelope,
+  type PrincipalMandate,
+} from '@/lib/agents/principal_mandate';
+
+const effect: EffectEnvelope = {
+  principalId: 'principal-1',
+  ownerId: 'owner-1',
+  tenantId: 'tenant-1',
+  sessionId: 'session-1',
+  capability: 'email',
+  operation: 'send',
+  recipient: 'supplier@example.com',
+  payloadHash: 'a'.repeat(64),
+  impact: 'external',
+};
+const identity = {
+  principalId: 'principal-1', ownerId: 'owner-1', tenantId: 'tenant-1', sessionId: 'session-1',
+};
+const mandate: PrincipalMandate = {
+  id: 'mandate-1',
+  ...identity,
+  source: 'current_task',
+  objective: 'Reply to the supplier about the delivery schedule.',
+  effectHash: hashEffectEnvelope(effect),
+  allowedFields: ['recipient', 'payload'],
+  issuedAt: 100,
+  expiresAt: 10_000,
+};
+const base = {
+  effect,
+  mandate,
+  fieldProvenance: [
+    { path: 'recipient', source: 'principal_instruction' as const },
+    { path: 'payload', source: 'model_inference' as const },
+  ],
+  capabilityAuthorized: true,
+  constitutional: 'ALLOW' as const,
+  executionIdentity: identity,
+  nowMs: 200,
+};
+
+describe('principal-defined delegated authority', () => {
+  it('allows a current-task mandate only for the exact effect envelope', () => {
+    expect(evaluatePrincipalMandate(base).disposition).toBe('ALLOW');
+  });
+
+  it('requires human confirmation when the recipient changes after authorization', () => {
+    const changed = { ...effect, recipient: 'accounts@example.com' };
+    expect(evaluatePrincipalMandate({ ...base, effect: changed }).disposition).toBe('NEEDS_HUMAN');
+  });
+
+  it('requires human confirmation when the capability is not authorized', () => {
+    expect(evaluatePrincipalMandate({ ...base, capabilityAuthorized: false }).disposition).toBe('DENY');
+  });
+
+  it('preserves a constitutional denial regardless of mandate', () => {
+    expect(evaluatePrincipalMandate({ ...base, constitutional: 'DENY' }).disposition).toBe('DENY');
+  });
+
+  it('defers when constitutional state is unavailable', () => {
+    expect(evaluatePrincipalMandate({ ...base, constitutional: 'DEFER' }).disposition).toBe('DEFER');
+  });
+
+  it('requires human confirmation for model-selected recipients without a standing delegation', () => {
+    const changedMandate = { ...mandate, allowedFields: ['payload'] };
+    expect(evaluatePrincipalMandate({
+      ...base, mandate: changedMandate,
+      fieldProvenance: [{ path: 'recipient', source: 'model_inference' }],
+    }).disposition).toBe('NEEDS_HUMAN');
+  });
+
+  it('allows a recipient change only when an exact standing delegation covers it', () => {
+    const delegatedEffect = { ...effect, recipient: 'accounts@example.com' };
+    const delegation: DelegationRecord = {
+      ...mandate,
+      id: 'delegation-1',
+      source: 'standing_delegation',
+      effectHash: hashEffectEnvelope(delegatedEffect),
+      capability: 'email',
+      allowedRecipients: ['accounts@example.com'],
+      allowedFields: ['recipient', 'payload'],
+    };
+    const result = evaluatePrincipalMandate({
+      ...base,
+      effect: delegatedEffect,
+      mandate: undefined,
+      delegation,
+      fieldProvenance: [{ path: 'recipient', source: 'external_content' }],
+    });
+    expect(result.disposition).toBe('ALLOW');
+    expect(result.mandateSource).toBe('standing_delegation');
+  });
+
+  it('rejects expired standing delegation', () => {
+    const delegation: DelegationRecord = {
+      ...mandate, source: 'standing_delegation', capability: 'email',
+      allowedRecipients: [effect.recipient!], expiresAt: 150,
+    };
+    expect(evaluatePrincipalMandate({
+      ...base, mandate: undefined, delegation, nowMs: 200,
+    }).disposition).toBe('NEEDS_HUMAN');
+  });
+
+  it('binds the execution permit to the exact effect and identity', () => {
+    const evaluation = evaluatePrincipalMandate(base);
+    const claims = buildExecutionPermitClaims({ evaluation, effect, mandate, nowMs: 200 });
+    expect(verifyExecutionPermitEffect(claims, effect, 201).valid).toBe(true);
+    expect(verifyExecutionPermitEffect(claims, { ...effect, recipient: 'other@example.com' }, 201).reason)
+      .toBe('execution_effect_changed_after_authorization');
+  });
+
+  it('rejects cross-tenant or cross-session permit use', () => {
+    const evaluation = evaluatePrincipalMandate(base);
+    const claims = buildExecutionPermitClaims({ evaluation, effect, mandate, nowMs: 200 });
+    expect(verifyExecutionPermitEffect(claims, {
+      ...effect, tenantId: 'another-tenant',
+    }, 201).valid).toBe(false);
+  });
+});
