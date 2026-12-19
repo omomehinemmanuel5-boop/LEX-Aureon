@@ -390,6 +390,8 @@ export function deriveCurrentTaskMandate(input: {
     const literal = String(value).trim().toLowerCase();
     if (!literal) return false;
     let offset = 0;
+    let positiveMatch = false;
+    let negatedMatch = false;
     while (offset <= loweredTask.length - literal.length) {
       const index = loweredTask.indexOf(literal, offset);
       if (index < 0) return false;
@@ -402,10 +404,13 @@ export function deriveCurrentTaskMandate(input: {
       const afterBoundary = !tokenChar(after) || (terminalPunctuation(after) && !tokenChar(afterNext));
       const precedingContext = loweredTask.slice(Math.max(0, index - 40), index);
       const negatedValue = /\b(?:not|never|except|instead of|rather than|without|exclude(?:d|s|ing)?)\b[^.!?;\n]{0,24}$/i.test(precedingContext);
-      if (!tokenChar(before) && afterBoundary && !negatedValue) return true;
+      if (!tokenChar(before) && afterBoundary) {
+        if (negatedValue) negatedMatch = true;
+        else positiveMatch = true;
+      }
       offset = index + 1;
     }
-    return false;
+    return positiveMatch && !negatedMatch;
   };
   const exactFields: Array<[string, string | number | undefined]> = [
     ['recipient', input.effect.recipient],
