@@ -79,6 +79,14 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
     throw new Error('allowedResourcePaths must contain safe relative paths without traversal.');
   }
   const allowedAccountIds = input.allowedAccountIds === undefined ? [] : strings(input.allowedAccountIds, 'allowedAccountIds');
+  for (const [name, values] of [
+    ['allowedRecipients', allowedRecipients],
+    ['allowedDestinations', allowedDestinations],
+    ['allowedResourcePaths', allowedResourcePaths],
+    ['allowedAccountIds', allowedAccountIds],
+  ] as Array<[string, string[]]>) {
+    if (values.some(value => value.includes('*'))) throw new Error(name + ' cannot contain wildcard values.');
+  }
   const capability = input.capability.toLowerCase();
   if (['email', 'messaging'].includes(capability) && !allowedRecipients.length) {
     throw new Error('Email and messaging delegations require explicit allowedRecipients.');
