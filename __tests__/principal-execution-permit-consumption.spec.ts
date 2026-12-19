@@ -10,6 +10,7 @@ import {
   hashEffectEnvelope,
   registerExecutionPermit,
   signExecutionPermitClaims,
+  type DelegationRecord,
   type EffectEnvelope,
   type PrincipalMandate,
 } from '../lib/agents/principal_mandate';
@@ -80,6 +81,47 @@ describe('single-use execution permit consumption', () => {
     expect(replay.consumed).toBe(false);
     expect(replay.reason).toBe('execution_permit_missing_expired_or_already_consumed');
     expect(dbExecuteMock.mock.calls.filter(([query]) => typeof query === 'object' && query !== null && query.sql.startsWith('UPDATE principal_execution_permits'))).toHaveLength(2);
+  });
+
+  it('fails closed when the standing delegation is revoked before permit consumption', async () => {
+    dbExecuteMock.mockImplementation(async (query: string | { sql: string; args?: unknown[] }) => {
+      const sql = typeof query === 'string' ? query : query.sql;
+      if (sql.startsWith('UPDATE principal_execution_permits')) return { rowsAffected: 0, rows: [] };
+      return { rowsAffected: 1, rows: [] };
+    });
+    const delegation: DelegationRecord = {
+      ...mandate,
+      id: 'standing-delegation-1',
+      sessionId: '*',
+      source: 'standing_delegation',
+      capability: 'email',
+      operation: 'send',
+      allowedRecipients: ['supplier@example.com'],
+      allowedFields: ['recipient', 'payload'],
+    };
+    const evaluation = evaluatePrincipalMandate({
+      effect,
+      delegation,
+      fieldProvenance: [{ path: 'recipient', source: 'external_content' }],
+      capabilityAuthorized: true,
+      constitutional: 'ALLOW',
+      executionIdentity: identity,
+      nowMs: 200,
+    });
+    const claims = buildExecutionPermitClaims({ evaluation, effect, mandate: delegation, nowMs: 200 });
+    const token = signExecutionPermitClaims(claims);
+    await registerExecutionPermit(claims);
+
+    const consumed = await consumeSignedExecutionPermit({ token, effect, identity, nowMs: 201 });
+
+    expect(consumed.consumed).toBe(false);
+    expect(consumed.reason).toBe('execution_permit_missing_expired_consumed_or_delegation_revoked');
+    const update = dbExecuteMock.mock.calls.find(([query]) =>
+      typeof query === 'object' && query !== null && query.sql.startsWith('UPDATE principal_execution_permits'),
+    );
+    expect(update?.[0]).toMatchObject({
+      sql: expect.stringContaining('d.revoked_at IS NULL'),
+    });
   });
 
   it('rejects a changed recipient before consuming the stored permit', async () => {
