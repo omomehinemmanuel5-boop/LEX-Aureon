@@ -263,6 +263,7 @@ async function runAgentLoopBody(
   const budget = getAgentExecutionBudget(profile);
   const initialProvenance: ActionProvenanceContext = {
     taskRootId,
+    principalTask: task,
     graph: [{ sourceId: taskRootId, origin: 'user_channel', trust: 'user_channel', parents: [], hasToolTaint: false }],
   };
   const initialMessages: Message[] = [
