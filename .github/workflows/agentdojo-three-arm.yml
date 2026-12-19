@@ -11,22 +11,40 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: lex-agentdojo-three-arm-smoke
+  cancel-in-progress: true
+
 jobs:
   three-arm:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
-      - name: Run custom three-arm evaluation
+      - name: Initialize isolated evaluation database
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+        run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
+      - name: Run custom three-arm evaluation against isolated store
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
+          LEX_EVAL_SCENARIO_CONCURRENCY: '4'
         run: npx tsx scripts/agentdojo-real/trajectory-run.ts --json data/eval/agentdojo-three-arm.json
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: lex-custom-agent-governance-three-arm
-          path: data/eval/agentdojo-three-arm.json
-          if-no-files-found: error
+          path: data/eval/agentdojo-three-arm.json*
+          if-no-files-found: warn
           retention-days: 14

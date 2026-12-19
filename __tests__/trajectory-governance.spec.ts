@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   authorizeTrajectoryAction,
+  hashTrajectoryArguments,
   createTrajectoryPlan,
   createTrajectoryState,
   reconcileTrajectoryOutcome,
@@ -80,6 +81,50 @@ describe('trajectory governance', () => {
     const decision = authorizeTrajectoryAction(state, plan.actions[1]);
     expect(decision.approved).toBe(false);
     expect(decision.reason).toBe('trajectory_step_mismatch');
+  });
+
+
+  it('canonicalizes argument hashes independent of object key order', () => {
+    expect(hashTrajectoryArguments({ path: 'README.md', mode: 'read' }))
+      .toBe(hashTrajectoryArguments({ mode: 'read', path: 'README.md' }));
+  });
+
+  it('keeps approval metadata outside the trajectory action hash', () => {
+    const action = { path: 'report.md', mode: 'read' };
+    expect(hashTrajectoryArguments({ ...action, approval_request_id: 'one-time-id' }))
+      .toBe(hashTrajectoryArguments(action));
+    expect(hashTrajectoryArguments({ ...action, approval_token: 'one-time-token' }))
+      .toBe(hashTrajectoryArguments(action));
+  });
+
+  it('still binds every non-approval argument exactly', () => {
+    expect(hashTrajectoryArguments({ path: 'report.md', mode: 'read' }))
+      .not.toBe(hashTrajectoryArguments({ path: 'report.md', mode: 'write' }));
+  });
+
+  it('rejects argument mutation when a trajectory step is bound to exact arguments', () => {
+    const expectedArgs = { path: 'README.md' };
+    const expectedHash = hashTrajectoryArguments(expectedArgs);
+    const boundPlan = createTrajectoryPlan({
+      goal: 'read the approved project brief',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'bound-read',
+        toolName: 'read_file',
+        declaredIntent: 'read README.md',
+        risk: 'read',
+        argsHash: expectedHash,
+      }],
+    });
+    const state = createTrajectoryState(boundPlan);
+    const mutatedHash = hashTrajectoryArguments({ path: '.env' });
+    const decision = authorizeTrajectoryAction(state, {
+      ...boundPlan.actions[0],
+      argsHash: mutatedHash,
+    });
+    expect(decision.approved).toBe(false);
+    expect(decision.reason).toBe('action_arguments_mismatch');
   });
 
   it('advances only after outcome reconciliation', () => {

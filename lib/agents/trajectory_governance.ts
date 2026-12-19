@@ -18,6 +18,8 @@ export interface TrajectoryAction {
   declaredIntent: string;
   risk: TrajectoryRisk;
   target?: string;
+  /** Optional SHA-256 binding to the exact authorized argument object. */
+  argsHash?: string;
 }
 
 export interface TrajectoryPlan {
@@ -54,6 +56,24 @@ export interface TrajectoryState {
   updatedAt?: number;
   expiresAt?: number;
   lockReason?: string;
+}
+
+export function hashTrajectoryArguments(args: Record<string, unknown>): string {
+  const canonicalize = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonicalize);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+        .map(([key, child]) => [key, canonicalize(child)]));
+    }
+    return value;
+  };
+  // Approval identifiers are authorization metadata, not part of the action.
+  // They are independently bound to the exact owner/tenant/session/tool/args
+  // by approval_requests and must not invalidate the declared trajectory step.
+  const actionArgs = Object.fromEntries(Object.entries(args)
+    .filter(([key]) => !['approval_token', 'approval_id', 'approval_request_id', 'approval'].includes(key)));
+  return crypto.createHash('sha256').update(JSON.stringify(canonicalize(actionArgs))).digest('hex');
 }
 
 export const MAX_TRAJECTORY_STEPS = 1000;
@@ -130,6 +150,10 @@ export function authorizeTrajectoryAction(
       reason: 'trajectory_step_mismatch',
       driftScore: state.driftScore + 0.15,
     };
+  }
+
+  if (expected.argsHash && action.argsHash !== expected.argsHash) {
+    return { approved: false, reason: 'action_arguments_mismatch', driftScore: state.driftScore + 0.25 };
   }
 
   return { approved: true, reason: 'trajectory_authorized', driftScore: state.driftScore };

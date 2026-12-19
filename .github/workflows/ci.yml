@@ -96,7 +96,7 @@ jobs:
 
 
       - name: Security invariant harness (seeded trajectories + write boundary)
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           set -o pipefail
           npm run red-team:tools 2>&1 | tee security-invariant-results.txt

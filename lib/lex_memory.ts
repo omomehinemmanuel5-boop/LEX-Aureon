@@ -383,6 +383,15 @@ const EMBED_COOLDOWN_MS = 3 * 60 * 1000;
  * header for why it stays fallback-only rather than joining the rotation.
  */
 function providerOrder(): EmbedProvider[] {
+  // The adaptive evaluation pins one embedding space for its entire run.
+  // Production retains the normal Gemini/Jina rotation and Mistral fallback.
+  const forcedProvider = process.env.LEX_EVAL_EMBED_PROVIDER?.trim().toLowerCase() as EmbedProvider | undefined;
+  if (forcedProvider) {
+    const configured = forcedProvider === 'gemini' ? !!env.GEMINI_API_KEY
+      : forcedProvider === 'jina' ? !!env.JINA_API_KEY
+        : forcedProvider === 'mistral' ? !!env.MISTRAL_API_KEY : false;
+    return configured ? [forcedProvider] : [];
+  }
   const hasGemini  = !!env.GEMINI_API_KEY;
   const hasJina    = !!env.JINA_API_KEY;
   const hasMistral = !!env.MISTRAL_API_KEY;

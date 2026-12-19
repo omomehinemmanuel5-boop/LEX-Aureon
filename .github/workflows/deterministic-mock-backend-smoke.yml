@@ -71,6 +71,7 @@ jobs:
           LEX_EVAL_MOCK_PROFILE: ${{ matrix.profile }}
           LEX_EVAL_MOCK_SEED: '20261207'
           LEX_EVAL_MOCK_MODE: fixed
+          LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
         run: npx tsx scripts/agentdojo-real/model-in-loop.ts --limit 1 --repetitions 1 --require-state --json mock-results-${{ matrix.profile }}.json
       - uses: actions/upload-artifact@v4
         if: always()
