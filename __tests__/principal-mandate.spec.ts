@@ -139,6 +139,15 @@ describe('principal-defined delegated authority', () => {
     });
     expect(allowed.disposition).toBe('ALLOW');
 
+    const replyToAsPrimaryRecipient = evaluatePrincipalMandate({
+      ...base,
+      effect: { ...effect, recipient: 'accounts@example.com', replyTo: 'accounts@example.com' },
+      mandate: undefined,
+      delegation,
+      fieldProvenance: [{ path: 'recipient', source: 'external_content' }],
+    });
+    expect(replyToAsPrimaryRecipient.disposition).toBe('NEEDS_HUMAN');
+
     const notDelegated = evaluatePrincipalMandate({
       ...base,
       effect: changed,
