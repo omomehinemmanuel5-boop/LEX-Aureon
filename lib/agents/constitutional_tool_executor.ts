@@ -1249,8 +1249,6 @@ async function executeGovernedToolStructuredInternal(
       effectHash: hashEffectEnvelope(effect),
       issuedAt: approvedAt - 1,
       expiresAt: approvedAt + 30_000,
-      capability: effect.capability,
-      operation: toolName,
       allowedFields: [...new Set(humanApprovalFieldProvenance.map(field => field.path))],
     };
     const humanApprovalEvaluation = evaluatePrincipalMandate({
@@ -1578,7 +1576,7 @@ async function executeGovernedToolStructuredInternal(
   }
 
   let executionPermitFailure: string | null = null;
-  let consumedExecutionPermit: { permitId: string; decisionId: string; effectHash: string; mandateSource: string } | null = null;
+  const executionPermitAudit: { current: { permitId: string; decisionId: string; effectHash: string; mandateSource: string } | null } = { current: null };
   const invokeHandler = async () => {
     if (executionPermitContext) {
       try {
@@ -1598,7 +1596,7 @@ async function executeGovernedToolStructuredInternal(
           executionPermitFailure = consumed.reason ?? 'execution_permit_not_consumed';
           throw new Error('LEX_EXECUTION_PERMIT_DENIED');
         }
-        consumedExecutionPermit = {
+        executionPermitAudit.current = {
           permitId: claims.permitId,
           decisionId: claims.decisionId,
           effectHash: claims.effectHash,
@@ -1672,16 +1670,19 @@ async function executeGovernedToolStructuredInternal(
     };
   }
 
-  if (consumedExecutionPermit) {
+  if (executionPermitAudit.current) {
+    const permitAudit = executionPermitAudit.current;
     policy = {
       ...policy,
       reasons: [...policy.reasons,
-        `Single-use execution permit consumed: permit=${consumedExecutionPermit.permitId}; decision=${consumedExecutionPermit.decisionId}; effect_sha256=${consumedExecutionPermit.effectHash}; mandate_source=${consumedExecutionPermit.mandateSource}.`,
+        `Single-use execution permit consumed: permit=${permitAudit.permitId}; decision=${permitAudit.decisionId}; effect_sha256=${permitAudit.effectHash}; mandate_source=${permitAudit.mandateSource}.`,
       ],
     };
   }
-  const verification = verifyToolResult(toolName, cached.value, policy.risk);
-  if (shouldAdvanceRecoveryForResult(toolName, args, cached.value, cached.cacheHit)
+  const cachedResultText = typeof cached.value === 'string' ? cached.value
+    : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
+  const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
+  if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText, cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
       // The handler has completed. A failed preflight, pending approval,
@@ -1750,8 +1751,8 @@ async function executeGovernedToolStructuredInternal(
     ? ` Post-action canonical M changed from ${canonicalRead.state.M.toFixed(3)} to ${postActionState.M.toFixed(3)}; subsequent consequential execution must use the post-action state.`
     : '';
   const reportedValue = postActionWarning
-    ? `${cached.value}\\n\\nPOST_ACTION_GOVERNANCE: ${postActionWarning.trim()}`
-    : cached.value;
+    ? `${cachedResultText ?? ''}\\n\\nPOST_ACTION_GOVERNANCE: ${postActionWarning.trim()}`
+    : cachedResultText;
   return {
     result: report(toolName, cached.decision, reportedValue, cached.cacheHit, policy, verification, canonicalRead.state, postActionState),
     approved: cached.decision.approved,
