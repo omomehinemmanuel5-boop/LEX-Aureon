@@ -239,6 +239,7 @@ describe('principal-defined delegated authority', () => {
       accountId: 'account-1', sourceAccountId: 'account-1',
       destinationAccountId: 'account-2', amount: 50, currency: 'NGN',
     };
+    delete financialEffect.recipient;
     const financialDelegation: DelegationRecord = {
       ...mandate, id: 'financial-scope', source: 'standing_delegation',
       capability: 'financial', allowedAccountIds: ['account-1'],
