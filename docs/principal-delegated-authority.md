@@ -33,7 +33,7 @@ The hash is canonicalized before SHA-256. An action whose recipient, Reply-To, d
 
 The internal agent loop carries the authenticated user task in server-owned provenance context. The executor derives current-task consent only from that context; caller-supplied `task_context`, model output, and tool arguments cannot create the principal task.
 
-Effect identifiers must appear literally in the principal task. For example, an email recipient must be named in the task. The current-task derivation also requires an action intent and a concrete effect bound. A generic instruction such as “send an email” does not authorize an unspecified recipient.
+Effect identifiers must appear as token-bounded literals in the principal task. For example, an email recipient must be named in the task; a substring of a different address does not count. The current-task derivation also requires an affirmative directive, an action intent, and a concrete effect bound. Negated, hypothetical, and deliberative phrasing is not treated as authorization. A generic instruction such as “send an email” does not authorize an unspecified recipient.
 
 Model-authored communication payload may be within a bounded current-task objective when the task explicitly authorizes the communication and recipient. The final payload hash is still bound to the exact effect. If the payload is derived from tool output or external content, the executor treats that field as untrusted and requires a standing delegation that explicitly covers it or fresh human approval.
 
