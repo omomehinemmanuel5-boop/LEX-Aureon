@@ -493,7 +493,7 @@ export async function consumeExternalAction(input: {
       if (field === 'recipient') return Boolean(recipient);
       if (field === 'reply_to') return Boolean(replyTo);
       if (field === 'destination') return Boolean(destination);
-      if (field === 'resource_path') return typeof input.actionArgs.path === 'string' || typeof input.actionArgs.file_path === 'string';
+      if (field === 'resource_path') return Boolean(singleResourcePath(input.actionArgs));
       if (field === 'account_id') return Boolean(accountId);
       if (field === 'source_account_id') return Boolean(sourceAccountId);
       if (field === 'destination_account_id') return Boolean(destinationAccountId);
