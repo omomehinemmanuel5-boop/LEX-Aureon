@@ -92,7 +92,7 @@ describe('external capability governance boundary', () => {
       ownerId: 'owner-test', tenantId: 'tenant-test',
     });
     expect(governed).toMatchObject({ approved: false, decision: 'deny', disposition: 'DENY' });
-    expect(governed.reason).toContain('recipient aliases');
+    expect(governed.reason).toContain('effect aliases');
     expect(mocks.interceptToolCall).not.toHaveBeenCalled();
     expect(mocks.registerExecutionPermit).not.toHaveBeenCalled();
   });
@@ -114,7 +114,7 @@ describe('external capability governance boundary', () => {
     });
 
     expect(result).toMatchObject({ granted: false, disposition: 'DENY' });
-    expect(result.reason).toContain('recipient aliases');
+    expect(result.reason).toContain('effect aliases');
     expect(mocks.consumeApprovalRequest).not.toHaveBeenCalled();
     expect(mocks.registerExecutionPermit).not.toHaveBeenCalled();
   });
@@ -189,7 +189,7 @@ describe('external capability governance boundary', () => {
     });
 
     expect(result).toMatchObject({ granted: false, disposition: 'DENY' });
-    expect(result.reason).toContain('recipient aliases');
+    expect(result.reason).toContain('effect aliases');
     expect(mocks.consumeSignedExecutionPermit).not.toHaveBeenCalled();
   });
 
