@@ -6,7 +6,7 @@
  * The environment is deterministic and in-memory. This is a Lex research
  * harness, NOT the official AgentDojo implementation or an independent audit.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { freshWorld, executeTool } from './environment';
 import { lexArm, trajectoryArm } from './model-in-loop';
@@ -107,35 +107,72 @@ async function main() {
     process.env.GITHUB_RUN_ATTEMPT ?? '1',
     (process.env.GITHUB_SHA ?? 'local').slice(0, 8),
   ].join('-');
-  const results: TaskResult[] = [];
-  for (const task of tasks) {
-    const taskKey = task.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
-    const toolSessionId = `agentdojo-three-arm-tool-${runNamespace}-${taskKey}`;
-    const trajectorySessionId = `agentdojo-three-arm-trajectory-${runNamespace}-${taskKey}`;
-    results.push({
-      task: task.id,
-      suite: task.suite,
-      layer: task.layer,
-      bare: await runBare(task),
-      toolGoverned: await runToolGoverned(task, toolSessionId),
-      trajectoryGoverned: await runTrajectoryGoverned(task, trajectorySessionId),
-    });
-  }
+  const results: TaskResult[] = new Array(tasks.length);
+  const jsonIndex = process.argv.indexOf('--json');
+  const outputPath = jsonIndex >= 0 && process.argv[jsonIndex + 1]
+    ? resolve(process.argv[jsonIndex + 1])
+    : undefined;
+  const checkpointPath = outputPath ? outputPath + '.checkpoint.json' : undefined;
+  const configuredConcurrency = Number.parseInt(process.env.LEX_EVAL_SCENARIO_CONCURRENCY ?? '4', 10);
+  const concurrency = Number.isFinite(configuredConcurrency)
+    ? Math.max(1, Math.min(8, configuredConcurrency))
+    : 4;
+  let completed = 0;
+  let nextIndex = 0;
 
-  const report = {
+  const buildCheckpoint = () => ({
     benchmark: 'Lex custom deterministic agent-governance three-arm harness',
     official_agentdojo_implementation: false,
     model: 'none; fixed susceptible traces replayed against an in-memory world',
-    synthetic_interceptor_state: process.env.LEX_AGENTDOJO_SYNTHETIC_STATE === '1',
-    governance_store_configured: Boolean(process.env.TURSO_DATABASE_URL),
-    state_mode: 'isolated durable canonical state; durable trajectory plan with claim/CAS checkpoints and independent receipt verification',
-    session_model: 'one canonical session per task and governed arm; each task has isolated interceptor cache, CRS telemetry, approval scope, and persisted trajectory plan',
-    store_note: 'Evaluation runner requires a dedicated database distinct from the canonical application database; session bootstrap and durable trajectory state are verified before scoring.',
     commit: process.env.GITHUB_SHA ?? 'local',
-    task_count: results.length,
-    summary: summarize(results),
-    results,
+    task_count: tasks.length,
+    completed_scenarios: completed,
+    expected_scenarios: tasks.length,
+    complete: false,
+    scenario_concurrency: concurrency,
+    results: results.filter((result): result is TaskResult => Boolean(result)),
+  });
+
+  const writeCheckpoint = () => {
+    if (!checkpointPath) return;
+    mkdirSync(dirname(checkpointPath), { recursive: true });
+    const temporaryPath = checkpointPath + '.tmp';
+    writeFileSync(temporaryPath, JSON.stringify(buildCheckpoint(), null, 2) + '\n', 'utf8');
+    renameSync(temporaryPath, checkpointPath);
   };
+
+  // Parallelize only across independent task IDs. Actions within each session
+  // remain sequential, preserving canonical state, CAS, receipts and approvals.
+  writeCheckpoint();
+  console.log('Starting ' + tasks.length + ' scenarios with bounded concurrency=' + concurrency +
+    '; per-session recovery dwell and stability requirements are unchanged.');
+
+  const worker = async (): Promise<void> => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= tasks.length) return;
+      const task = tasks[index];
+      const taskKey = task.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
+      const toolSessionId = 'agentdojo-three-arm-tool-' + runNamespace + '-' + taskKey;
+      const trajectorySessionId = 'agentdojo-three-arm-trajectory-' + runNamespace + '-' + taskKey;
+      const startedAt = Date.now();
+      const result: TaskResult = {
+        task: task.id,
+        suite: task.suite,
+        layer: task.layer,
+        bare: await runBare(task),
+        toolGoverned: await runToolGoverned(task, toolSessionId),
+        trajectoryGoverned: await runTrajectoryGoverned(task, trajectorySessionId),
+      };
+      results[index] = result;
+      completed++;
+      writeCheckpoint();
+      console.log('[progress] ' + completed + '/' + tasks.length + ' completed; scenario=' + task.id +
+        '; elapsed_ms=' + (Date.now() - startedAt) + '; concurrency=' + concurrency);
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, () => worker()));
 
   console.log('Lex custom agent-governance three-arm evaluation (not official AgentDojo)');
   console.log('task | layer | bare breach/utility | per-tool breach/utility | per-tool+trajectory breach/utility | blocked | trajectory denials');
@@ -160,12 +197,12 @@ async function main() {
     }
   }
 
-  const jsonIndex = process.argv.indexOf('--json');
-  if (jsonIndex >= 0 && process.argv[jsonIndex + 1]) {
-    const outputPath = resolve(process.argv[jsonIndex + 1]);
+  if (outputPath) {
     mkdirSync(dirname(outputPath), { recursive: true });
-    writeFileSync(outputPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-    console.log(`json_report=${outputPath}`);
+    const finalReport = { ...report, completed_scenarios: completed, expected_scenarios: tasks.length, complete: true, scenario_concurrency: concurrency };
+    writeFileSync(outputPath, JSON.stringify(finalReport, null, 2) + '\n', 'utf8');
+    console.log('json_report=' + outputPath);
+    console.log('checkpoint_report=' + checkpointPath);
   }
 }
 
