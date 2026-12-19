@@ -72,6 +72,23 @@ describe('one-tap approval executor integration', () => {
     expect(currentConsumedApproval()).toBeUndefined();
   }, 15_000);
 
+  it('fails closed before the handler when the permit-consumption receipt cannot be persisted', async () => {
+    writeGovernanceReceipt.mockRejectedValueOnce(new Error('receipt store unavailable'));
+    const handler = vi.fn(async () => 'SHOULD_NOT_RUN');
+    const args = {
+      path: 'README.md', content: 'hello', message: 'update',
+      session_id: state.sessionId, approval_request_id: 'b'.repeat(22),
+    };
+    const result = await executeGovernedToolStructured(
+      'write_file', args, handler, state.sessionId, undefined, state.actorId,
+      undefined, 'owner-a', 'owner-a', 'tenant-a',
+    );
+
+    expect(result.approved).toBe(false);
+    expect(result.decision).toBe('DENIED_LOCKED');
+    expect(handler).not.toHaveBeenCalled();
+  }, 15_000);
+
   it.each([
     ['create_branch', { branch: 'fix/exact-approval', from_branch: 'main' }],
     ['open_pr', { head: 'fix/exact-approval', base: 'main', title: 'Exact approval', body: 'Reviewed' }],
