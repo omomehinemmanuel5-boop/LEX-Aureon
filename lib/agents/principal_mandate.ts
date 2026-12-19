@@ -177,7 +177,7 @@ function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope):
   if ((effect.recipient && !delegation.allowedRecipients?.includes(effect.recipient))
     || (delegation.allowedRecipients?.length && !effect.recipient)) return false;
   if (effect.replyTo && effect.replyTo !== effect.recipient
-    && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(effect.replyTo))) return false;
+    && (!delegation.allowReplyToChanges || !delegation.allowedReplyToAddresses?.includes(effect.replyTo))) return false;
   if ((effect.accountId && !delegation.allowedAccountIds?.includes(effect.accountId))
     || (delegation.allowedAccountIds?.length && !effect.accountId)) return false;
   if (effect.amount !== undefined) {
