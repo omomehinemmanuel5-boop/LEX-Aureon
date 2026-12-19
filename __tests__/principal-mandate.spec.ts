@@ -206,6 +206,23 @@ describe('principal-defined delegated authority', () => {
     expect(derived).toBeNull();
   });
 
+
+  it('allows the positively named recipient while rejecting an alternative recipient choice', () => {
+    const positive = deriveCurrentTaskMandate({
+      taskText: 'Please send an email to supplier@example.com, not accounts@example.com.',
+      effect,
+      nowMs: 200,
+    });
+    expect(positive).not.toBeNull();
+
+    const ambiguous = deriveCurrentTaskMandate({
+      taskText: 'Please send an email to supplier@example.com or accounts@example.com.',
+      effect,
+      nowMs: 200,
+    });
+    expect(ambiguous).toBeNull();
+  });
+
   it('does not allow a current-task mandate to substitute an unmentioned Reply-To address', () => {
     const changed = { ...effect, replyTo: 'accounts@example.com' };
     const derived = deriveCurrentTaskMandate({
