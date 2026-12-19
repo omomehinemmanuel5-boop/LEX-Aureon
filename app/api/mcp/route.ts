@@ -29,7 +29,7 @@ import { canonicalExecutionAllowed, ensureCanonicalTrajectoryState, createCanoni
 import { writeGovernanceReceipt } from '@/lib/agents/governance_commit';
 import { hashGovernanceArguments } from '@/lib/agents/tool_governance_gateway';
 import { recordRecoveryCanaryEvidence } from '@/lib/agents/recovery_canary_evidence';
-import { discoverExternalTool, governExternalAction, consumeExternalAction } from '@/lib/agents/external_capability_broker';
+import { discoverExternalTool, governExternalAction, consumeExternalAction, consumeExternalExecutionPermit } from '@/lib/agents/external_capability_broker';
 import type { ToolManifest } from '@/lib/agents/tool_capability_discovery';
 import { negotiateMcpHandshakeVersion } from '@/lib/mcp_protocol';
 import { resolveAccessToken } from '@/lib/mcp_oauth';
@@ -167,7 +167,7 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
   },
   {
     name: 'consume_external_action',
-    description: 'Final execution gate for a client-side external tool adapter. After a human approves the exact action in Lex, provide approval_request_id here; Lex consumes it once immediately before the adapter executes.',
+    description: 'Consume the human-approved exact action once and issue a signed effect-bound permit. This does not yet authorize the side effect; the adapter must then call consume_execution_permit with the same manifest and action arguments immediately before execution.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -179,6 +179,21 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
         approval_request_id: { type: 'string', description: 'One-time human-approved exact-action request ID from Lex /approvals.' },
       },
       required: ['environment_id', 'manifest', 'action_args'],
+    },
+  },
+  {
+    name: 'consume_execution_permit',
+    description: 'Final one-time execution gate for a client-side adapter. Verify and atomically consume the signed permit issued by consume_external_action. Execute only the exact manifest and action_args supplied here, and only when execution_may_begin is true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        environment_id: { type: 'string' },
+        manifest: { type: 'object' },
+        action_args: { type: 'object' },
+        session_id: { type: 'string' },
+        execution_permit: { type: 'string' },
+      },
+      required: ['environment_id', 'manifest', 'action_args', 'execution_permit'],
     },
   },
   {
@@ -983,13 +998,13 @@ async function handlePost(req: Request) {
           }, { status: 503 });
         }
       }
-      if (toolName === 'authorize_external_action' || toolName === 'consume_external_action') {
-        const externalCapability = toolName === 'consume_external_action' ? 'external' : 'identity';
+      if (toolName === 'authorize_external_action' || toolName === 'consume_external_action' || toolName === 'consume_execution_permit') {
+        const externalCapability = toolName === 'authorize_external_action' ? 'identity' : 'external';
         const canonical = await canonicalStateReader.read({
           sessionId,
           actorId,
           capability: externalCapability,
-          authorization: toolName === 'consume_external_action' ? 'authorized' : 'approval_required',
+          authorization: toolName === 'authorize_external_action' ? 'approval_required' : 'authorized',
         });
         if (!canonical.available) {
           await persistNonStateMovingMcpReceipt({
@@ -1086,7 +1101,22 @@ async function handlePost(req: Request) {
             canary_passed: externalApprovalRecovery?.canaryPassed,
             next_step: externalApprovalCanPrepareWhileRestoring
               ? 'This request is only for human review of the exact external action. Approval does not bypass recovery: consumption remains blocked while the session is RESTORING. After recovery reaches VERIFIED or NORMAL, call consume_external_action with the same manifest and arguments plus approval_request_id; the client adapter must act only if granted is true. The request may expire first.'
-              : 'A human approver must review this exact external action. After approval, call consume_external_action with the same manifest and arguments plus approval_request_id. The client adapter must act only if granted is true.',
+              : 'A human approver must review this exact external action. After approval, call consume_external_action with the same manifest and arguments plus approval_request_id to obtain a signed permit; then call consume_execution_permit with that permit and unchanged arguments. The adapter must act only if the second call returns execution_may_begin=true.',
+          });
+        }
+        if (toolName === 'consume_execution_permit') {
+          const executionPermit = typeof args.execution_permit === 'string' ? args.execution_permit : '';
+          if (!executionPermit) return invalidParams(id ?? null, 'execution_permit is required');
+          const result = await consumeExternalExecutionPermit({
+            environmentId, manifest, actionArgs, sessionId, actorId,
+            ownerId, tenantId: tenantId ?? '', executionPermit,
+          });
+          return mcpToolResult(id, {
+            ...result,
+            execution_may_begin: result.granted,
+            warning: result.granted
+              ? 'The signed exact-effect permit was consumed once. Execute only the unchanged action_args from this call and emit the external result/audit event.'
+              : undefined,
           });
         }
         const approvalToken = typeof args.approval_token === 'string' ? args.approval_token : undefined;
@@ -1100,12 +1130,16 @@ async function handlePost(req: Request) {
         });
         return mcpToolResult(id, {
           ...result,
-          execution_may_begin: result.granted,
+          permit_issued: result.granted,
+          execution_may_begin: false,
           execution_permit: result.executionPermit ?? null,
           effect_sha256: result.effectHash ?? null,
           mandate_decision_id: result.mandateDecisionId ?? null,
+          next_step: result.granted
+            ? 'Call consume_execution_permit with this execution_permit and the unchanged environment_id, manifest, action_args, and session_id. Execute only if that second call returns execution_may_begin=true.'
+            : undefined,
           warning: result.granted
-            ? 'Lex consumed the exact approval and issued a signed effect-bound permit. The client adapter must verify the permit, compare the actual effect to the bound envelope, execute only those exact arguments, and emit its result/audit event. Any changed recipient, destination, account, amount, payload, or attachment invalidates the permit.'
+            ? 'The human approval was consumed and a signed effect-bound permit was issued, but execution is not yet authorized. A second one-time permit-consumption call is mandatory. Any changed recipient, reply-to, destination, account, amount, payload, or attachment invalidates the permit.'
             : undefined,
         });
       } catch (error) {
