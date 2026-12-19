@@ -99,6 +99,9 @@ export async function governExternalAction(input: {
   approvalRequired: boolean;
   disposition: GovernanceDisposition;
   approvalToken?: string;
+  executionPermit?: string;
+  effectHash?: string;
+  mandateDecisionId?: string;
   reason: string;
 }> {
   const capability = await discoverExternalTool(input.environmentId, input.manifest);
@@ -385,7 +388,7 @@ export async function consumeExternalAction(input: {
   approvalRequestId?: string;
   ownerId?: string;
   tenantId?: string | null;
-): Promise<{ granted: boolean; disposition: GovernanceDisposition; approvalId?: string; executionPermit?: string; effectHash?: string; mandateDecisionId?: string; reason: string }> {
+}): Promise<{ granted: boolean; disposition: GovernanceDisposition; approvalId?: string; executionPermit?: string; effectHash?: string; mandateDecisionId?: string; reason: string }> {
   const capability = await getDiscoveredToolCapability(input.environmentId, input.manifest.name);
   if (!capability) return { granted: false, disposition: 'DEFER', reason: 'Discovered capability is missing or expired; rediscover before execution.' };
 
