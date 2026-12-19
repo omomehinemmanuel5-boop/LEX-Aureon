@@ -641,8 +641,9 @@ async function handlePost(req: Request) {
       const clientSessionId = typeof args.session_id === 'string' && args.session_id.trim()
         ? args.session_id.trim() : defaultMcpSessionId(actorId);
       const sessionId = canonicalMcpSessionId(ownerId, clientSessionId, operator);
-      const approvalArgs = { ...args, session_id: sessionId };
+      const approvalArgs = { ...args };
       delete (approvalArgs as Record<string, unknown>).approval_request_id;
+      delete (approvalArgs as Record<string, unknown>).session_id;
       const approvalRequestId = typeof args.approval_request_id === 'string' ? args.approval_request_id : undefined;
       if (!approvalRequestId) {
         const pending = await createApprovalRequest({
