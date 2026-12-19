@@ -704,6 +704,22 @@ async function executeGovernedToolStructuredInternal(
     };
   }
 
+  // These two fixed internal tools only create a pending governance request or
+  // evaluate governance. Their registry explicitly sets approvalRequired=false;
+  // do not let the generic medium-risk policy reintroduce a circular approval
+  // gate. Interceptor, CRS, canonical-state, and audit checks remain in force.
+  if (PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName)
+    && capability.approvalRequired === false
+    && policy.decision === 'approval_required') {
+    policy = {
+      ...policy,
+      decision: 'allow',
+      disposition: 'ALLOW',
+      requiresApproval: false,
+      reasons: [...policy.reasons, 'Fixed internal control-plane operation does not execute the governed external effect; CRS and interceptor gates remain enforced.'],
+    };
+  }
+
   // Action CRS is ephemeral. Authenticated agent-loop lineage travels only
   // through server-owned AsyncLocalStorage; caller args/task_context never seed it.
   // Direct MCP calls receive a request-channel root. Internal agent calls add a
