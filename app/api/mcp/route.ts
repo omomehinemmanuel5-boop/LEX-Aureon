@@ -177,7 +177,7 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
         session_id: { type: 'string' },
         approval_request_id: { type: 'string', description: 'One-time human-approved exact-action request ID from Lex /approvals.' },
       },
-      required: ['environment_id', 'manifest', 'action_args', 'approval_request_id'],
+      required: ['environment_id', 'manifest', 'action_args', 'session_id', 'approval_request_id'],
     },
   },
   {
@@ -192,7 +192,7 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
         session_id: { type: 'string' },
         execution_permit: { type: 'string' },
       },
-      required: ['environment_id', 'manifest', 'action_args', 'execution_permit'],
+      required: ['environment_id', 'manifest', 'action_args', 'session_id', 'execution_permit'],
     },
   },
   {
