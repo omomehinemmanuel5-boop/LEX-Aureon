@@ -48,6 +48,15 @@ function tokenArgs(envelope: ExternalActionEnvelope): Record<string, unknown> {
   };
 }
 
+function recipientEnvelope(args: Record<string, unknown>): string | undefined {
+  const explicit = [args.recipient, args.to, args.recipient_email, args.to_email]
+    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  if (explicit) return explicit;
+  return typeof args.email === 'string'
+    && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(args.email.trim())
+    ? args.email.trim() : undefined;
+}
+
 function singleResourcePath(args: Record<string, unknown>): string | undefined {
   const candidates = [args.path, args.file_path, args.repository_path]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
@@ -177,8 +186,7 @@ export async function governExternalAction(input: {
         reason: 'Authenticated owner and tenant context are required before evaluating a consequential external mandate.' };
     }
     const hashValue = (value: unknown) => approvalArgsHash({ value });
-    const recipient = [input.actionArgs.recipient, input.actionArgs.to, input.actionArgs.email]
-      .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+    const recipient = recipientEnvelope(input.actionArgs);
     const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
     const destination = singleDestination(input.actionArgs);
@@ -436,8 +444,7 @@ export async function consumeExternalAction(input: {
   // permit is bound to principal, owner, tenant, session, manifest-derived
   // capability, and every effect-carrying argument.
   const hashValue = (value: unknown) => approvalArgsHash({ value });
-  const recipient = [input.actionArgs.recipient, input.actionArgs.to, input.actionArgs.email]
-    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const recipient = recipientEnvelope(input.actionArgs);
   const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const destination = singleDestination(input.actionArgs);
@@ -573,8 +580,7 @@ export async function consumeExternalExecutionPermit(input: {
     return { granted: false, disposition: 'DENY', reason: 'Supplied manifest changed after mandate authorization.' };
   }
   const hashValue = (value: unknown) => approvalArgsHash({ value });
-  const recipient = [input.actionArgs.recipient, input.actionArgs.to, input.actionArgs.email]
-    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const recipient = recipientEnvelope(input.actionArgs);
   const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const destination = singleDestination(input.actionArgs);
