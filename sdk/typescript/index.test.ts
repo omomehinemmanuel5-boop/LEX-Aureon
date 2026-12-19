@@ -119,6 +119,7 @@ describe('MCP catalogue synchronization', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://example.test/api/mcp');
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).method).toBe('initialize');
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).method).toBe('notifications/initialized');
+    expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({ 'MCP-Protocol-Version': '2025-11-25' });
     expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body)).method).toBe('tools/list');
     expect(fetchMock.mock.calls[2]?.[1]?.headers).toMatchObject({
       Authorization: 'Bearer lex_test_key',
