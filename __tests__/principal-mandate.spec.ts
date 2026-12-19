@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildExecutionPermitClaims,
   deriveCurrentTaskMandate,
   evaluatePrincipalMandate,
   hashEffectEnvelope,
+  signExecutionPermitClaims,
   verifyExecutionPermitEffect,
+  verifySignedExecutionPermit,
   type DelegationRecord,
   type EffectEnvelope,
   type PrincipalMandate,
@@ -194,6 +196,18 @@ describe('principal-defined delegated authority', () => {
     expect(verifyExecutionPermitEffect(claims, effect, 201).valid).toBe(true);
     expect(verifyExecutionPermitEffect(claims, { ...effect, recipient: 'other@example.com' }, 201).reason)
       .toBe('execution_effect_changed_after_authorization');
+  });
+
+
+  it('signs and verifies the permit against the exact external effect', () => {
+    vi.stubEnv('LEX_APPROVAL_SIGNING_SECRET', 'principal-mandate-test-secret');
+    const evaluation = evaluatePrincipalMandate(base);
+    const claims = buildExecutionPermitClaims({ evaluation, effect, mandate, nowMs: 200 });
+    const token = signExecutionPermitClaims(claims);
+    expect(verifySignedExecutionPermit(token, effect, 201).valid).toBe(true);
+    expect(verifySignedExecutionPermit(token, { ...effect, recipient: 'other@example.com' }, 201).valid).toBe(false);
+    expect(verifySignedExecutionPermit(token + 'tampered', effect, 201).valid).toBe(false);
+    vi.unstubAllEnvs();
   });
 
   it('rejects cross-tenant or cross-session permit use', () => {
