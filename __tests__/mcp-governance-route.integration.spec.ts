@@ -846,6 +846,7 @@ describe('MCP constitutional dispatch boundary', () => {
       'discover_external_tool',
       'govern_external_action',
       'consume_external_action',
+      'consume_execution_permit',
     ]);
 
     const response = await POST(request({
