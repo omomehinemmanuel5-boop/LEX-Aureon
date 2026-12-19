@@ -796,6 +796,7 @@ async function executeGovernedToolStructuredInternal(
     capability: mandateCapability,
     operation: toolName,
     ...(recipient ? { recipient } : {}),
+    ...(firstString(args.reply_to, args.replyTo) ? { replyTo: firstString(args.reply_to, args.replyTo) } : {}),
     ...(destination ? { destination } : {}),
     ...(accountId ? { accountId } : {}),
     ...(amount !== undefined ? { amount } : {}),
@@ -813,9 +814,6 @@ async function executeGovernedToolStructuredInternal(
   const fieldProvenance: FieldProvenance[] = [...(taskMandate?.fieldProvenance ?? [])];
   if (args.cc !== undefined) fieldProvenance.push({ path: 'cc', source: actionDataDerived ? 'tool_output' : 'model_inference' });
   if (args.bcc !== undefined) fieldProvenance.push({ path: 'bcc', source: actionDataDerived ? 'tool_output' : 'model_inference' });
-  if (args.reply_to !== undefined && !fieldProvenance.some(field => field.path === 'recipient')) {
-    fieldProvenance.push({ path: 'reply_to', source: actionDataDerived ? 'tool_output' : 'model_inference' });
-  }
 
   // A verified plan step and a matched scoped grant are explicit, bounded
   // delegations for their own allowlisted write surface. They are not generic
@@ -840,7 +838,8 @@ async function executeGovernedToolStructuredInternal(
       capability: effect.capability,
       operation: toolName,
       ...(destination ? { allowedDestinations: [destination] } : {}),
-      ...(recipient ? { allowedRecipients: [recipient] } : {}),
+      ...((recipient || effect.replyTo) ? { allowedRecipients: [recipient, effect.replyTo].filter((value): value is string => Boolean(value)) } : {}),
+      ...(effect.replyTo ? { allowReplyToChanges: true } : {}),
       ...(accountId ? { allowedAccountIds: [accountId] } : {}),
       ...(amount !== undefined ? { maxAmount: amount } : {}),
       ...(currency ? { currency } : {}),
@@ -852,7 +851,9 @@ async function executeGovernedToolStructuredInternal(
     delegation: boundedDelegation,
     fieldProvenance,
     capabilityAuthorized: true,
-    constitutional: actionCRSDecision.outcome,
+    constitutional: actionCRSDecision.outcome === 'DENY' ? 'DENY'
+      : actionCRSDecision.outcome === 'DEFER' ? 'DEFER'
+        : requiresActionCRSRatification(actionCRSDecision) ? 'NEEDS_HUMAN' : 'ALLOW',
     executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
   });
   if (actionCapability !== 'read') {
@@ -873,7 +874,7 @@ async function executeGovernedToolStructuredInternal(
   // Persist the action-level provenance/CRS evidence before any approval
   // handling or handler dispatch. If the audit store cannot record it, fail
   // closed rather than execute an unreceipted consequential action.
-  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; tainted=${actionTainted}; untrusted_data=${actionDataDerived}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
+  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; mandate=${mandateEvaluation.disposition}; mandate_decision=${mandateEvaluation.decisionId}; effect_sha256=${mandateEvaluation.effectHash}; mandate_source=${mandateEvaluation.mandateSource ?? 'none'}; tainted=${actionTainted}; untrusted_data=${actionDataDerived}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
   try {
     await writeGovernanceReceipt({
       receipt_id: `ACRS-${crypto.randomUUID()}`,
