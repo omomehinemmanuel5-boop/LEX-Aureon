@@ -22,7 +22,7 @@ describe('standing principal delegation scope validation', () => {
   it('rejects broad delegations without an explicit effect bound', () => {
     expect(() => validatePrincipalDelegationInput({
       ...base, allowedRecipients: undefined, allowedFields: ['payload'],
-    }, 1_000)).toThrow(/explicit recipient, destination, resource path, account, or amount bound/);
+    }, 1_000)).toThrow(/Email and messaging delegations require explicit allowedRecipients/);
   });
 
   it('rejects recipient scopes without the recipient field permission', () => {
