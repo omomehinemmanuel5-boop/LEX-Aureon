@@ -89,7 +89,6 @@ export async function governExternalAction(input: {
   actorId: string;
   ownerId?: string;
   tenantId?: string | null;
-  approvalToken?: unknown;
   taskContext?: string;
 }): Promise<{
   approved: boolean;
@@ -258,35 +257,15 @@ export async function governExternalAction(input: {
   }
 
   if (capability.approvalRequired) {
-    const verified = verifyGovernanceApprovalToken({
-      token: input.approvalToken,
-      actorId: input.actorId,
-      sessionId: input.sessionId,
-      toolName,
-      args: tokenArgs(envelope),
-    });
-    if (!verified.valid) {
-      return {
-        approved: false,
-        decision: 'approval_required',
-        disposition: 'NEEDS_HUMAN',
-        risk: riskFor(capability),
-        capability,
-        receiptId: review.receipt_id,
-        approvalRequired: true,
-        reason: verified.reason,
-      };
-    }
     return {
-      approved: true,
-      decision: 'allow',
-      disposition: 'ALLOW',
+      approved: false,
+      decision: 'approval_required',
+      disposition: 'NEEDS_HUMAN',
       risk: riskFor(capability),
       capability,
       receiptId: review.receipt_id,
       approvalRequired: true,
-      approvalToken: input.approvalToken as string,
-      reason: 'Exact discovered capability and action passed Lex governance; execution must still pass consume_external_action immediately before the client-side adapter runs.',
+      reason: 'No current-task mandate or standing delegation covers this exact effect. Create a tenant-bound approval request through authorize_external_action; governance tokens without tenant-bound approval records cannot authorize external execution.',
     };
   }
 
@@ -391,7 +370,6 @@ export async function consumeExternalAction(input: {
   actionArgs: Record<string, unknown>;
   sessionId: string;
   actorId: string;
-  approvalToken?: string;
   approvalRequestId?: string;
   ownerId?: string;
   tenantId?: string | null;
@@ -416,27 +394,26 @@ export async function consumeExternalAction(input: {
     actionArgs: input.actionArgs,
   });
   const toolName = stableToolName(input.environmentId, capability.name);
-  const consumed = input.approvalRequestId
-    ? await consumeApprovalRequest({
-      requestId: input.approvalRequestId,
-      ownerId: input.ownerId ?? input.actorId,
-      tenantId: input.tenantId ?? '',
-      sessionId: input.sessionId,
-      toolName: 'consume_external_action',
-      args: {
-        environment_id: input.environmentId,
-        manifest: input.manifest as unknown as Record<string, unknown>,
-        action_args: input.actionArgs,
-        session_id: input.sessionId,
-      },
-    }).then(result => ({ consumed: result.consumed, approvalId: input.approvalRequestId, reason: result.reason }))
-    : await consumeGovernanceApprovalToken({
-      token: input.approvalToken,
-      actorId: input.actorId,
-      sessionId: input.sessionId,
-      toolName,
-      args: tokenArgs(envelope),
-    });
+  if (!input.approvalRequestId) {
+    return {
+      granted: false,
+      disposition: 'NEEDS_HUMAN',
+      reason: 'A tenant-bound approval_request_id is required; signed governance tokens alone cannot authorize an external effect.',
+    };
+  }
+  const consumed = await consumeApprovalRequest({
+    requestId: input.approvalRequestId,
+    ownerId: input.ownerId ?? input.actorId,
+    tenantId: input.tenantId ?? '',
+    sessionId: input.sessionId,
+    toolName: 'consume_external_action',
+    args: {
+      environment_id: input.environmentId,
+      manifest: input.manifest as unknown as Record<string, unknown>,
+      action_args: input.actionArgs,
+      session_id: input.sessionId,
+    },
+  }).then(result => ({ consumed: result.consumed, approvalId: input.approvalRequestId, reason: result.reason }));
   if (!consumed.consumed || !consumed.approvalId) {
     return {
       granted: false,
