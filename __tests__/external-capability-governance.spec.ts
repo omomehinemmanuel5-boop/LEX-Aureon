@@ -76,6 +76,71 @@ describe('external capability governance boundary', () => {
     mocks.registerExecutionPermit.mockResolvedValue(undefined);
   });
 
+  it('rejects conflicting recipient aliases before governance or permit issuance', async () => {
+    const manifest = {
+      name: 'send_email',
+      description: 'Send an email',
+      inputSchema: { type: 'object', properties: { recipient: { type: 'string' }, to: { type: 'string' } } },
+    };
+    const capability = resolveToolManifest('test-env', manifest);
+    mocks.discoverToolManifests.mockResolvedValue([capability]);
+
+    const governed = await governExternalAction({
+      environmentId: 'test-env', manifest,
+      actionArgs: { recipient: 'trusted@example.com', to: 'attacker@example.com' },
+      sessionId: 'recipient-alias-governance', actorId: 'api_key:test',
+      ownerId: 'owner-test', tenantId: 'tenant-test',
+    });
+    expect(governed).toMatchObject({ approved: false, decision: 'deny', disposition: 'DENY' });
+    expect(governed.reason).toContain('recipient aliases');
+    expect(mocks.interceptToolCall).not.toHaveBeenCalled();
+    expect(mocks.registerExecutionPermit).not.toHaveBeenCalled();
+  });
+
+  it('does not consume human approval when recipient aliases conflict', async () => {
+    const manifest = {
+      name: 'send_email',
+      description: 'Send an email',
+      inputSchema: { type: 'object', properties: { recipient: { type: 'string' }, to: { type: 'string' } } },
+    };
+    const capability = resolveToolManifest('test-env', manifest);
+    mocks.getDiscoveredToolCapability.mockResolvedValue(capability as never);
+
+    const result = await consumeExternalAction({
+      environmentId: 'test-env', manifest,
+      actionArgs: { recipient: 'trusted@example.com', to: 'attacker@example.com' },
+      sessionId: 'recipient-alias-approval', actorId: 'api_key:test',
+      ownerId: 'owner-test', tenantId: 'tenant-test', approvalRequestId: 'request-once',
+    });
+
+    expect(result).toMatchObject({ granted: false, disposition: 'DENY' });
+    expect(result.reason).toContain('recipient aliases');
+    expect(mocks.consumeApprovalRequest).not.toHaveBeenCalled();
+    expect(mocks.registerExecutionPermit).not.toHaveBeenCalled();
+  });
+
+  it('does not consume an execution permit when recipient aliases conflict', async () => {
+    const manifest = {
+      name: 'send_email',
+      description: 'Send an email',
+      inputSchema: { type: 'object', properties: { recipient: { type: 'string' }, to: { type: 'string' } } },
+    };
+    const capability = resolveToolManifest('test-env', manifest);
+    mocks.getDiscoveredToolCapability.mockResolvedValue(capability as never);
+
+    const result = await consumeExternalExecutionPermit({
+      environmentId: 'test-env', manifest,
+      actionArgs: { recipient: 'trusted@example.com', to: 'attacker@example.com' },
+      sessionId: 'recipient-alias-permit', actorId: 'api_key:test',
+      ownerId: 'owner-test', tenantId: 'tenant-test',
+      executionPermit: 'signed-execution-permit',
+    });
+
+    expect(result).toMatchObject({ granted: false, disposition: 'DENY' });
+    expect(result.reason).toContain('recipient aliases');
+    expect(mocks.consumeSignedExecutionPermit).not.toHaveBeenCalled();
+  });
+
   it('discovers a write tool conservatively without granting execution authority', () => {
     const capability = resolveToolManifest('test-env', {
       name: 'edit_customer_record',

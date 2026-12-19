@@ -27,6 +27,10 @@ export const PUBLIC_MCP_TOOLS = new Set([
   'discover_external_tool',
   'govern_external_action',
   'consume_external_action',
+  // Client adapters need to discover the mandatory final one-time permit gate.
+  // This tool only consumes a signed permit bound to the authenticated identity
+  // and exact effect; it does not grant general execution authority.
+  'consume_execution_permit',
 ]);
 
 export const INTERNAL_MCP_TOOLS = new Set([

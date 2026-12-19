@@ -55,10 +55,28 @@ function tokenArgs(envelope: ExternalActionEnvelope): Record<string, unknown> {
   };
 }
 
+function hasConflictingRecipientAliases(args: Record<string, unknown>): boolean {
+  const values: string[] = [];
+  for (const key of ['recipient', 'to', 'recipient_email', 'to_email'] as const) {
+    if (!Object.prototype.hasOwnProperty.call(args, key) || args[key] == null) continue;
+    const value = args[key];
+    if (typeof value !== 'string' || !value.trim()) return true;
+    values.push(value.trim().toLowerCase());
+  }
+  // Some adapters use "email" as their recipient field. If it is an address,
+  // it must agree with every explicit recipient alias rather than silently
+  // remaining available for the adapter to interpret differently.
+  if (typeof args.email === 'string'
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim())) {
+    values.push(args.email.trim().toLowerCase());
+  }
+  return new Set(values).size > 1;
+}
+
 function recipientEnvelope(args: Record<string, unknown>): string | undefined {
   const explicit = [args.recipient, args.to, args.recipient_email, args.to_email]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-  if (explicit) return explicit;
+  if (explicit) return explicit.trim();
   return typeof args.email === 'string'
     && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim())
     ? args.email.trim() : undefined;
@@ -159,6 +177,14 @@ export async function governExternalAction(input: {
   reason: string;
 }> {
   const capability = await discoverExternalTool(input.environmentId, input.manifest);
+  if (hasConflictingRecipientAliases(input.actionArgs)) {
+    return {
+      approved: false, decision: 'deny', disposition: 'DENY',
+      risk: riskFor(capability), capability,
+      approvalRequired: capability.approvalRequired,
+      reason: 'Conflicting or malformed recipient aliases make the external effect ambiguous; no mandate or permit was issued.',
+    };
+  }
   const envelope = actionEnvelope({
     environmentId: input.environmentId,
     capability,
@@ -418,6 +444,9 @@ export async function consumeExternalAction(input: {
     capability,
     actionArgs: input.actionArgs,
   });
+  if (hasConflictingRecipientAliases(input.actionArgs)) {
+    return { granted: false, disposition: 'DENY', reason: 'Conflicting or malformed recipient aliases make the external effect ambiguous; approval was not consumed.' };
+  }
   if (!input.ownerId || !input.tenantId) {
     return { granted: false, disposition: 'DEFER', reason: 'Authenticated owner and tenant context are required to consume an external approval request.' };
   }
@@ -591,6 +620,9 @@ export async function consumeExternalExecutionPermit(input: {
   const suppliedCapability = resolveToolManifest(input.environmentId, input.manifest);
   if (suppliedCapability.manifestHash !== capability.manifestHash) {
     return { granted: false, disposition: 'DENY', reason: 'Supplied manifest changed after mandate authorization.' };
+  }
+  if (hasConflictingRecipientAliases(input.actionArgs)) {
+    return { granted: false, disposition: 'DENY', reason: 'Conflicting or malformed recipient aliases make the external effect ambiguous; permit was not consumed.' };
   }
   const hashValue = (value: unknown) => approvalArgsHash({ value });
   const recipient = recipientEnvelope(input.actionArgs);

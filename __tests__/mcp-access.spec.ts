@@ -26,6 +26,22 @@ describe('MCP capability policy', () => {
     expect(PUBLIC_MCP_TOOLS.has('read_file')).toBe(false);
   });
 
+  it('exposes the final external permit gate to public MCP clients without exposing infrastructure tools', () => {
+    expect(PUBLIC_MCP_TOOLS.has('consume_execution_permit')).toBe(true);
+    expect(toolsForProfile('public', [
+      'govern_external_action',
+      'consume_external_action',
+      'consume_execution_permit',
+      'read_file',
+    ])).toEqual([
+      'govern_external_action',
+      'consume_external_action',
+      'consume_execution_permit',
+    ]);
+    expect(canCallTool('public', 'consume_execution_permit')).toBe(true);
+    expect(canCallTool('public', 'read_file')).toBe(false);
+  });
+
   it('allows the operator profile to include the classified tools', () => {
     expect(OPERATOR_ONLY_MCP_TOOLS.has('read_file')).toBe(true);
     expect(canCallTool('operator', 'read_file')).toBe(true);
