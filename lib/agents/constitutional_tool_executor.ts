@@ -815,7 +815,9 @@ async function executeGovernedToolStructuredInternal(
     ...(Array.isArray(args.cc) ? { disclosureScope: args.cc.map(String) } : {}),
     impact: policy.risk === 'read' ? 'read'
       : policy.risk === 'destructive' ? 'destructive'
-        : policy.risk === 'external' ? 'external' : 'reversible',
+        : mandateCapability === 'financial' ? 'financial'
+          : mandateCapability === 'identity' ? 'identity'
+            : policy.risk === 'external' ? 'external' : 'reversible',
   };
   const taskMandate = lineage?.principalTask
     ? deriveCurrentTaskMandate({ taskText: lineage.principalTask, effect })
