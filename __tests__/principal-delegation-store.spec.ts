@@ -61,10 +61,15 @@ describe('standing principal delegation scope validation', () => {
     }, 1_000)).toThrow(/safe relative paths/);
   });
 
-  it('requires amount and currency fields for a financial ceiling', () => {
+  it('requires explicit account and amount bounds for financial delegations', () => {
     expect(() => validatePrincipalDelegationInput({
       ...base, capability: 'financial', allowedRecipients: undefined,
-      maxAmount: 500, currency: 'NGN', allowedFields: ['payload'],
+      maxAmount: 500, currency: 'NGN', allowedFields: ['amount', 'currency', 'account_id'],
+    }, 1_000)).toThrow(/explicit allowedAccountIds/);
+    expect(() => validatePrincipalDelegationInput({
+      ...base, capability: 'financial', allowedRecipients: undefined,
+      allowedAccountIds: ['account-1'], maxAmount: 500, currency: 'NGN',
+      allowedFields: ['payload', 'account_id'],
     }, 1_000)).toThrow(/Financial scope requires both amount and currency fields/);
   });
 
