@@ -99,8 +99,8 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (['publish', 'deploy'].includes(capability) && !allowedDestinations.length) {
     throw new Error('Publish and deploy delegations require explicit allowedDestinations.');
   }
-  if (capability === 'financial' && input.maxAmount === undefined) {
-    throw new Error('Financial delegations require a maximum amount and currency.');
+  if (capability === 'financial' && (input.maxAmount === undefined || !allowedAccountIds.length)) {
+    throw new Error('Financial delegations require a maximum amount, currency, and explicit allowedAccountIds.');
   }
   const expiresAt = Number(input.expiresAt);
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 90 * 24 * 60 * 60 * 1000) {
@@ -203,6 +203,7 @@ export async function findPrincipalDelegation(input: {
         || (delegation.allowedDestinations?.length && !input.effect.destination)) continue;
       if ((input.effect.resourcePath && !delegation.allowedResourcePaths?.includes(input.effect.resourcePath))
         || (delegation.allowedResourcePaths?.length && !input.effect.resourcePath)) continue;
+      if (input.effect.capability === 'financial' && (!input.effect.accountId || input.effect.amount === undefined || !input.effect.currency)) continue;
       if ((input.effect.accountId && !delegation.allowedAccountIds?.includes(input.effect.accountId))
         || (delegation.allowedAccountIds?.length && !input.effect.accountId)) continue;
       if (input.effect.amount !== undefined
