@@ -591,7 +591,7 @@ export async function consumeExternalExecutionPermit(input: {
           ...(Array.isArray(input.actionArgs.bcc) ? input.actionArgs.bcc : [])].map(String) } : {}),
     impact: capability.capability === 'read' ? 'read'
       : capability.capability === 'destructive' ? 'destructive'
-        : capability.capability === 'financial' ? 'financial'
+        : mandateCapabilityFor(capability) === 'financial' ? 'financial'
           : capability.capability === 'identity' ? 'identity' : 'external',
   };
   const consumed = await consumeSignedExecutionPermit({
