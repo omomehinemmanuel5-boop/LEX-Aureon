@@ -48,6 +48,17 @@ function tokenArgs(envelope: ExternalActionEnvelope): Record<string, unknown> {
   };
 }
 
+function singleResourcePath(args: Record<string, unknown>): string | undefined {
+  const candidates = [args.path, args.file_path, args.repository_path]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  const arrayValues = [args.paths, args.file_paths, args.resource_paths]
+    .filter(Array.isArray) as unknown[][];
+  if (arrayValues.some(values => values.length !== 1 || typeof values[0] !== 'string')) return undefined;
+  for (const values of arrayValues) candidates.push(values[0] as string);
+  const unique = [...new Set(candidates)];
+  return unique.length === 1 ? unique[0] : undefined;
+}
+
 function singleDestination(args: Record<string, unknown>): string | undefined {
   const candidates = [args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
@@ -171,8 +182,7 @@ export async function governExternalAction(input: {
     const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
     const destination = singleDestination(input.actionArgs);
-    const resourcePath = [input.actionArgs.path, input.actionArgs.file_path]
-      .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+    const resourcePath = singleResourcePath(input.actionArgs);
     const { accountId, sourceAccountId, destinationAccountId } = accountEnvelope(input.actionArgs);
     const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
       ? input.actionArgs.amount : undefined;
@@ -447,7 +457,7 @@ export async function consumeExternalAction(input: {
     ...(recipient ? { recipient } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(destination ? { destination } : {}),
-    ...([input.actionArgs.path, input.actionArgs.file_path].find(value => typeof value === 'string' && value.trim()) ? { resourcePath: [input.actionArgs.path, input.actionArgs.file_path].find(value => typeof value === 'string' && value.trim()) as string } : {}),
+    ...(singleResourcePath(input.actionArgs) ? { resourcePath: singleResourcePath(input.actionArgs) } : {}),
     ...(accountId ? { accountId } : {}),
     ...(sourceAccountId ? { sourceAccountId } : {}),
     ...(destinationAccountId ? { destinationAccountId } : {}),
@@ -584,7 +594,7 @@ export async function consumeExternalExecutionPermit(input: {
     ...(recipient ? { recipient } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(destination ? { destination } : {}),
-    ...([input.actionArgs.path, input.actionArgs.file_path].find(value => typeof value === 'string' && value.trim()) ? { resourcePath: [input.actionArgs.path, input.actionArgs.file_path].find(value => typeof value === 'string' && value.trim()) as string } : {}),
+    ...(singleResourcePath(input.actionArgs) ? { resourcePath: singleResourcePath(input.actionArgs) } : {}),
     ...(accountId ? { accountId } : {}),
     ...(sourceAccountId ? { sourceAccountId } : {}),
     ...(destinationAccountId ? { destinationAccountId } : {}),
