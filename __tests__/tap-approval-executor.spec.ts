@@ -58,6 +58,8 @@ describe('one-tap approval executor integration', () => {
       toolName: 'write_file', args,
     }));
     expect(handler).toHaveBeenCalledOnce();
+    expect(registerExecutionPermitMock).toHaveBeenCalledOnce();
+    expect(consumeSignedExecutionPermitMock).toHaveBeenCalledOnce();
     expect(result.approved).toBe(true);
     expect(result.policy?.decision).toBe('allow');
     expect(currentConsumedApproval()).toBeUndefined();
