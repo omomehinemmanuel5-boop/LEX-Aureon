@@ -164,6 +164,11 @@ function standingIdentityMatches(
 
 function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope): boolean {
   if (delegation.capability !== effect.capability) return false;
+  if (effect.capability === 'email' && !effect.recipient) return false;
+  if (effect.capability === 'messaging' && !effect.recipient) return false;
+  if (effect.capability === 'publish' && !effect.destination) return false;
+  if (effect.capability === 'deploy' && !effect.destination) return false;
+  if (effect.capability === 'financial' && effect.amount === undefined) return false;
   if (delegation.operation && delegation.operation !== effect.operation) return false;
   if ((effect.destination && !delegation.allowedDestinations?.includes(effect.destination))
     || (delegation.allowedDestinations?.length && !effect.destination)) return false;
