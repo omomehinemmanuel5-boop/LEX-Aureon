@@ -27,6 +27,10 @@ export const PUBLIC_MCP_TOOLS = new Set([
   'discover_external_tool',
   'govern_external_action',
   'consume_external_action',
+  'consume_execution_permit',
+  'create_principal_delegation',
+  'revoke_principal_delegation',
+  'list_principal_delegations',
 ]);
 
 export const INTERNAL_MCP_TOOLS = new Set([
