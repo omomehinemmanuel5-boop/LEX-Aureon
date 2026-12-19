@@ -239,6 +239,28 @@ describe('principal-defined delegated authority', () => {
 
 
 
+
+  it('accepts plan and scoped grants only for the exact effect hash', () => {
+    const exactPlan: DelegationRecord = {
+      ...mandate,
+      id: 'plan-1',
+      source: 'plan_authorization',
+      effectHash: hashEffectEnvelope(effect),
+      allowedFields: ['recipient', 'payload'],
+    };
+    const exact = evaluatePrincipalMandate({
+      ...base, mandate: undefined, delegation: exactPlan,
+    });
+    expect(exact.disposition).toBe('ALLOW');
+    expect(exact.mandateSource).toBe('plan_authorization');
+
+    const changedEffect = { ...effect, recipient: 'accounts@example.com' };
+    const changed = evaluatePrincipalMandate({
+      ...base, effect: changedEffect, mandate: undefined, delegation: exactPlan,
+    });
+    expect(changed.disposition).toBe('NEEDS_HUMAN');
+  });
+
   it('falls back to a matching standing delegation when task provenance is insufficient', () => {
     const standing: DelegationRecord = {
       ...mandate,
