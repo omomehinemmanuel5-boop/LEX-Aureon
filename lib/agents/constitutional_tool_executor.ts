@@ -775,11 +775,18 @@ async function executeGovernedToolStructuredInternal(
     const value = values.find(item => typeof item === 'string' && item.trim().length > 0);
     return typeof value === 'string' ? value.trim() : undefined;
   };
-  const recipient = firstString(args.recipient, args.to, args.email, args.reply_to, args.replyTo);
+  const recipient = firstString(args.recipient, args.to, args.email);
   const destinationCandidates = [args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
   const uniqueDestinations = [...new Set(destinationCandidates)];
   const destination = uniqueDestinations.length === 1 ? uniqueDestinations[0] : undefined;
+  const resourceCandidates = [args.path, args.file_path, args.repository_path]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  const resourceArrays = [args.paths, args.file_paths, args.resource_paths].filter(Array.isArray) as unknown[][];
+  const resourceArrayAmbiguous = resourceArrays.some(values => values.length !== 1 || typeof values[0] !== 'string');
+  for (const values of resourceArrays) if (values.length === 1 && typeof values[0] === 'string') resourceCandidates.push(values[0]);
+  const uniqueResourcePaths = [...new Set(resourceCandidates)];
+  const resourcePath = resourceArrayAmbiguous || uniqueResourcePaths.length !== 1 ? undefined : uniqueResourcePaths[0];
   const sourceAccountId = firstString(args.source_account_id, args.from_account_id, args.sourceAccountId,
     args.fromAccount, args.source_iban, args.from_iban);
   const destinationAccountId = firstString(args.destination_account_id, args.to_account_id, args.destinationAccountId,
@@ -796,7 +803,8 @@ async function executeGovernedToolStructuredInternal(
       : /publish|post/i.test(toolName) ? 'publish'
         : /deploy|release/i.test(toolName) ? 'deploy'
           : /transfer|payment|purchase|refund|charge|bank/i.test(toolName) ? 'financial'
-            : capability.capability;
+        : /identity|password|credential|permission|role|token|user/i.test(toolName) ? 'identity'
+          : capability.capability;
   const effect: EffectEnvelope = {
     principalId: actorId,
     ownerId,
@@ -807,7 +815,7 @@ async function executeGovernedToolStructuredInternal(
     ...(recipient ? { recipient } : {}),
     ...(firstString(args.reply_to, args.replyTo) ? { replyTo: firstString(args.reply_to, args.replyTo) } : {}),
     ...(destination ? { destination } : {}),
-    ...(firstString(args.path, args.file_path, args.repository_path) ? { resourcePath: firstString(args.path, args.file_path, args.repository_path) } : {}),
+    ...(resourcePath ? { resourcePath } : {}),
     ...(accountId ? { accountId } : {}),
     ...(sourceAccountId ? { sourceAccountId } : {}),
     ...(destinationAccountId ? { destinationAccountId } : {}),
