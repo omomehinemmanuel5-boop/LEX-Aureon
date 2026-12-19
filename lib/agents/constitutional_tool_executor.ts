@@ -780,6 +780,8 @@ async function executeGovernedToolStructuredInternal(
   const hasRoleSpecificAccounts = [
     args.source_account_id, args.destination_account_id, args.from_account_id, args.to_account_id,
     args.sourceAccountId, args.destinationAccountId, args.fromAccountId, args.toAccountId,
+    args.from_account, args.to_account, args.fromAccount, args.toAccount,
+    args.source_iban, args.destination_iban, args.from_iban, args.to_iban,
   ].some(value => typeof value === 'string' && value.length > 0);
   const accountId = hasRoleSpecificAccounts ? undefined : firstString(args.account_id, args.accountId, args.account);
   const amount = typeof args.amount === 'number' && Number.isFinite(args.amount) ? args.amount : undefined;
