@@ -70,9 +70,14 @@ function normalize(input: PrincipalDelegationInput, now: number) {
   if (!/^[a-z][a-z0-9_.:-]{1,95}$/i.test(input.capability)) throw new Error('capability is invalid.');
   if (!/^[a-z][a-z0-9_.:-]{1,127}$/i.test(input.operation)) throw new Error('operation is invalid.');
   const allowedFields = strings(input.allowedFields, 'allowedFields');
+  const supportedFields = new Set(['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload', 'attachments', 'cc', 'bcc']);
+  if (allowedFields.some(field => !supportedFields.has(field))) throw new Error('allowedFields contains an unsupported effect field.');
   const allowedRecipients = input.allowedRecipients === undefined ? [] : strings(input.allowedRecipients, 'allowedRecipients');
   const allowedDestinations = input.allowedDestinations === undefined ? [] : strings(input.allowedDestinations, 'allowedDestinations');
   const allowedResourcePaths = input.allowedResourcePaths === undefined ? [] : strings(input.allowedResourcePaths, 'allowedResourcePaths');
+  if (allowedResourcePaths.some(path => path.startsWith('/') || path.includes('\\\\') || path.split('/').some(part => !part || part === '.' || part === '..'))) {
+    throw new Error('allowedResourcePaths must contain safe relative paths without traversal.');
+  }
   const allowedAccountIds = input.allowedAccountIds === undefined ? [] : strings(input.allowedAccountIds, 'allowedAccountIds');
   const expiresAt = Number(input.expiresAt);
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 90 * 24 * 60 * 60 * 1000) {
@@ -93,10 +98,10 @@ function normalize(input: PrincipalDelegationInput, now: number) {
 
 export async function createPrincipalDelegation(
   input: PrincipalDelegationInput,
-  operator: boolean,
+  humanApproved: boolean,
   now = Date.now(),
 ): Promise<StoredPrincipalDelegation> {
-  if (!operator) throw new Error('Operator authority is required to create a standing principal delegation.');
+  if (!humanApproved) throw new Error('Exact human approval is required to create a standing principal delegation.');
   const normalized = normalize(input, now);
   await ensurePrincipalDelegationSchema();
   const id = crypto.randomUUID();
@@ -171,9 +176,9 @@ export async function findPrincipalDelegation(input: {
 }
 
 export async function revokePrincipalDelegation(input: {
-  delegationId: string; ownerId: string; tenantId: string; operator: boolean; nowMs?: number;
+  delegationId: string; ownerId: string; tenantId: string; humanApproved: boolean; nowMs?: number;
 }): Promise<boolean> {
-  if (!input.operator) throw new Error('Operator authority is required to revoke a standing principal delegation.');
+  if (!input.humanApproved) throw new Error('Exact human approval is required to revoke a standing principal delegation.');
   if (!input.delegationId?.trim() || !input.ownerId?.trim() || !input.tenantId?.trim()) {
     throw new Error('delegationId, ownerId, and tenantId are required.');
   }
