@@ -1180,6 +1180,15 @@ async function handlePost(req: Request) {
               reason: finalReview.reason,
             });
           }
+          const finalCanonical = await canonicalStateReader.read({
+            sessionId, actorId, capability: 'external', authorization: 'authorized',
+          });
+          if (!finalCanonical.available || !canonicalExecutionAllowed(finalCanonical.state).allowed) {
+            return mcpToolResult(id, {
+              granted: false, execution_may_begin: false, decision: 'DENIED_LOCKED',
+              reason: finalCanonical.reason ?? 'Final canonical recovery check denied execution permit consumption.',
+            });
+          }
           const result = await consumeExternalExecutionPermit({
             environmentId, manifest, actionArgs, sessionId, actorId,
             ownerId, tenantId: tenantId ?? '', executionPermit,
