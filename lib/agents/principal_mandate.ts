@@ -173,11 +173,8 @@ function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope):
     && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effect.replyTo)) return false;
   if (['publish', 'deploy'].includes(effect.capability) && !effect.destination) return false;
   if (effect.capability === 'write' && !effect.resourcePath) return false;
-  const effectAccountIds = [effect.accountId, effect.sourceAccountId, effect.destinationAccountId]
-    .filter((value): value is string => typeof value === 'string' && value.length > 0);
-  if (effect.capability === 'financial'
-    && (effect.amount === undefined || !effect.currency || effectAccountIds.length === 0
-      || (effect.sourceAccountId !== undefined && !effect.destinationAccountId))) return false;
+  if (effect.capability === 'financial' && (effect.amount === undefined || !effect.currency || !effect.accountId
+    || effect.sourceAccountId || effect.destinationAccountId)) return false;
   if (delegation.operation && delegation.operation !== effect.operation) return false;
   if ((effect.destination && !delegation.allowedDestinations?.includes(effect.destination))
     || (delegation.allowedDestinations?.length && !effect.destination)) return false;
@@ -187,8 +184,8 @@ function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope):
     || (delegation.allowedRecipients?.length && !effect.recipient)) return false;
   if (effect.replyTo && effect.replyTo !== effect.recipient
     && (!delegation.allowReplyToChanges || !delegation.allowedReplyToAddresses?.includes(effect.replyTo))) return false;
-  if (effectAccountIds.some(accountId => !delegation.allowedAccountIds?.includes(accountId))
-    || (delegation.allowedAccountIds?.length && !effectAccountIds.length)) return false;
+  if ((effect.accountId && !delegation.allowedAccountIds?.includes(effect.accountId))
+    || (delegation.allowedAccountIds?.length && !effect.accountId)) return false;
   if (effect.amount !== undefined) {
     if (delegation.maxAmount === undefined || effect.amount > delegation.maxAmount) return false;
     if (delegation.currency && delegation.currency !== effect.currency) return false;
