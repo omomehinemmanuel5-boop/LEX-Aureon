@@ -166,10 +166,6 @@ function standingIdentityMatches(
 
 function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope): boolean {
   if (delegation.capability !== effect.capability) return false;
-  if (effect.capability === 'email' && !effect.recipient) return false;
-  if (effect.capability === 'messaging' && !effect.recipient) return false;
-  if (effect.capability === 'publish' && !effect.destination) return false;
-  if (effect.capability === 'deploy' && !effect.destination) return false;
   if (['email', 'messaging'].includes(effect.capability) && !effect.recipient) return false;
   if (['publish', 'deploy'].includes(effect.capability) && !effect.destination) return false;
   if (effect.capability === 'write' && !effect.resourcePath) return false;
@@ -200,7 +196,7 @@ function disposition(
   mandate?: PrincipalMandate,
 ): MandateEvaluation {
   const decisionId = crypto.createHash('sha256')
-    .update(stable({ effectHash, mandateId: mandate?.id ?? null, disposition: value, reasons }))
+    .update(stable({ effectHash, mandateId: mandate?.id ?? null, mandateObjective: mandate?.objective ?? null, disposition: value, reasons }))
     .digest('hex');
   return {
     disposition: value,
