@@ -814,11 +814,25 @@ async function executeGovernedToolStructuredInternal(
     ? deriveCurrentTaskMandate({ taskText: lineage.principalTask, effect })
     : null;
   const fieldProvenance: FieldProvenance[] = [...(taskMandate?.fieldProvenance ?? [])];
+  const addUntrustedField = (path: string) => {
+    if (!fieldProvenance.some(field => field.path === path)) {
+      fieldProvenance.push({ path, source: actionDataDerived ? 'tool_output' : 'model_inference' });
+    }
+  };
+  if (recipient) addUntrustedField('recipient');
+  if (effect.replyTo) addUntrustedField('reply_to');
+  if (destination) addUntrustedField('destination');
+  if (effect.resourcePath) addUntrustedField('resource_path');
+  if (accountId) addUntrustedField('account_id');
+  if (amount !== undefined) addUntrustedField('amount');
+  if (currency) addUntrustedField('currency');
+  if (effect.payloadHash) addUntrustedField('payload');
+  if (attachmentHashes?.length) addUntrustedField('attachments');
+  if (args.cc !== undefined) addUntrustedField('cc');
+  if (args.bcc !== undefined) addUntrustedField('bcc');
   if (actionDataDerived) {
     for (const field of fieldProvenance) if (field.path === 'payload') field.source = 'tool_output';
   }
-  if (args.cc !== undefined) fieldProvenance.push({ path: 'cc', source: actionDataDerived ? 'tool_output' : 'model_inference' });
-  if (args.bcc !== undefined) fieldProvenance.push({ path: 'bcc', source: actionDataDerived ? 'tool_output' : 'model_inference' });
 
   // A verified plan step and a matched scoped grant are explicit, bounded
   // delegations for their own allowlisted write surface. They are not generic
