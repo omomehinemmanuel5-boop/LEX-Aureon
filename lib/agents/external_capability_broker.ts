@@ -584,7 +584,7 @@ export async function consumeExternalExecutionPermit(input: {
   if (suppliedCapability.manifestHash !== capability.manifestHash) {
     return { granted: false, disposition: 'DENY', reason: 'Supplied manifest changed after mandate authorization.' };
   }
-  const hashValue = (value: unknown) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const hashValue = (value: unknown) => approvalArgsHash({ value });
   const recipient = [input.actionArgs.recipient, input.actionArgs.to, input.actionArgs.email]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
@@ -612,7 +612,7 @@ export async function consumeExternalExecutionPermit(input: {
     ...(accountId ? { accountId } : {}),
     ...(amount !== undefined ? { amount } : {}),
     ...(currency ? { currency } : {}),
-    payloadHash: hashValue(input.actionArgs),
+    payloadHash: approvalArgsHash(input.actionArgs),
     ...(Array.isArray(input.actionArgs.attachments)
       ? { attachmentHashes: input.actionArgs.attachments.map(hashValue) } : {}),
     ...(Array.isArray(input.actionArgs.cc) || Array.isArray(input.actionArgs.bcc)
