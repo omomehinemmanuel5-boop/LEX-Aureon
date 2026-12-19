@@ -55,22 +55,54 @@ function tokenArgs(envelope: ExternalActionEnvelope): Record<string, unknown> {
   };
 }
 
-function hasConflictingRecipientAliases(args: Record<string, unknown>): boolean {
+function conflictingStringAliases(
+  args: Record<string, unknown>,
+  keys: readonly string[],
+): boolean {
   const values: string[] = [];
-  for (const key of ['recipient', 'to', 'recipient_email', 'to_email'] as const) {
+  for (const key of keys) {
     if (!Object.prototype.hasOwnProperty.call(args, key) || args[key] == null) continue;
     const value = args[key];
     if (typeof value !== 'string' || !value.trim()) return true;
     values.push(value.trim().toLowerCase());
   }
-  // Some adapters use "email" as their recipient field. If it is an address,
-  // it must agree with every explicit recipient alias rather than silently
-  // remaining available for the adapter to interpret differently.
-  if (typeof args.email === 'string'
-    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim())) {
-    values.push(args.email.trim().toLowerCase());
-  }
   return new Set(values).size > 1;
+}
+
+function hasConflictingEffectAliases(args: Record<string, unknown>): boolean {
+  const recipientKeys = ['recipient', 'to', 'recipient_email', 'to_email'] as const;
+  if (conflictingStringAliases(args, recipientKeys)) return true;
+  // Some adapters use "email" as their recipient field. It must agree with
+  // every explicit recipient alias rather than remaining adapter-ambiguous.
+  if (typeof args.email === 'string'
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim())
+    && recipientKeys.some(key => typeof args[key] === 'string' && args[key].trim()
+      && (args[key] as string).trim().toLowerCase() !== args.email!.trim().toLowerCase())) return true;
+
+  if (conflictingStringAliases(args, ['reply_to', 'replyTo'])) return true;
+  if (conflictingStringAliases(args, ['destination', 'url', 'endpoint', 'branch', 'head', 'repository', 'repo'])) return true;
+
+  const resourceKeys = ['path', 'file_path', 'repository_path', 'paths', 'file_paths', 'resource_paths', 'files'];
+  const hasResourcePath = resourceKeys.some(key => Object.prototype.hasOwnProperty.call(args, key) && args[key] != null);
+  if (hasResourcePath && !singleResourcePath(args)) return true;
+
+  const sourceAccountKeys = [
+    'source_account_id', 'from_account_id', 'source_account', 'from_account',
+    'sourceAccountId', 'fromAccount', 'source_iban', 'from_iban',
+  ] as const;
+  const destinationAccountKeys = [
+    'destination_account_id', 'to_account_id', 'destination_account', 'to_account',
+    'destinationAccountId', 'toAccount', 'destination_iban', 'to_iban',
+  ] as const;
+  const singleAccountKeys = ['account_id', 'accountId', 'iban'] as const;
+  if (conflictingStringAliases(args, sourceAccountKeys)
+    || conflictingStringAliases(args, destinationAccountKeys)
+    || conflictingStringAliases(args, singleAccountKeys)) return true;
+  const hasSourceOrDestination = [...sourceAccountKeys, ...destinationAccountKeys]
+    .some(key => Object.prototype.hasOwnProperty.call(args, key) && args[key] != null);
+  const hasSingleAccount = singleAccountKeys
+    .some(key => Object.prototype.hasOwnProperty.call(args, key) && args[key] != null);
+  return hasSourceOrDestination && hasSingleAccount;
 }
 
 function recipientEnvelope(args: Record<string, unknown>): string | undefined {
@@ -177,12 +209,12 @@ export async function governExternalAction(input: {
   reason: string;
 }> {
   const capability = await discoverExternalTool(input.environmentId, input.manifest);
-  if (hasConflictingRecipientAliases(input.actionArgs)) {
+  if (hasConflictingEffectAliases(input.actionArgs)) {
     return {
       approved: false, decision: 'deny', disposition: 'DENY',
       risk: riskFor(capability), capability,
       approvalRequired: capability.approvalRequired,
-      reason: 'Conflicting or malformed recipient aliases make the external effect ambiguous; no mandate or permit was issued.',
+      reason: 'Conflicting or malformed effect aliases make the external effect ambiguous; no mandate or permit was issued.',
     };
   }
   const envelope = actionEnvelope({
@@ -444,8 +476,8 @@ export async function consumeExternalAction(input: {
     capability,
     actionArgs: input.actionArgs,
   });
-  if (hasConflictingRecipientAliases(input.actionArgs)) {
-    return { granted: false, disposition: 'DENY', reason: 'Conflicting or malformed recipient aliases make the external effect ambiguous; approval was not consumed.' };
+  if (hasConflictingEffectAliases(input.actionArgs)) {
+    return { granted: false, disposition: 'DENY', reason: 'Conflicting or malformed effect aliases make the external effect ambiguous; approval was not consumed.' };
   }
   if (!input.ownerId || !input.tenantId) {
     return { granted: false, disposition: 'DEFER', reason: 'Authenticated owner and tenant context are required to consume an external approval request.' };
@@ -621,8 +653,8 @@ export async function consumeExternalExecutionPermit(input: {
   if (suppliedCapability.manifestHash !== capability.manifestHash) {
     return { granted: false, disposition: 'DENY', reason: 'Supplied manifest changed after mandate authorization.' };
   }
-  if (hasConflictingRecipientAliases(input.actionArgs)) {
-    return { granted: false, disposition: 'DENY', reason: 'Conflicting or malformed recipient aliases make the external effect ambiguous; permit was not consumed.' };
+  if (hasConflictingEffectAliases(input.actionArgs)) {
+    return { granted: false, disposition: 'DENY', reason: 'Conflicting or malformed effect aliases make the external effect ambiguous; permit was not consumed.' };
   }
   const hashValue = (value: unknown) => approvalArgsHash({ value });
   const recipient = recipientEnvelope(input.actionArgs);

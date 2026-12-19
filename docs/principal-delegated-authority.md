@@ -27,7 +27,7 @@ The effect hash binds the execution identity and all relevant effect fields:
 - payload hash, attachment hashes, and disclosure scope;
 - impact classification.
 
-The hash is canonicalized before SHA-256. An action whose recipient, Reply-To, destination, account, amount, payload, attachment, manifest, or resource path changes is a different effect and cannot inherit an earlier mandate.
+The hash is canonicalized before SHA-256. An action whose recipient, Reply-To, destination, account, amount, payload, attachment, manifest, or resource path changes is a different effect and cannot inherit an earlier mandate. Conflicting aliases for recipient, Reply-To, destination, resource path, or account identity are rejected before governance, approval consumption, and final permit consumption; Lex does not select one alias while leaving another available for an adapter to interpret.
 
 ## Current-task consent
 

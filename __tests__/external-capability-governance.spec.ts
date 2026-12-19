@@ -119,6 +119,58 @@ describe('external capability governance boundary', () => {
     expect(mocks.registerExecutionPermit).not.toHaveBeenCalled();
   });
 
+  it('rejects conflicting Reply-To aliases before permit issuance', async () => {
+    const manifest = {
+      name: 'send_email',
+      description: 'Send an email',
+      inputSchema: { type: 'object', properties: { recipient: { type: 'string' }, reply_to: { type: 'string' }, replyTo: { type: 'string' } } },
+    };
+    const capability = resolveToolManifest('test-env', manifest);
+    mocks.discoverToolManifests.mockResolvedValue([capability]);
+
+    const result = await governExternalAction({
+      environmentId: 'test-env', manifest,
+      actionArgs: {
+        recipient: 'supplier@example.com',
+        reply_to: 'approved@example.com',
+        replyTo: 'attacker@example.com',
+      },
+      sessionId: 'reply-to-alias-test', actorId: 'api_key:test',
+      ownerId: 'owner-test', tenantId: 'tenant-test',
+    });
+
+    expect(result).toMatchObject({ approved: false, decision: 'deny', disposition: 'DENY' });
+    expect(result.reason).toContain('effect aliases');
+    expect(mocks.interceptToolCall).not.toHaveBeenCalled();
+  });
+
+  it('does not consume human approval when financial account aliases conflict', async () => {
+    const manifest = {
+      name: 'transfer_funds',
+      description: 'Transfer funds between accounts',
+      inputSchema: { type: 'object', properties: { account_id: { type: 'string' }, iban: { type: 'string' } } },
+    };
+    const capability = resolveToolManifest('test-env', manifest);
+    mocks.getDiscoveredToolCapability.mockResolvedValue(capability as never);
+
+    const result = await consumeExternalAction({
+      environmentId: 'test-env', manifest,
+      actionArgs: {
+        account_id: 'authorized-account',
+        iban: 'different-account',
+        amount: 25,
+        currency: 'USD',
+      },
+      sessionId: 'account-alias-test', actorId: 'api_key:test',
+      ownerId: 'owner-test', tenantId: 'tenant-test', approvalRequestId: 'request-once',
+    });
+
+    expect(result).toMatchObject({ granted: false, disposition: 'DENY' });
+    expect(result.reason).toContain('effect aliases');
+    expect(mocks.consumeApprovalRequest).not.toHaveBeenCalled();
+    expect(mocks.registerExecutionPermit).not.toHaveBeenCalled();
+  });
+
   it('does not consume an execution permit when recipient aliases conflict', async () => {
     const manifest = {
       name: 'send_email',
