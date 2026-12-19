@@ -34,6 +34,7 @@ import { getZTraj, recordZTrajObservation } from '../kv';
 import { advanceRecoveryPlane, shouldAdvanceRecoveryPlane } from './recovery_runtime';
 import { approvalArgsHash, consumeApprovalRequest, getApprovalRequestStatus, releaseConsumedApprovalRequest } from '../approval_requests';
 import { consumeScopedGrant } from '../scoped_grants';
+import { findPrincipalDelegation } from './principal_delegation_store';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
 import { isRefusal } from '../refusals';
 import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
@@ -848,10 +849,13 @@ async function executeGovernedToolStructuredInternal(
       ...(currency ? { currency } : {}),
     };
   }
+  const persistedDelegation = actionCapability === 'read' ? null : await findPrincipalDelegation({
+    effect, ownerId, tenantId: tenantId ?? '',
+  });
   const mandateEvaluation = evaluatePrincipalMandate({
     effect,
     mandate: taskMandate?.mandate,
-    delegation: boundedDelegation,
+    delegation: persistedDelegation ?? boundedDelegation,
     fieldProvenance,
     capabilityAuthorized: true,
     constitutional: actionCRSDecision.outcome === 'DENY' ? 'DENY'
