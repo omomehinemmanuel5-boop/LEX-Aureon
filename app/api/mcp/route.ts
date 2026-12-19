@@ -637,6 +637,15 @@ async function handlePost(req: Request) {
     // require a separate owner/tenant/session-bound approval before mutation.
     if (toolName === 'list_principal_delegations') {
       if (!ownerId || !tenantId) return unauthorized(id);
+      if (!operator && (apiKey || sessionKeyId)) {
+        const consumption = apiKey ? await validateAndConsumeKey(apiKey) : await consumeApiKeyById(sessionKeyId!);
+        if (!consumption.valid) return unauthorized(id);
+        ownerId = String(consumption.key?.id ?? 'anonymous');
+        tenantId = consumption.key?.tenant_id ?? null;
+        actorId = `api_key:${ownerId}`;
+        profile = profileForApiKey(consumption.key?.plan);
+      }
+      if (!canCallTool(profile, toolName)) return unauthorized(id);
       const delegations = await listPrincipalDelegations({
         ownerId, tenantId, includeRevoked: args.include_revoked === true,
       });
@@ -655,6 +664,7 @@ async function handlePost(req: Request) {
         actorId = `api_key:${ownerId}`;
         profile = profileForApiKey(consumption.key?.plan);
       }
+      if (!canCallTool(profile, toolName)) return unauthorized(id);
       const clientSessionId = typeof args.session_id === 'string' && args.session_id.trim()
         ? args.session_id.trim() : defaultMcpSessionId(actorId);
       const sessionId = canonicalMcpSessionId(ownerId, clientSessionId, operator);
