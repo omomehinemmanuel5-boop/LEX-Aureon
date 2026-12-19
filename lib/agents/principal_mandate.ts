@@ -555,7 +555,7 @@ export async function consumeSignedExecutionPermit(input: {
       await getClient().execute(`CREATE TABLE IF NOT EXISTS principal_delegations (
         delegation_id TEXT PRIMARY KEY, principal_id TEXT NOT NULL, owner_id TEXT NOT NULL,
         tenant_id TEXT NOT NULL, capability TEXT NOT NULL, operation TEXT NOT NULL,
-        allowed_fields TEXT NOT NULL, allowed_recipients TEXT NOT NULL, allowed_destinations TEXT NOT NULL,
+        allowed_fields TEXT NOT NULL, allowed_recipients TEXT NOT NULL, allowed_reply_to_addresses TEXT NOT NULL DEFAULT '[]', allowed_destinations TEXT NOT NULL,
         allowed_resource_paths TEXT NOT NULL DEFAULT '[]', allowed_account_ids TEXT NOT NULL,
         allow_reply_to_changes INTEGER NOT NULL DEFAULT 0, max_amount REAL, currency TEXT,
         created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER
