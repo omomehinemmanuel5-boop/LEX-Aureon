@@ -118,7 +118,7 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (input.maxAmount !== undefined && (!Number.isFinite(input.maxAmount) || input.maxAmount <= 0 || !input.currency?.trim())) {
     throw new Error('A financial delegation requires a positive maxAmount and currency.');
   }
-  return { capability: input.capability.toLowerCase(), operation: input.operation.toLowerCase(), allowedFields, allowedRecipients, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
+  return { capability: input.capability.toLowerCase(), operation: input.operation.toLowerCase(), currency: input.currency?.toUpperCase(), allowedFields, allowedRecipients, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
 }
 
 export async function createPrincipalDelegation(
@@ -139,7 +139,7 @@ export async function createPrincipalDelegation(
     args: [id, input.principalId, input.ownerId, input.tenantId, normalized.capability, normalized.operation,
       JSON.stringify(normalized.allowedFields), JSON.stringify(normalized.allowedRecipients),
       JSON.stringify(normalized.allowedDestinations), JSON.stringify(normalized.allowedResourcePaths), JSON.stringify(normalized.allowedAccountIds),
-      input.allowReplyToChanges ? 1 : 0, input.maxAmount ?? null, input.currency ?? null, now, normalized.expiresAt],
+      input.allowReplyToChanges ? 1 : 0, input.maxAmount ?? null, normalized.currency ?? null, now, normalized.expiresAt],
   });
   return {
     id, principalId: input.principalId, ownerId: input.ownerId, tenantId: input.tenantId, sessionId: '*',
@@ -149,7 +149,7 @@ export async function createPrincipalDelegation(
     allowedRecipients: normalized.allowedRecipients, allowedDestinations: normalized.allowedDestinations,
     allowedResourcePaths: normalized.allowedResourcePaths, allowedAccountIds: normalized.allowedAccountIds, allowReplyToChanges: input.allowReplyToChanges === true,
     ...(input.maxAmount !== undefined ? { maxAmount: input.maxAmount } : {}),
-    ...(input.currency ? { currency: input.currency } : {}), createdAt: now,
+    ...(normalized.currency ? { currency: normalized.currency } : {}), createdAt: now,
   };
 }
 
