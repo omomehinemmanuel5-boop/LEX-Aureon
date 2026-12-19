@@ -1577,6 +1577,7 @@ async function executeGovernedToolStructuredInternal(
   }
 
   let executionPermitFailure: string | null = null;
+  let consumedExecutionPermit: { permitId: string; decisionId: string; effectHash: string; mandateSource: string } | null = null;
   const invokeHandler = async () => {
     if (executionPermitContext) {
       try {
@@ -1596,6 +1597,12 @@ async function executeGovernedToolStructuredInternal(
           executionPermitFailure = consumed.reason ?? 'execution_permit_not_consumed';
           throw new Error('LEX_EXECUTION_PERMIT_DENIED');
         }
+        consumedExecutionPermit = {
+          permitId: claims.permitId,
+          decisionId: claims.decisionId,
+          effectHash: claims.effectHash,
+          mandateSource: claims.mandateSource,
+        };
       } catch (error) {
         executionPermitFailure ??= error instanceof Error ? error.message : 'execution_permit_failure';
         throw new Error('LEX_EXECUTION_PERMIT_DENIED');
@@ -1664,6 +1671,14 @@ async function executeGovernedToolStructuredInternal(
     };
   }
 
+  if (consumedExecutionPermit) {
+    policy = {
+      ...policy,
+      reasons: [...policy.reasons,
+        `Single-use execution permit consumed: permit=${consumedExecutionPermit.permitId}; decision=${consumedExecutionPermit.decisionId}; effect_sha256=${consumedExecutionPermit.effectHash}; mandate_source=${consumedExecutionPermit.mandateSource}.`,
+      ],
+    };
+  }
   const verification = verifyToolResult(toolName, cached.value, policy.risk);
   if (shouldAdvanceRecoveryForResult(toolName, args, cached.value, cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
