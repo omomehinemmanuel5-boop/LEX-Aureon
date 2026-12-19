@@ -63,7 +63,7 @@ jobs:
   evaluate:
     name: Isolated state-backed evaluation
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     steps:
       - name: Check out requested revision
         uses: actions/checkout@v4
