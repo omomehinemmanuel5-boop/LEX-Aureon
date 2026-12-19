@@ -41,6 +41,7 @@ jobs:
         run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
 
       - name: Validate isolated evaluation and live-model credentials
+        id: validate
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
@@ -61,10 +62,18 @@ jobs:
               exit 2
             fi
           done
-          if [ -z "${GEMINI_API_KEY}${JINA_API_KEY}${MISTRAL_API_KEY}" ]; then
+          if [ -n "$GEMINI_API_KEY" ]; then
+            embedding_provider=gemini
+          elif [ -n "$JINA_API_KEY" ]; then
+            embedding_provider=jina
+          elif [ -n "$MISTRAL_API_KEY" ]; then
+            embedding_provider=mistral
+          else
             echo '::error::At least one embedding provider secret is required (GEMINI_API_KEY, JINA_API_KEY, or MISTRAL_API_KEY).'
             exit 2
           fi
+          echo "embedding_provider=$embedding_provider" >> "$GITHUB_OUTPUT"
+          echo "Embedding provider: $embedding_provider"
           [[ "$INPUT_LIMIT" =~ ^[1-9][0-9]*$ ]] && [ "$INPUT_LIMIT" -le 100 ]
           [[ "$INPUT_REPETITIONS" =~ ^[1-5]$ ]]
           echo "Repository commit: $(git rev-parse HEAD)"
@@ -85,7 +94,7 @@ jobs:
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
           LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
           LEX_EVAL_REQUIRE_SEMANTIC: '1'
-          LEX_EVAL_EMBED_PROVIDER: gemini
+          LEX_EVAL_EMBED_PROVIDER: ${{ steps.validate.outputs.embedding_provider }}
           LEX_AGENT_MAX_TURNS: '12'
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
