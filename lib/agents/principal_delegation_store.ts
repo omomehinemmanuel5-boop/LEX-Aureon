@@ -86,8 +86,8 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (['publish', 'deploy'].includes(capability) && !allowedDestinations.length) {
     throw new Error('Publish and deploy delegations require explicit allowedDestinations.');
   }
-  if (capability === 'financial' && input.maxAmount === undefined && !allowedAccountIds.length) {
-    throw new Error('Financial delegations require an amount ceiling or explicit allowedAccountIds.');
+  if (capability === 'financial' && input.maxAmount === undefined) {
+    throw new Error('Financial delegations require a maximum amount and currency.');
   }
   const expiresAt = Number(input.expiresAt);
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 90 * 24 * 60 * 60 * 1000) {
