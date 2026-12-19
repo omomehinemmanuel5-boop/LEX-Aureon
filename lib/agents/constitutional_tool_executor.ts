@@ -1684,7 +1684,7 @@ async function executeGovernedToolStructuredInternal(
   const cachedResultText = typeof cached.value === 'string' ? cached.value
     : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
   const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
-  if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText, cached.cacheHit)
+  if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
       // The handler has completed. A failed preflight, pending approval,
