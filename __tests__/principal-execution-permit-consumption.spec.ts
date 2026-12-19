@@ -79,7 +79,7 @@ describe('single-use execution permit consumption', () => {
     expect(first.consumed).toBe(true);
     expect(replay.consumed).toBe(false);
     expect(replay.reason).toBe('execution_permit_missing_expired_or_already_consumed');
-    expect(dbExecuteMock).toHaveBeenCalledTimes(4);
+    expect(dbExecuteMock.mock.calls.filter(([query]) => typeof query === 'object' && query !== null && query.sql.startsWith('UPDATE principal_execution_permits'))).toHaveLength(2);
   });
 
   it('rejects a changed recipient before consuming the stored permit', async () => {
