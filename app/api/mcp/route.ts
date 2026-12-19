@@ -161,7 +161,6 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
         action_args: { type: 'object' },
         session_id: { type: 'string' },
         task_context: { type: 'string' },
-        approval_token: { type: 'string' },
       },
       required: ['environment_id', 'manifest', 'action_args'],
     },
@@ -176,7 +175,6 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
         manifest: { type: 'object' },
         action_args: { type: 'object' },
         session_id: { type: 'string' },
-        approval_token: { type: 'string' },
         approval_request_id: { type: 'string', description: 'One-time human-approved exact-action request ID from Lex /approvals.' },
       },
       required: ['environment_id', 'manifest', 'action_args'],
@@ -1224,14 +1222,13 @@ async function handlePost(req: Request) {
               : undefined,
           });
         }
-        const approvalToken = typeof args.approval_token === 'string' ? args.approval_token : undefined;
         const approvalRequestId = typeof args.approval_request_id === 'string' ? args.approval_request_id : undefined;
-        if (!approvalToken && !approvalRequestId) {
-          return invalidParams(id ?? null, 'approval_request_id is required after human approval; request it with request_approval for consume_external_action');
+        if (!approvalRequestId) {
+          return invalidParams(id ?? null, 'tenant-bound approval_request_id is required after human approval');
         }
         const result = await consumeExternalAction({
           environmentId, manifest, actionArgs, sessionId, actorId, ownerId, tenantId,
-          approvalToken, approvalRequestId,
+          approvalRequestId,
         });
         return mcpToolResult(id, {
           ...result,
