@@ -905,6 +905,13 @@ async function executeGovernedToolStructuredInternal(
     constitutional: constitutionalMandateGate,
     executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
   });
+  let executionMandateEvaluation = mandateEvaluation;
+  let executionMandateForPermit: PrincipalMandate | undefined;
+  let executionFieldProvenance: FieldProvenance[] = fieldProvenance;
+  let executionPermitContext: {
+    evaluation: ReturnType<typeof evaluatePrincipalMandate>;
+    mandate: PrincipalMandate;
+  } | null = null;
   if (actionCapability !== 'read') {
     if (mandateEvaluation.disposition === 'DENY') {
       policy = { ...policy, decision: 'deny', disposition: 'DENY', requiresApproval: false,
