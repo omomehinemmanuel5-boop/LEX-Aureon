@@ -867,8 +867,10 @@ async function executeGovernedToolStructuredInternal(
       policy = { ...policy, decision: 'defer', disposition: 'DEFER', requiresApproval: false,
         reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
     } else if (mandateEvaluation.disposition === 'NEEDS_HUMAN') {
-      policy = { ...policy, decision: 'approval_required', disposition: 'NEEDS_HUMAN', requiresApproval: true,
-        reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
+      if (policy.decision !== 'deny' && policy.decision !== 'defer') {
+        policy = { ...policy, decision: 'approval_required', disposition: 'NEEDS_HUMAN', requiresApproval: true,
+          reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
+      }
     } else if (policy.decision === 'approval_required') {
       policy = { ...policy, decision: 'allow', disposition: 'ALLOW',
         reasons: [...policy.reasons, 'Exact principal mandate satisfies the human-approval gate only; CRS and recovery remain independently enforced.', ...mandateEvaluation.reasons] };
