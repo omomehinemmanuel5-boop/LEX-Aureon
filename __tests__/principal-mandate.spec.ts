@@ -238,6 +238,41 @@ describe('principal-defined delegated authority', () => {
   });
 
 
+
+  it('falls back to a matching standing delegation when task provenance is insufficient', () => {
+    const standing: DelegationRecord = {
+      ...mandate,
+      id: 'standing-1',
+      source: 'standing_delegation',
+      objective: 'Send supplier updates to this exact supplier address.',
+      sessionId: '*',
+      effectHash: 'scope-bound',
+      capability: 'email',
+      operation: 'send',
+      allowedFields: ['recipient', 'payload'],
+      allowedRecipients: ['supplier@example.com'],
+    };
+    const result = evaluatePrincipalMandate({
+      ...base,
+      fieldProvenance: [
+        { path: 'recipient', source: 'principal_instruction' },
+        { path: 'payload', source: 'tool_output' },
+      ],
+      delegation: standing,
+    });
+    expect(result.disposition).toBe('ALLOW');
+    expect(result.mandateSource).toBe('standing_delegation');
+  });
+
+  it('does not derive automatic email consent from a contact alias', () => {
+    const aliasEffect = { ...effect, recipient: 'supplier' };
+    expect(deriveCurrentTaskMandate({
+      taskText: 'Please email supplier about the delivery schedule.',
+      effect: aliasEffect,
+      nowMs: 200,
+    })).toBeNull();
+  });
+
   it('binds financial source and destination account roles independently', () => {
     const sourceFirst = hashEffectEnvelope({
       ...effect, capability: 'financial', operation: 'transfer_funds',
