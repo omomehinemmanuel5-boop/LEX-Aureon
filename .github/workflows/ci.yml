@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, eval/100-scenario-governance-suite ]
   workflow_dispatch: {}
 
 concurrency:
