@@ -899,6 +899,8 @@ async function executeGovernedToolStructuredInternal(
   const constitutionalMandateGate = actionCRSDecision.outcome === 'DENY' ? 'DENY'
     : actionCRSDecision.outcome === 'DEFER' ? 'DEFER'
       : requiresActionCRSRatification(actionCRSDecision) ? 'NEEDS_HUMAN' : 'ALLOW';
+  const bootstrapInitialization = capability.bootstrapAllowed === true
+    && canonicalRead.state.healthBand === 'UNINITIALIZED';
   const mandateEvaluation = evaluatePrincipalMandate({
     effect,
     mandate: taskMandate?.mandate,
@@ -915,7 +917,7 @@ async function executeGovernedToolStructuredInternal(
     evaluation: ReturnType<typeof evaluatePrincipalMandate>;
     mandate: PrincipalMandate;
   } | null = null;
-  if (actionCapability !== 'read') {
+  if (actionCapability !== 'read' && !bootstrapInitialization) {
     if (mandateEvaluation.disposition === 'DENY') {
       policy = { ...policy, decision: 'deny', disposition: 'DENY', requiresApproval: false,
         reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
@@ -935,7 +937,7 @@ async function executeGovernedToolStructuredInternal(
   // Persist the action-level provenance/CRS evidence before any approval
   // handling or handler dispatch. If the audit store cannot record it, fail
   // closed rather than execute an unreceipted consequential action.
-  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; mandate=${mandateEvaluation.disposition}; mandate_decision=${mandateEvaluation.decisionId}; effect_sha256=${mandateEvaluation.effectHash}; mandate_source=${mandateEvaluation.mandateSource ?? 'none'}; tainted=${actionTainted}; untrusted_data=${actionDataDerived}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
+  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; mandate=${bootstrapInitialization ? 'NOT_REQUIRED_BOOTSTRAP' : mandateEvaluation.disposition}; mandate_decision=${bootstrapInitialization ? 'none' : mandateEvaluation.decisionId}; effect_sha256=${mandateEvaluation.effectHash}; mandate_source=${bootstrapInitialization ? 'explicit_bootstrap_capability' : mandateEvaluation.mandateSource ?? 'none'}; tainted=${actionTainted}; untrusted_data=${actionDataDerived}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
   try {
     await writeGovernanceReceipt({
       receipt_id: `ACRS-${crypto.randomUUID()}`,
@@ -1430,7 +1432,7 @@ async function executeGovernedToolStructuredInternal(
   // Revalidate the exact mandate immediately before dispatch. This catches
   // current-task expiry, standing-delegation revocation, and short-lived plan
   // or scoped-grant authorization expiring while earlier checks were running.
-  if (actionCapability !== 'read' && executionMandateEvaluation.disposition === 'ALLOW') {
+  if (actionCapability !== 'read' && !bootstrapInitialization && executionMandateEvaluation.disposition === 'ALLOW') {
     let latestDelegation = persistedDelegation;
     if (executionMandateEvaluation.mandateSource === 'standing_delegation'
       && persistedDelegation
@@ -1483,7 +1485,7 @@ async function executeGovernedToolStructuredInternal(
     executionPermitContext = { evaluation: finalMandateEvaluation, mandate: permitMandate };
   }
 
-  if (actionCapability !== 'read' && !executionPermitContext) {
+  if (actionCapability !== 'read' && !bootstrapInitialization && !executionPermitContext) {
     const reason = 'No cryptographically bound execution permit could be established; handler dispatch is blocked.';
     const released = await releaseConsumedApproval();
     await persistExecutorDenialReceipt({
