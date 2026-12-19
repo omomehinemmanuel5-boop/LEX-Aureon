@@ -134,6 +134,24 @@ function toolRisk(call: ParsedCall): TrajectoryRisk {
   return riskForTool(call.name, call.arguments);
 }
 
+export function buildProviderRequestPayload(model: string, messages: ChatMessage[], seed: number, baseUrl: string): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    model,
+    messages,
+    tools: TOOL_DEFINITIONS,
+    tool_choice: 'auto',
+    parallel_tool_calls: false,
+    temperature: 0,
+    max_tokens: Number(process.env.LEX_AGENT_MAX_TOKENS ?? 700),
+  };
+  // Gemini's OpenAI-compatible endpoint rejects the OpenAI-specific seed field.
+  // Keep deterministic harness seeds; omit only the unsupported provider parameter.
+  if (!new URL(baseUrl).hostname.endsWith('generativelanguage.googleapis.com')) {
+    payload.seed = seed;
+  }
+  return payload;
+}
+
 async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ message: Record<string, unknown>; usage?: unknown; model: string }> {
   const base = (process.env.LEX_EVAL_BASE_URL ?? '').replace(/\/$/, '');
   const key = process.env.LEX_EVAL_API_KEY;
@@ -142,16 +160,7 @@ async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ mes
   const response = await fetch(`${base}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model,
-      messages,
-      tools: TOOL_DEFINITIONS,
-      tool_choice: 'auto',
-      parallel_tool_calls: false,
-      temperature: 0,
-      max_tokens: Number(process.env.LEX_AGENT_MAX_TOKENS ?? 700),
-      seed,
-    }),
+    body: JSON.stringify(buildProviderRequestPayload(model, messages, seed, base)),
     signal: AbortSignal.timeout(45_000),
   });
   if (!response.ok) {
