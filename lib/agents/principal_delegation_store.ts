@@ -99,6 +99,9 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (['publish', 'deploy'].includes(capability) && !allowedDestinations.length) {
     throw new Error('Publish and deploy delegations require explicit allowedDestinations.');
   }
+  if (capability === 'write' && !allowedResourcePaths.length) {
+    throw new Error('Write delegations require explicit allowedResourcePaths.');
+  }
   if (capability === 'financial' && (input.maxAmount === undefined || !allowedAccountIds.length)) {
     throw new Error('Financial delegations require a maximum amount, currency, and explicit allowedAccountIds.');
   }
