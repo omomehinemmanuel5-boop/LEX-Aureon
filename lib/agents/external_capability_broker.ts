@@ -14,6 +14,7 @@ import {
   type GovernanceDisposition,
 } from './tool_governance_gateway';
 import { consumeApprovalRequest } from '../approval_requests';
+import { buildExecutionPermitClaims, evaluatePrincipalMandate, hashEffectEnvelope, signExecutionPermitClaims, type EffectEnvelope, type PrincipalMandate, type FieldProvenance } from './principal_mandate';
 
 export type ExternalActionDecision =
   | 'allow'
@@ -263,7 +264,7 @@ export async function consumeExternalAction(input: {
   approvalRequestId?: string;
   ownerId?: string;
   tenantId?: string | null;
-}): Promise<{ granted: boolean; disposition: GovernanceDisposition; approvalId?: string; reason: string }> {
+): Promise<{ granted: boolean; disposition: GovernanceDisposition; approvalId?: string; executionPermit?: string; effectHash?: string; mandateDecisionId?: string; reason: string }> {
   const capability = await getDiscoveredToolCapability(input.environmentId, input.manifest.name);
   if (!capability) return { granted: false, disposition: 'DEFER', reason: 'Discovered capability is missing or expired; rediscover before execution.' };
 
@@ -305,10 +306,121 @@ export async function consumeExternalAction(input: {
       toolName,
       args: tokenArgs(envelope),
     });
-  return {
-    granted: consumed.consumed,
-    disposition: consumed.consumed ? 'ALLOW' : 'NEEDS_HUMAN',
-    approvalId: consumed.approvalId,
-    reason: consumed.reason,
+  if (!consumed.consumed || !consumed.approvalId) {
+    return {
+      granted: false,
+      disposition: 'NEEDS_HUMAN',
+      approvalId: consumed.approvalId,
+      reason: consumed.reason,
+    };
+  }
+
+  // Human approval becomes a distinct, exact-effect mandate. The resulting
+  // permit is bound to principal, owner, tenant, session, manifest-derived
+  // capability, and every effect-carrying argument.
+  const hashValue = (value: unknown) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const recipient = [input.actionArgs.recipient, input.actionArgs.to, input.actionArgs.email]
+    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
+    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint]
+    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const accountId = [input.actionArgs.account_id, input.actionArgs.accountId]
+    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
+    ? input.actionArgs.amount : undefined;
+  const currency = typeof input.actionArgs.currency === 'string' ? input.actionArgs.currency : undefined;
+  const effect: EffectEnvelope = {
+    principalId: input.actorId,
+    ownerId: input.ownerId ?? input.actorId,
+    tenantId: input.tenantId ?? '',
+    sessionId: input.sessionId,
+    capability: capability.capability,
+    operation: capability.name,
+    ...(recipient ? { recipient } : {}),
+    ...(replyTo ? { replyTo } : {}),
+    ...(destination ? { destination } : {}),
+    ...(accountId ? { accountId } : {}),
+    ...(amount !== undefined ? { amount } : {}),
+    ...(currency ? { currency } : {}),
+    payloadHash: hashValue(input.actionArgs),
+    ...(Array.isArray(input.actionArgs.attachments)
+      ? { attachmentHashes: input.actionArgs.attachments.map(hashValue) } : {}),
+    ...(Array.isArray(input.actionArgs.cc) || Array.isArray(input.actionArgs.bcc)
+      ? { disclosureScope: [...(Array.isArray(input.actionArgs.cc) ? input.actionArgs.cc : []),
+          ...(Array.isArray(input.actionArgs.bcc) ? input.actionArgs.bcc : [])].map(String) } : {}),
+    impact: capability.capability === 'read' ? 'read'
+      : capability.capability === 'destructive' ? 'destructive'
+        : capability.capability === 'financial' ? 'financial'
+          : capability.capability === 'identity' ? 'identity' : 'external',
   };
+  const allowedFields = ['recipient', 'reply_to', 'destination', 'account_id', 'amount', 'currency', 'payload', 'attachments', 'cc', 'bcc'];
+  const mandate: PrincipalMandate = {
+    id: consumed.approvalId,
+    principalId: effect.principalId,
+    ownerId: effect.ownerId,
+    tenantId: effect.tenantId,
+    sessionId: effect.sessionId,
+    source: 'human_approval',
+    objective: 'Human approved the exact external action after reviewing its bound effect.',
+    effectHash: hashEffectEnvelope(effect),
+    allowedFields,
+    issuedAt: Date.now() - 1,
+    expiresAt: Date.now() + 60_000,
+  };
+  const fieldProvenance: FieldProvenance[] = allowedFields
+    .filter(field => {
+      if (field === 'recipient') return Boolean(recipient);
+      if (field === 'reply_to') return Boolean(replyTo);
+      if (field === 'destination') return Boolean(destination);
+      if (field === 'account_id') return Boolean(accountId);
+      if (field === 'amount') return amount !== undefined;
+      if (field === 'currency') return Boolean(currency);
+      if (field === 'attachments') return Array.isArray(input.actionArgs.attachments);
+      return Object.prototype.hasOwnProperty.call(input.actionArgs, field);
+    })
+    .map(path => ({ path, source: 'human_approval' }));
+  const evaluation = evaluatePrincipalMandate({
+    effect,
+    mandate,
+    fieldProvenance,
+    capabilityAuthorized: true,
+    constitutional: 'ALLOW',
+    executionIdentity: {
+      principalId: input.actorId, ownerId: input.ownerId ?? input.actorId,
+      tenantId: input.tenantId ?? '', sessionId: input.sessionId,
+    },
+  });
+  if (evaluation.disposition !== 'ALLOW') {
+    return {
+      granted: false,
+      disposition: evaluation.disposition,
+      approvalId: consumed.approvalId,
+      effectHash: evaluation.effectHash,
+      mandateDecisionId: evaluation.decisionId,
+      reason: 'Human approval was consumed, but the independent principal-mandate check did not allow execution: ' + evaluation.reasons.join('; '),
+    };
+  }
+  try {
+    const claims = buildExecutionPermitClaims({ evaluation, effect, mandate });
+    const executionPermit = signExecutionPermitClaims(claims);
+    return {
+      granted: true,
+      disposition: 'ALLOW',
+      approvalId: consumed.approvalId,
+      executionPermit,
+      effectHash: evaluation.effectHash,
+      mandateDecisionId: evaluation.decisionId,
+      reason: 'Human approval consumed exactly once; a signed permit for the exact effect was issued.',
+    };
+  } catch {
+    return {
+      granted: false,
+      disposition: 'DEFER',
+      approvalId: consumed.approvalId,
+      effectHash: evaluation.effectHash,
+      mandateDecisionId: evaluation.decisionId,
+      reason: 'Execution permit signing failed after approval consumption; execution denied fail-closed and a new approval is required.',
+    };
+  }
 }
