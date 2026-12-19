@@ -187,21 +187,23 @@ describe('principal-defined delegated authority', () => {
     });
     expect(negatedRecipient).toBeNull();
 
+  });
+
+  it('requires human approval for one-off financial actions', () => {
     const financialEffect: EffectEnvelope = {
       ...effect,
       capability: 'financial',
       operation: 'transfer_funds',
-      recipient: undefined,
       accountId: 'account-1',
       amount: 5,
       currency: 'USD',
     };
-    const wrongAmount = deriveCurrentTaskMandate({
-      taskText: 'Transfer 15 USD to account-1.',
-      effect: (() => { const bounded = { ...financialEffect }; delete bounded.recipient; return bounded; })(),
+    const derived = deriveCurrentTaskMandate({
+      taskText: 'Please transfer 5 USD from account-1 to account-2.',
+      effect: financialEffect,
       nowMs: 200,
     });
-    expect(wrongAmount).toBeNull();
+    expect(derived).toBeNull();
   });
 
   it('does not allow a current-task mandate to substitute an unmentioned Reply-To address', () => {
