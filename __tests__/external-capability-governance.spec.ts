@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   buildExecutionPermitClaims: vi.fn(() => ({ permitId: 'permit-1' })),
   signExecutionPermitClaims: vi.fn(() => 'signed-execution-permit'),
   registerExecutionPermit: vi.fn(async () => undefined),
+  hashEffectEnvelope: vi.fn(() => 'effect-hash'),
+  consumeSignedExecutionPermit: vi.fn(async () => ({ consumed: true, permitId: 'permit-1', decisionId: 'decision-1' })),
 }));
 
 vi.mock('../lib/agents/tool_capability_discovery', async (importOriginal) => {
@@ -41,13 +43,15 @@ vi.mock('../lib/agents/principal_mandate', () => ({
   buildExecutionPermitClaims: mocks.buildExecutionPermitClaims,
   signExecutionPermitClaims: mocks.signExecutionPermitClaims,
   registerExecutionPermit: mocks.registerExecutionPermit,
+  hashEffectEnvelope: mocks.hashEffectEnvelope,
+  consumeSignedExecutionPermit: mocks.consumeSignedExecutionPermit,
 }));
 
 vi.mock('../lib/agents/principal_delegation_store', () => ({
   findPrincipalDelegation: mocks.findPrincipalDelegation,
 }));
 
-import { authorizeExternalAction, consumeExternalAction, governExternalAction } from '../lib/agents/external_capability_broker';
+import { authorizeExternalAction, consumeExternalAction, consumeExternalExecutionPermit, governExternalAction } from '../lib/agents/external_capability_broker';
 import { resolveToolManifest } from '../lib/agents/tool_capability_discovery';
 
 describe('external capability governance boundary', () => {
@@ -238,6 +242,39 @@ describe('external capability governance boundary', () => {
       executionPermit: 'signed-execution-permit', effectHash: 'effect-hash',
     });
     expect(mocks.registerExecutionPermit).toHaveBeenCalledTimes(1);
+  });
+
+
+  it('consumes a signed permit only for the exact discovered external effect', async () => {
+    const manifest = {
+      name: 'edit_customer_record',
+      description: 'Update a customer record',
+      inputSchema: { type: 'object', properties: { record: { type: 'object' } } },
+    };
+    const discovered = resolveToolManifest('test-env', manifest);
+    mocks.getDiscoveredToolCapability.mockResolvedValue(discovered as never);
+
+    const result = await consumeExternalExecutionPermit({
+      environmentId: 'test-env',
+      manifest,
+      actionArgs: { record: { id: 'synthetic-only' } },
+      sessionId: 'external-permit-consume',
+      actorId: 'api_key:test',
+      ownerId: 'owner-test',
+      tenantId: 'tenant-test',
+      executionPermit: 'signed-execution-permit',
+    });
+
+    expect(mocks.consumeSignedExecutionPermit).toHaveBeenCalledWith(expect.objectContaining({
+      token: 'signed-execution-permit',
+      ownerId: 'owner-test',
+      tenantId: 'tenant-test',
+      sessionId: 'external-permit-consume',
+    }));
+    expect(result).toMatchObject({
+      granted: true, executionMayBegin: true, disposition: 'ALLOW',
+      effectHash: 'effect-hash',
+    });
   });
 
   it('refuses external execution when no tenant-bound approval request is supplied', async () => {
