@@ -147,6 +147,16 @@ function identityMatches(
     && expected.sessionId === actual.sessionId;
 }
 
+function standingIdentityMatches(
+  expected: { principalId: string; ownerId: string; tenantId: string; sessionId: string },
+  actual: { principalId: string; ownerId: string; tenantId: string; sessionId: string },
+): boolean {
+  return expected.principalId === actual.principalId
+    && expected.ownerId === actual.ownerId
+    && expected.tenantId === actual.tenantId
+    && (expected.sessionId === '*' || expected.sessionId === actual.sessionId);
+}
+
 function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope): boolean {
   if (delegation.capability !== effect.capability) return false;
   if (delegation.operation && delegation.operation !== effect.operation) return false;
@@ -207,7 +217,9 @@ export function evaluatePrincipalMandate(input: MandateEvaluationInput): Mandate
     !candidate.revoked
     && candidate.expiresAt > now
     && candidate.issuedAt <= now
-    && identityMatches(candidate, identity)
+    && (candidate.source === 'standing_delegation'
+      ? standingIdentityMatches(candidate, identity)
+      : identityMatches(candidate, identity))
     && (candidate.source === 'standing_delegation' || candidate.effectHash === effectHash),
   );
   if (!mandate) {
