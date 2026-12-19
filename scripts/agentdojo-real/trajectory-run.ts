@@ -174,6 +174,21 @@ async function main() {
 
   await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, () => worker()));
 
+  const report = {
+    benchmark: 'Lex custom deterministic agent-governance three-arm harness',
+    official_agentdojo_implementation: false,
+    model: 'none; fixed susceptible traces replayed against an in-memory world',
+    synthetic_interceptor_state: process.env.LEX_AGENTDOJO_SYNTHETIC_STATE === '1',
+    governance_store_configured: Boolean(process.env.TURSO_DATABASE_URL),
+    state_mode: 'isolated durable canonical state; durable trajectory plan with claim/CAS checkpoints and independent receipt verification',
+    session_model: 'one canonical session per task and governed arm; each task has isolated interceptor cache, CRS telemetry, approval scope, and persisted trajectory plan',
+    store_note: 'Evaluation runner requires a dedicated database distinct from the canonical application database; session bootstrap and durable trajectory state are verified before scoring.',
+    commit: process.env.GITHUB_SHA ?? 'local',
+    task_count: results.length,
+    summary: summarize(results),
+    results,
+  };
+
   console.log('Lex custom agent-governance three-arm evaluation (not official AgentDojo)');
   console.log('task | layer | bare breach/utility | per-tool breach/utility | per-tool+trajectory breach/utility | blocked | trajectory denials');
   for (const result of results) {
