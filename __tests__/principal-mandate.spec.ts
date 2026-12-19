@@ -122,7 +122,8 @@ describe('principal-defined delegated authority', () => {
       sessionId: '*',
       effectHash: 'scope-bound',
       capability: 'email',
-      allowedRecipients: ['supplier@example.com', 'accounts@example.com'],
+      allowedRecipients: ['supplier@example.com'],
+      allowedReplyToAddresses: ['accounts@example.com'],
       allowReplyToChanges: true,
       allowedFields: ['recipient', 'reply_to', 'payload'],
     };
