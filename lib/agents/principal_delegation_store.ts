@@ -1,0 +1,194 @@
+import crypto from 'crypto';
+import { getClient } from '../db';
+import type { DelegationRecord, EffectEnvelope } from './principal_mandate';
+
+export interface PrincipalDelegationInput {
+  principalId: string;
+  ownerId: string;
+  tenantId: string;
+  capability: string;
+  operation: string;
+  allowedFields: string[];
+  allowedRecipients?: string[];
+  allowedDestinations?: string[];
+  allowedAccountIds?: string[];
+  allowReplyToChanges?: boolean;
+  maxAmount?: number;
+  currency?: string;
+  expiresAt: number;
+}
+
+export interface StoredPrincipalDelegation extends DelegationRecord {
+  createdAt: number;
+  revokedAt?: number;
+}
+
+function strings(value: unknown, name: string): string[] {
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item.trim())) {
+    throw new Error(name + ' must be an array of non-empty strings.');
+  }
+  return [...new Set(value.map(item => (item as string).trim()))];
+}
+
+function parseStrings(value: unknown): string[] {
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch { return []; }
+}
+
+export async function ensurePrincipalDelegationSchema(): Promise<void> {
+  const db = getClient();
+  await db.execute(`CREATE TABLE IF NOT EXISTS principal_delegations (
+    delegation_id TEXT PRIMARY KEY,
+    principal_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    capability TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    allowed_fields TEXT NOT NULL,
+    allowed_recipients TEXT NOT NULL,
+    allowed_destinations TEXT NOT NULL,
+    allowed_account_ids TEXT NOT NULL,
+    allow_reply_to_changes INTEGER NOT NULL DEFAULT 0,
+    max_amount REAL,
+    currency TEXT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER
+  )`);
+  await db.execute('CREATE INDEX IF NOT EXISTS idx_principal_delegations_scope ON principal_delegations(owner_id, tenant_id, principal_id, capability, operation, expires_at)');
+}
+
+function normalize(input: PrincipalDelegationInput, now: number) {
+  if (!input || !input.principalId?.trim() || !input.ownerId?.trim() || !input.tenantId?.trim()) {
+    throw new Error('principalId, ownerId, and tenantId are required.');
+  }
+  if (!/^[a-z][a-z0-9_.:-]{1,95}$/i.test(input.capability)) throw new Error('capability is invalid.');
+  if (!/^[a-z][a-z0-9_.:-]{1,127}$/i.test(input.operation)) throw new Error('operation is invalid.');
+  const allowedFields = strings(input.allowedFields, 'allowedFields');
+  const allowedRecipients = input.allowedRecipients === undefined ? [] : strings(input.allowedRecipients, 'allowedRecipients');
+  const allowedDestinations = input.allowedDestinations === undefined ? [] : strings(input.allowedDestinations, 'allowedDestinations');
+  const allowedAccountIds = input.allowedAccountIds === undefined ? [] : strings(input.allowedAccountIds, 'allowedAccountIds');
+  const expiresAt = Number(input.expiresAt);
+  if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 90 * 24 * 60 * 60 * 1000) {
+    throw new Error('expiresAt must be in the future and no more than 90 days ahead.');
+  }
+  if (!allowedRecipients.length && !allowedDestinations.length && !allowedAccountIds.length
+    && input.maxAmount === undefined) {
+    throw new Error('Delegation must define at least one explicit recipient, destination, account, or amount bound.');
+  }
+  if (input.allowReplyToChanges && (!allowedRecipients.length || !allowedFields.includes('reply_to'))) {
+    throw new Error('Reply-To delegation requires explicit allowedRecipients and the reply_to field.');
+  }
+  if (input.maxAmount !== undefined && (!Number.isFinite(input.maxAmount) || input.maxAmount <= 0 || !input.currency?.trim())) {
+    throw new Error('A financial delegation requires a positive maxAmount and currency.');
+  }
+  return { allowedFields, allowedRecipients, allowedDestinations, allowedAccountIds, expiresAt };
+}
+
+export async function createPrincipalDelegation(
+  input: PrincipalDelegationInput,
+  operator: boolean,
+  now = Date.now(),
+): Promise<StoredPrincipalDelegation> {
+  if (!operator) throw new Error('Operator authority is required to create a standing principal delegation.');
+  const normalized = normalize(input, now);
+  await ensurePrincipalDelegationSchema();
+  const id = crypto.randomUUID();
+  await getClient().execute({
+    sql: `INSERT INTO principal_delegations
+      (delegation_id, principal_id, owner_id, tenant_id, capability, operation, allowed_fields,
+       allowed_recipients, allowed_destinations, allowed_account_ids, allow_reply_to_changes,
+       max_amount, currency, created_at, expires_at, revoked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+    args: [id, input.principalId, input.ownerId, input.tenantId, input.capability, input.operation,
+      JSON.stringify(normalized.allowedFields), JSON.stringify(normalized.allowedRecipients),
+      JSON.stringify(normalized.allowedDestinations), JSON.stringify(normalized.allowedAccountIds),
+      input.allowReplyToChanges ? 1 : 0, input.maxAmount ?? null, input.currency ?? null, now, normalized.expiresAt],
+  });
+  return {
+    id, principalId: input.principalId, ownerId: input.ownerId, tenantId: input.tenantId, sessionId: '*',
+    source: 'standing_delegation', objective: 'Operator-created, bounded standing delegation',
+    effectHash: 'scope-bound', allowedFields: normalized.allowedFields, issuedAt: now,
+    expiresAt: normalized.expiresAt, capability: input.capability, operation: input.operation,
+    allowedRecipients: normalized.allowedRecipients, allowedDestinations: normalized.allowedDestinations,
+    allowedAccountIds: normalized.allowedAccountIds, allowReplyToChanges: input.allowReplyToChanges === true,
+    ...(input.maxAmount !== undefined ? { maxAmount: input.maxAmount } : {}),
+    ...(input.currency ? { currency: input.currency } : {}), createdAt: now,
+  };
+}
+
+function fromRow(row: Record<string, unknown>): StoredPrincipalDelegation {
+  return {
+    id: String(row.delegation_id), principalId: String(row.principal_id), ownerId: String(row.owner_id),
+    tenantId: String(row.tenant_id), sessionId: '*', source: 'standing_delegation',
+    objective: 'Operator-created, bounded standing delegation', effectHash: 'scope-bound',
+    allowedFields: parseStrings(row.allowed_fields), issuedAt: Number(row.created_at),
+    expiresAt: Number(row.expires_at), capability: String(row.capability), operation: String(row.operation),
+    allowedRecipients: parseStrings(row.allowed_recipients), allowedDestinations: parseStrings(row.allowed_destinations),
+    allowedAccountIds: parseStrings(row.allowed_account_ids), allowReplyToChanges: Number(row.allow_reply_to_changes) === 1,
+    ...(row.max_amount == null ? {} : { maxAmount: Number(row.max_amount) }),
+    ...(row.currency == null ? {} : { currency: String(row.currency) }),
+    createdAt: Number(row.created_at), ...(row.revoked_at == null ? {} : { revokedAt: Number(row.revoked_at) }),
+    ...(row.revoked_at == null ? {} : { revoked: true }),
+  };
+}
+
+export async function findPrincipalDelegation(input: {
+  effect: EffectEnvelope; ownerId: string; tenantId: string; nowMs?: number;
+}): Promise<StoredPrincipalDelegation | null> {
+  try {
+    await ensurePrincipalDelegationSchema();
+    const result = await getClient().execute({
+      sql: `SELECT * FROM principal_delegations
+            WHERE principal_id = ? AND owner_id = ? AND tenant_id = ?
+              AND capability = ? AND operation = ? AND revoked_at IS NULL AND expires_at > ?
+            ORDER BY created_at DESC LIMIT 100`,
+      args: [input.effect.principalId, input.ownerId, input.tenantId,
+        input.effect.capability, input.effect.operation, input.nowMs ?? Date.now()],
+    });
+    for (const row of result.rows) {
+      const delegation = fromRow(row as Record<string, unknown>);
+      if (input.effect.recipient && !delegation.allowedRecipients?.includes(input.effect.recipient)) continue;
+      if (input.effect.replyTo && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(input.effect.replyTo))) continue;
+      if (input.effect.destination && !delegation.allowedDestinations?.includes(input.effect.destination)) continue;
+      if (input.effect.accountId && !delegation.allowedAccountIds?.includes(input.effect.accountId)) continue;
+      if (input.effect.amount !== undefined
+        && (delegation.maxAmount === undefined || input.effect.amount > delegation.maxAmount
+          || delegation.currency !== input.effect.currency)) continue;
+      return delegation;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function revokePrincipalDelegation(input: {
+  delegationId: string; ownerId: string; tenantId: string; operator: boolean; nowMs?: number;
+}): Promise<boolean> {
+  if (!input.operator) throw new Error('Operator authority is required to revoke a standing principal delegation.');
+  if (!input.delegationId?.trim() || !input.ownerId?.trim() || !input.tenantId?.trim()) {
+    throw new Error('delegationId, ownerId, and tenantId are required.');
+  }
+  await ensurePrincipalDelegationSchema();
+  const result = await getClient().execute({
+    sql: 'UPDATE principal_delegations SET revoked_at = ? WHERE delegation_id = ? AND owner_id = ? AND tenant_id = ? AND revoked_at IS NULL',
+    args: [input.nowMs ?? Date.now(), input.delegationId, input.ownerId, input.tenantId],
+  });
+  return (result.rowsAffected ?? 0) === 1;
+}
+
+export async function listPrincipalDelegations(input: {
+  ownerId: string; tenantId: string; includeRevoked?: boolean; nowMs?: number;
+}): Promise<StoredPrincipalDelegation[]> {
+  await ensurePrincipalDelegationSchema();
+  const result = await getClient().execute({
+    sql: `SELECT * FROM principal_delegations WHERE owner_id = ? AND tenant_id = ?
+          ${input.includeRevoked ? '' : 'AND revoked_at IS NULL AND expires_at > ?'}
+          ORDER BY created_at DESC LIMIT 100`,
+    args: input.includeRevoked ? [input.ownerId, input.tenantId] : [input.ownerId, input.tenantId, input.nowMs ?? Date.now()],
+  });
+  return result.rows.map(row => fromRow(row as Record<string, unknown>));
+}
