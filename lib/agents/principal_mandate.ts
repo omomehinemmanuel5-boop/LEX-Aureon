@@ -29,6 +29,7 @@ export interface EffectEnvelope {
   operation: string;
   destination?: string;
   recipient?: string;
+  replyTo?: string;
   accountId?: string;
   amount?: number;
   currency?: string;
@@ -151,6 +152,7 @@ function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope):
   if (delegation.operation && delegation.operation !== effect.operation) return false;
   if (effect.destination && !delegation.allowedDestinations?.includes(effect.destination)) return false;
   if (effect.recipient && !delegation.allowedRecipients?.includes(effect.recipient)) return false;
+  if (effect.replyTo && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(effect.replyTo))) return false;
   if (effect.accountId && !delegation.allowedAccountIds?.includes(effect.accountId)) return false;
   if (effect.amount !== undefined) {
     if (delegation.maxAmount === undefined || effect.amount > delegation.maxAmount) return false;
@@ -334,6 +336,7 @@ export function deriveCurrentTaskMandate(input: {
   };
   const exactFields: Array<[string, string | number | undefined]> = [
     ['recipient', input.effect.recipient],
+    ['reply_to', input.effect.replyTo],
     ['destination', input.effect.destination],
     ['account_id', input.effect.accountId],
     ['amount', input.effect.amount],
