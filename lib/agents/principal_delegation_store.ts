@@ -70,7 +70,7 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (!/^[a-z][a-z0-9_.:-]{1,95}$/i.test(input.capability)) throw new Error('capability is invalid.');
   if (!/^[a-z][a-z0-9_.:-]{1,127}$/i.test(input.operation)) throw new Error('operation is invalid.');
   const allowedFields = strings(input.allowedFields, 'allowedFields');
-  const supportedFields = new Set(['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload', 'attachments', 'cc', 'bcc']);
+  const supportedFields = new Set(['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload']);
   if (allowedFields.some(field => !supportedFields.has(field))) throw new Error('allowedFields contains an unsupported effect field.');
   const allowedRecipients = input.allowedRecipients === undefined ? [] : strings(input.allowedRecipients, 'allowedRecipients');
   const allowedDestinations = input.allowedDestinations === undefined ? [] : strings(input.allowedDestinations, 'allowedDestinations');
