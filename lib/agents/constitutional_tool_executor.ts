@@ -1450,7 +1450,14 @@ async function executeGovernedToolStructuredInternal(
       delegation: finalDelegation,
       fieldProvenance: executionFieldProvenance,
       capabilityAuthorized: true,
-      constitutional: humanApproval && actionRatificationId ? 'ALLOW' : constitutionalMandateGate,
+      // A consumed tenant-bound exact-action approval is also the human
+      // ratification for CRS taint/floor escalation. It never overrides a
+      // structural DENY or dependency DEFER; legacy signed tokens still need
+      // the separately bound action-ratification record.
+      constitutional: humanApproval
+        && actionCRSDecision.outcome === 'NEEDS_HUMAN'
+        && (Boolean(consumedApprovalRequestId) || Boolean(actionRatificationId))
+        ? 'ALLOW' : constitutionalMandateGate,
       executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
     });
     const permitMandate = [finalMandate, finalDelegation].find(candidate =>
