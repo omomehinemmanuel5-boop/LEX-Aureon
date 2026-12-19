@@ -725,7 +725,7 @@ async function handlePost(req: Request) {
       }
       const revoked = await revokePrincipalDelegation({
         delegationId: String(args.delegation_id ?? ''),
-        ownerId, tenantId: tenantId ?? '', operator: true,
+        ownerId, tenantId: tenantId ?? '', humanApproved: true,
       });
       await persistNonStateMovingMcpReceipt({
         sessionId, actorId, toolName, args: approvalArgs,
