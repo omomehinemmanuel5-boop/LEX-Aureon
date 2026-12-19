@@ -375,6 +375,11 @@ export function deriveCurrentTaskMandate(input: {
     ['currency', input.effect.currency],
   ];
   for (const [, value] of exactFields) if (!includesLiteral(value)) return null;
+  if (input.effect.capability === 'email' && !input.effect.recipient) return null;
+  if (input.effect.capability === 'messaging' && !input.effect.recipient) return null;
+  if (input.effect.capability === 'publish' && !input.effect.destination) return null;
+  if (input.effect.capability === 'financial' && input.effect.amount === undefined) return null;
+  if (input.effect.capability === 'deploy' && !input.effect.destination) return null;
 
   const allowedFields = exactFields
     .filter(([, value]) => value !== undefined)
