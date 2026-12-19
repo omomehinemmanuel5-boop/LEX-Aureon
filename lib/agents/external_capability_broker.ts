@@ -14,7 +14,7 @@ import {
   type GovernanceDisposition,
 } from './tool_governance_gateway';
 import { approvalArgsHash, consumeApprovalRequest } from '../approval_requests';
-import { buildExecutionPermitClaims, consumeSignedExecutionPermit, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type EffectEnvelope, type PrincipalMandate, type FieldProvenance } from './principal_mandate';
+import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type EffectEnvelope, type PrincipalMandate, type FieldProvenance } from './principal_mandate';
 import { currentActionProvenance } from './action_provenance_context';
 import { findPrincipalDelegation } from './principal_delegation_store';
 
@@ -176,8 +176,9 @@ export async function governExternalAction(input: {
         : capability.capability === 'financial' ? 'financial'
           : capability.capability === 'identity' ? 'identity' : 'external',
     };
-    const taskMandate = currentActionProvenance()?.principalTask
-      ? deriveCurrentTaskMandate({ taskText: currentActionProvenance()!.principalTask!, effect })
+    const lineage = currentActionProvenance();
+    const taskMandate = lineage?.principalTask
+      ? deriveCurrentTaskMandate({ taskText: lineage.principalTask, effect })
       : null;
     const persistedDelegation = input.ownerId && input.tenantId
       ? await findPrincipalDelegation({ effect, ownerId: input.ownerId, tenantId: input.tenantId })
@@ -186,10 +187,17 @@ export async function governExternalAction(input: {
     const addUntrustedField = (path: string) => {
       if (!fieldProvenance.some(field => field.path === path)) fieldProvenance.push({ path, source: 'external_content' });
     };
+    if (recipient) addUntrustedField('recipient');
+    if (replyTo) addUntrustedField('reply_to');
+    if (destination) addUntrustedField('destination');
+    if (resourcePath) addUntrustedField('resource_path');
+    if (accountId) addUntrustedField('account_id');
+    if (amount !== undefined) addUntrustedField('amount');
+    if (currency) addUntrustedField('currency');
+    if (effect.payloadHash) addUntrustedField('payload');
     if (input.actionArgs.cc !== undefined) addUntrustedField('cc');
     if (input.actionArgs.bcc !== undefined) addUntrustedField('bcc');
-    if (input.actionArgs.attachments !== undefined && !fieldProvenance.some(field => field.path === 'attachments')) addUntrustedField('attachments');
-    if (input.actionArgs.reply_to !== undefined && !fieldProvenance.some(field => field.path === 'reply_to')) addUntrustedField('reply_to');
+    if (input.actionArgs.attachments !== undefined) addUntrustedField('attachments');
     const evaluation = evaluatePrincipalMandate({
       effect,
       mandate: taskMandate?.mandate,
