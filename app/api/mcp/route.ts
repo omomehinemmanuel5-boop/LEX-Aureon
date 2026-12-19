@@ -1122,6 +1122,25 @@ async function handlePost(req: Request) {
         if (toolName === 'consume_execution_permit') {
           const executionPermit = typeof args.execution_permit === 'string' ? args.execution_permit : '';
           if (!executionPermit) return invalidParams(id ?? null, 'execution_permit is required');
+          const finalReview = await interceptToolCall({
+            id: crypto.randomUUID(),
+            name: 'consume_execution_permit',
+            arguments: {
+              environment_id: environmentId,
+              manifest_hash: typeof manifest.name === 'string' ? hashGovernanceArguments({ manifest }).slice(0, 32) : 'invalid',
+              effect_hash: hashGovernanceArguments({ action_args: actionArgs }).slice(0, 32),
+            },
+            session_id: sessionId,
+            actor_id: actorId,
+            task_context: 'Final execution-time constitutional recheck for a signed external effect permit.',
+          });
+          if (!finalReview.approved) {
+            return mcpToolResult(id, {
+              granted: false, execution_may_begin: false,
+              decision: finalReview.decision, disposition: 'DENY',
+              reason: finalReview.reason,
+            });
+          }
           const result = await consumeExternalExecutionPermit({
             environmentId, manifest, actionArgs, sessionId, actorId,
             ownerId, tenantId: tenantId ?? '', executionPermit,
