@@ -29,10 +29,6 @@ export interface ExternalActionEnvelope {
   actionArgs: Record<string, unknown>;
 }
 
-function stableToolName(environmentId: string, toolName: string): string {
-  return `external:${environmentId}:${toolName}`;
-}
-
 function actionEnvelope(input: {
   environmentId: string;
   capability: ResolvedToolCapability;
@@ -96,7 +92,6 @@ export async function governExternalAction(input: {
   receiptId?: string;
   approvalRequired: boolean;
   disposition: GovernanceDisposition;
-  approvalToken?: string;
   executionPermit?: string;
   effectHash?: string;
   mandateDecisionId?: string;
@@ -108,7 +103,6 @@ export async function governExternalAction(input: {
     capability,
     actionArgs: input.actionArgs,
   });
-  const toolName = stableToolName(input.environmentId, capability.name);
   const review = await interceptToolCall({
     id: crypto.randomUUID(),
     name: 'govern_external_action',
@@ -267,28 +261,6 @@ export async function governExternalAction(input: {
     };
   }
 
-  const approvalId = crypto.randomUUID();
-  let permit: string;
-  try {
-    permit = createGovernanceApprovalToken({
-      actorId: input.actorId,
-      sessionId: input.sessionId,
-      toolName,
-      args: tokenArgs(envelope),
-      approvalId,
-    });
-  } catch {
-    return {
-      approved: false,
-      decision: 'deny',
-      disposition: 'DEFER',
-      risk: 'read',
-      capability,
-      receiptId: review.receipt_id,
-      approvalRequired: false,
-      reason: 'Lex approval signing is unavailable; the external action is denied fail-closed.',
-    };
-  }
   return {
     approved: true,
     decision: 'allow',
@@ -297,8 +269,7 @@ export async function governExternalAction(input: {
     capability,
     receiptId: review.receipt_id,
     approvalRequired: false,
-    approvalToken: permit,
-    reason: 'Discovered read-only capability passed Lex governance and received a single-use execution permit.',
+    reason: 'The registered read-only capability passed the constitutional review. No external write or side-effect permit was issued.',
   };
 }
 
