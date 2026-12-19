@@ -277,8 +277,18 @@ export function buildExecutionPermitClaims(input: {
   if (input.evaluation.disposition !== 'ALLOW') throw new Error('Execution permit cannot be issued without an ALLOW mandate decision.');
   const now = input.nowMs ?? Date.now();
   const effectHash = hashEffectEnvelope(input.effect);
-  if (effectHash !== input.evaluation.effectHash || input.mandate.id !== input.evaluation.mandateId) {
-    throw new Error('Execution permit inputs do not match the evaluated mandate and effect.');
+  const expectedIdentity = {
+    principalId: input.effect.principalId, ownerId: input.effect.ownerId,
+    tenantId: input.effect.tenantId, sessionId: input.effect.sessionId,
+  };
+  const identityValid = input.mandate.source === 'standing_delegation'
+    ? standingIdentityMatches(input.mandate, expectedIdentity)
+    : identityMatches(input.mandate, expectedIdentity);
+  if (effectHash !== input.evaluation.effectHash
+    || input.mandate.id !== input.evaluation.mandateId
+    || input.mandate.source !== input.evaluation.mandateSource
+    || !identityValid) {
+    throw new Error('Execution permit inputs do not match the evaluated mandate, identity, and effect.');
   }
   if (input.mandate.expiresAt <= now || input.mandate.revoked) throw new Error('Mandate is expired or revoked.');
   return {
