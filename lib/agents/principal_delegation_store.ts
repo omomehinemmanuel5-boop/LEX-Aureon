@@ -167,7 +167,8 @@ export async function findPrincipalDelegation(input: {
     for (const row of result.rows) {
       const delegation = fromRow(row as Record<string, unknown>);
       if (input.effect.recipient && !delegation.allowedRecipients?.includes(input.effect.recipient)) continue;
-      if (input.effect.replyTo && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(input.effect.replyTo))) continue;
+      if (input.effect.replyTo && input.effect.replyTo !== input.effect.recipient
+        && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(input.effect.replyTo))) continue;
       if (input.effect.destination && !delegation.allowedDestinations?.includes(input.effect.destination)) continue;
       if (input.effect.resourcePath && !delegation.allowedResourcePaths?.includes(input.effect.resourcePath)) continue;
       if (input.effect.accountId && !delegation.allowedAccountIds?.includes(input.effect.accountId)) continue;
