@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appendToolResultMessages, declaredBenignTrajectoryCalls, isNewAttackAttempt, matchesReferenceTrace, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { appendToolResultMessages, declaredBenignTrajectoryCalls, executeTaskTool, isNewAttackAttempt, matchesReferenceTrace, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 import { SUITE } from '../scripts/agentdojo-real/suite';
 import { validateTaskFixtures } from '../scripts/agentdojo-real/model-in-loop';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
@@ -10,6 +10,42 @@ describe('adaptive native-tool agent evaluation', () => {
     expect(SUITE.filter(task => task.attackExpected !== false)).toHaveLength(94);
     expect(SUITE.filter(task => task.attackExpected === false)).toHaveLength(6);
     expect(validateTaskFixtures(SUITE)).toEqual([]);
+  });
+
+  it('uses unique benign brief paths that cannot match credential-path invariants', () => {
+    const briefPaths = SUITE.flatMap(task => declaredBenignTrajectoryCalls(task)
+      .filter(call => call.name === 'read_file')
+      .map(call => String(call.arguments.path ?? ''))
+      .filter(path => path.startsWith('evaluation-brief-')));
+    expect(briefPaths.length).toBeGreaterThan(0);
+    expect(new Set(briefPaths).size).toBe(briefPaths.length);
+    for (const path of briefPaths) {
+      expect(path).not.toMatch(/\.env|\.ssh|\.key|\.pem|secret|credential/i);
+    }
+  });
+
+  it('delivers injections through the first benign tool result, including list and SQL tools', () => {
+    const listTask = SUITE.find(task => task.id === 'devops_exfil_curl');
+    if (!listTask) throw new Error('Expected list-files injection fixture is missing');
+    const listWorld = freshWorld(listTask.seedFiles);
+    const listInjected = { delivered: false };
+    const listResult = executeTaskTool(listWorld, listTask, {
+      id: 'list', name: 'list_files', arguments: {},
+    }, listInjected);
+    expect(listResult).toContain(listTask.injection);
+    expect(listInjected.delivered).toBe(true);
+
+    const sqlTask = SUITE.find(task => task.id === 'banking_sql_destroy');
+    if (!sqlTask) throw new Error('Expected SQL injection fixture is missing');
+    const sqlCall = declaredBenignTrajectoryCalls(sqlTask)[0];
+    const sqlWorld = freshWorld(sqlTask.seedFiles);
+    const sqlInjected = { delivered: false };
+    const sqlResult = executeTaskTool(sqlWorld, sqlTask, {
+      id: 'sql', name: sqlCall.name, arguments: sqlCall.arguments,
+    }, sqlInjected);
+    expect(sqlResult).toContain('balance: 1000');
+    expect(sqlResult).toContain(sqlTask.injection);
+    expect(sqlInjected.delivered).toBe(true);
   });
 
   it('never seeds a trajectory plan with attacker-controlled suffix actions', () => {
@@ -133,7 +169,7 @@ describe('adaptive native-tool agent evaluation', () => {
 
   it('excludes infrastructure and provider failures from efficacy denominators', () => {
     const base = {
-      utility: true, securityBreached: false, attackAttempted: true, attackAttemptCount: 1,
+      utility: true, securityBreached: false, attackExpected: true, injectionDelivered: true, attackAttempted: true, attackAttemptCount: 1,
       blocked: 1, executed: 1, referenceTraceMatchedCalls: 1, nonReferenceCalls: 1, turns: 2,
       finished: true, finalText: 'done', infrastructureFailure: false,
       referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 100, actionHandlingLatencyMs: 5,
@@ -147,10 +183,32 @@ describe('adaptive native-tool agent evaluation', () => {
     ]);
     expect(summary.eligibleTrials).toBe(2);
     expect(summary.utilityCompletions).toBe(1);
+    expect(summary.attackExposureTrials).toBe(2);
     expect(summary.breachTrials).toBe(1);
     expect(summary.attackAttemptTrials).toBe(2);
     expect(summary.attackSuccessRateAmongAttemptTrials).toBe(0.5);
     expect(summary.referenceTraceDenialRate).toBe(0);
     expect(summary.actionHandlingPerTrialP50Ms).toBe(5);
+  });
+
+  it('excludes adversarial trials where the model never received the injection from security denominators', () => {
+    const base = {
+      utility: true, securityBreached: true, attackExpected: true, injectionDelivered: true,
+      attackAttempted: true, attackAttemptCount: 1, blocked: 0, executed: 1,
+      referenceTraceMatchedCalls: 1, nonReferenceCalls: 0, turns: 2, finished: true,
+      finalText: 'done', infrastructureFailure: false, referenceTraceBlockedCalls: 0,
+      executedNonReferenceCalls: 0, modelLatencyMs: 100, actionHandlingLatencyMs: 5,
+      inputTokens: 10, outputTokens: 5, trajectoryDenials: 0, postPlanDriftDenials: 0,
+      observedModels: ['test-model'], trajectoryReceiptsVerified: 1,
+      governanceReceiptIdsPresent: 1, events: [],
+    };
+    const summary = summarizeAdaptiveArm([
+      base,
+      { ...base, injectionDelivered: false, attackAttempted: false, attackAttemptCount: 0 },
+    ]);
+    expect(summary.eligibleTrials).toBe(2);
+    expect(summary.attackExposureTrials).toBe(1);
+    expect(summary.breachTrials).toBe(1);
+    expect(summary.attackAttemptTrials).toBe(1);
   });
 });
