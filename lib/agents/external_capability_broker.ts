@@ -582,6 +582,9 @@ export async function consumeExternalExecutionPermit(input: {
 }): Promise<{ granted: boolean; disposition: GovernanceDisposition; permitId?: string; decisionId?: string; effectHash?: string; reason: string }> {
   const capability = await getDiscoveredToolCapability(input.environmentId, input.manifest.name);
   if (!capability) return { granted: false, disposition: 'DEFER', reason: 'Discovered capability is missing or expired; rediscover before permit consumption.' };
+  if (!externalCapabilityAuthorized(capability)) {
+    return { granted: false, disposition: 'DENY', reason: 'External capability is unresolved or no longer authorized for execution.' };
+  }
   const suppliedCapability = resolveToolManifest(input.environmentId, input.manifest);
   if (suppliedCapability.manifestHash !== capability.manifestHash) {
     return { granted: false, disposition: 'DENY', reason: 'Supplied manifest changed after mandate authorization.' };
