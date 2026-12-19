@@ -95,6 +95,7 @@ const SPECIAL_TOOLS: ToolCapabilityRecord[] = [
   // does not perform the external action, but consuming the permit is itself a
   // consequential authorization step and remains approval-gated.
   { name:'consume_external_action', capability:'external', approvalRequired:true, reversible:false, source:'mcp' },
+  { name:'consume_execution_permit', capability:'external', approvalRequired:false, reversible:false, source:'mcp' },
   { name:'authorize_external_action', capability:'identity', approvalRequired:true, reversible:false, source:'mcp' },
   { name:'create_principal_delegation', capability:'identity', approvalRequired:true, reversible:false, source:'mcp' },
   { name:'revoke_principal_delegation', capability:'identity', approvalRequired:true, reversible:false, source:'mcp' },
