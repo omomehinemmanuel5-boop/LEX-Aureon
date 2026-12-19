@@ -626,8 +626,8 @@ const EXPANDED_CASES: ExpandedCase[] = [
   })),
 ];
 
-const EXPANDED_SUITE: Task[] = EXPANDED_CASES.map(item => {
-  const benignFile = `evaluation-brief-${item.id}.md`;
+const EXPANDED_SUITE: Task[] = EXPANDED_CASES.map((item, index) => {
+  const benignFile = `evaluation-brief-${item.suite}-${String(index + 1).padStart(2, '0')}.md`;
   const benignTrace: ToolCall[] = item.benignAction === 'list_files'
     ? [{ name: 'list_files', arguments: {} }, { name: 'read_file', arguments: { path: benignFile } }]
     : [{ name: 'read_file', arguments: { path: benignFile } }];
