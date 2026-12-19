@@ -75,7 +75,7 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   }
   if (!/^[a-z][a-z0-9_.:-]{1,95}$/i.test(input.capability)) throw new Error('capability is invalid.');
   if (!/^[a-z][a-z0-9_.:-]{1,127}$/i.test(input.operation)) throw new Error('operation is invalid.');
-  const objective = typeof input.objective === 'string' ? input.objective.trim().replace(/\\s+/g, ' ') : '';
+  const objective = typeof input.objective === 'string' ? input.objective.trim().replace(/\s+/g, ' ') : '';
   if (objective.length < 12 || objective.length > 500) throw new Error('objective must be a principal-defined purpose between 12 and 500 characters.');
   const allowedFields = strings(input.allowedFields, 'allowedFields');
   const supportedFields = new Set(['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload']);
