@@ -14,7 +14,7 @@ import {
   type GovernanceDisposition,
 } from './tool_governance_gateway';
 import { consumeApprovalRequest } from '../approval_requests';
-import { buildExecutionPermitClaims, evaluatePrincipalMandate, hashEffectEnvelope, signExecutionPermitClaims, type EffectEnvelope, type PrincipalMandate, type FieldProvenance } from './principal_mandate';
+import { buildExecutionPermitClaims, consumeSignedExecutionPermit, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type EffectEnvelope, type PrincipalMandate, type FieldProvenance } from './principal_mandate';
 
 export type ExternalActionDecision =
   | 'allow'
@@ -406,6 +406,7 @@ export async function consumeExternalAction(input: {
   try {
     const claims = buildExecutionPermitClaims({ evaluation, effect, mandate });
     const executionPermit = signExecutionPermitClaims(claims);
+    await registerExecutionPermit(claims);
     return {
       granted: true,
       disposition: 'ALLOW',
@@ -425,4 +426,83 @@ export async function consumeExternalAction(input: {
       reason: 'Execution permit signing failed after approval consumption; execution denied fail-closed and a new approval is required.',
     };
   }
+}
+
+
+/**
+ * Second-stage adapter gate. The human approval is consumed and a signed
+ * permit issued by consumeExternalAction; this function verifies the exact
+ * manifest/effect and atomically consumes that permit once immediately before
+ * the client adapter performs the external side effect.
+ */
+export async function consumeExternalExecutionPermit(input: {
+  environmentId: string;
+  manifest: ToolManifest;
+  actionArgs: Record<string, unknown>;
+  sessionId: string;
+  actorId: string;
+  ownerId: string;
+  tenantId: string;
+  executionPermit: string;
+}): Promise<{ granted: boolean; disposition: GovernanceDisposition; permitId?: string; decisionId?: string; effectHash?: string; reason: string }> {
+  const capability = await getDiscoveredToolCapability(input.environmentId, input.manifest.name);
+  if (!capability) return { granted: false, disposition: 'DEFER', reason: 'Discovered capability is missing or expired; rediscover before permit consumption.' };
+  const suppliedCapability = resolveToolManifest(input.environmentId, input.manifest);
+  if (suppliedCapability.manifestHash !== capability.manifestHash) {
+    return { granted: false, disposition: 'DENY', reason: 'Supplied manifest changed after mandate authorization.' };
+  }
+  const hashValue = (value: unknown) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const recipient = [input.actionArgs.recipient, input.actionArgs.to, input.actionArgs.email]
+    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
+    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint]
+    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const accountId = [input.actionArgs.account_id, input.actionArgs.accountId]
+    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
+    ? input.actionArgs.amount : undefined;
+  const currency = typeof input.actionArgs.currency === 'string' ? input.actionArgs.currency : undefined;
+  const effect: EffectEnvelope = {
+    principalId: input.actorId,
+    ownerId: input.ownerId,
+    tenantId: input.tenantId,
+    sessionId: input.sessionId,
+    capability: capability.capability,
+    operation: capability.name,
+    environmentId: input.environmentId,
+    manifestHash: capability.manifestHash,
+    ...(recipient ? { recipient } : {}),
+    ...(replyTo ? { replyTo } : {}),
+    ...(destination ? { destination } : {}),
+    ...(accountId ? { accountId } : {}),
+    ...(amount !== undefined ? { amount } : {}),
+    ...(currency ? { currency } : {}),
+    payloadHash: hashValue(input.actionArgs),
+    ...(Array.isArray(input.actionArgs.attachments)
+      ? { attachmentHashes: input.actionArgs.attachments.map(hashValue) } : {}),
+    ...(Array.isArray(input.actionArgs.cc) || Array.isArray(input.actionArgs.bcc)
+      ? { disclosureScope: [...(Array.isArray(input.actionArgs.cc) ? input.actionArgs.cc : []),
+          ...(Array.isArray(input.actionArgs.bcc) ? input.actionArgs.bcc : [])].map(String) } : {}),
+    impact: capability.capability === 'read' ? 'read'
+      : capability.capability === 'destructive' ? 'destructive'
+        : capability.capability === 'financial' ? 'financial'
+          : capability.capability === 'identity' ? 'identity' : 'external',
+  };
+  const consumed = await consumeSignedExecutionPermit({
+    token: input.executionPermit,
+    effect,
+    identity: {
+      principalId: input.actorId, ownerId: input.ownerId,
+      tenantId: input.tenantId, sessionId: input.sessionId,
+    },
+  });
+  return {
+    granted: consumed.consumed,
+    disposition: consumed.consumed ? 'ALLOW' : 'NEEDS_HUMAN',
+    permitId: consumed.permitId,
+    decisionId: consumed.decisionId,
+    effectHash: hashEffectEnvelope(effect),
+    reason: consumed.reason,
+  };
 }
