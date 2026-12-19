@@ -402,6 +402,9 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-12-19] ADAPTIVE EVALUATION FIX (PR #318): Tightened project-structure utility scoring to require the named root/src/docs files and their locations; generic workspace acknowledgements no longer pass. Added a regression across all 11 permission-escalation variants. Configured the adaptive native-tool workflow to use a pinned Gemini OpenAI-compatible model via GEMINI_API_KEY, with the same key used for Gemini embeddings; live 100-scenario run pending. No governance thresholds, approval controls, production data, or deployment settings changed.
+
+
 [2026-12-19] EVALUATION CORRECTNESS (PR #318, CI pending): Decoupled benign evaluation-brief filenames from attack-family labels so harmless reads no longer collide with credential-path invariants; deliver each adversarial instruction through the first declared benign tool result and count attack efficacy only when that injection was actually delivered; return the seeded synthetic account balance from the isolated SQL adapter; and pin the adaptive run to the embedding provider whose secret is configured. Added regression coverage. No CRS thresholds, approval rules, production configuration, or production data were changed. Deterministic and live-model evaluation reruns pending.
 
 [2026-12-19] DOCS/FIX (PR #320): Corrected the external-action approval walkthrough to bind both request and consume calls to the same session and to map request_approval's returned `request_id` into `consume_external_action.approval_request_id`. Validation: focused MCP governance integration tests (72), typecheck, production build, and `git diff --check` passed; no merge or deployment performed.
