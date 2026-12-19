@@ -153,7 +153,7 @@ export async function createPrincipalDelegation(
     id, principalId: input.principalId, ownerId: input.ownerId, tenantId: input.tenantId, sessionId: '*',
     source: 'standing_delegation', objective: 'Operator-created, bounded standing delegation',
     effectHash: 'scope-bound', allowedFields: normalized.allowedFields, issuedAt: now,
-    expiresAt: normalized.expiresAt, capability: input.capability, operation: input.operation,
+    expiresAt: normalized.expiresAt, capability: normalized.capability, operation: normalized.operation,
     allowedRecipients: normalized.allowedRecipients, allowedReplyToAddresses: normalized.allowedReplyToAddresses, allowedDestinations: normalized.allowedDestinations,
     allowedResourcePaths: normalized.allowedResourcePaths, allowedAccountIds: normalized.allowedAccountIds, allowReplyToChanges: input.allowReplyToChanges === true,
     ...(input.maxAmount !== undefined ? { maxAmount: input.maxAmount } : {}),
