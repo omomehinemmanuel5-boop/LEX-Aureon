@@ -1576,24 +1576,93 @@ async function executeGovernedToolStructuredInternal(
     delete handlerArgs[key];
   }
 
-  const cached = await cache.getOrExecuteAuthorized({
-    key: keyFor(sessionId, toolName, args),
-    toolName,
-    decision,
-    execute: () => {
-      const invoke = () => planAuthorization?.kind === 'plan_step'
-        ? withPlanExecutionContext(planAuthorization, () => toolFn(handlerArgs, signal))
-        : toolFn(handlerArgs, signal);
-      if (!approvalRequestId) return invoke();
-      return withConsumedApproval({
-        requestId: approvalRequestId,
-        ownerId,
-        sessionId,
+  let executionPermitFailure: string | null = null;
+  const invokeHandler = async () => {
+    if (executionPermitContext) {
+      try {
+        const claims = buildExecutionPermitClaims({
+          evaluation: executionPermitContext.evaluation,
+          mandate: executionPermitContext.mandate,
+          effect,
+        });
+        const token = signExecutionPermitClaims(claims);
+        await registerExecutionPermit(claims);
+        const consumed = await consumeSignedExecutionPermit({
+          token,
+          effect,
+          identity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
+        });
+        if (!consumed.consumed) {
+          executionPermitFailure = consumed.reason ?? 'execution_permit_not_consumed';
+          throw new Error('LEX_EXECUTION_PERMIT_DENIED');
+        }
+      } catch (error) {
+        executionPermitFailure ??= error instanceof Error ? error.message : 'execution_permit_failure';
+        throw new Error('LEX_EXECUTION_PERMIT_DENIED');
+      }
+    }
+    return toolFn(handlerArgs, signal);
+  };
+  const invoke = () => planAuthorization?.kind === 'plan_step'
+    ? withPlanExecutionContext(planAuthorization, invokeHandler)
+    : invokeHandler();
+  const invokeWithApproval = () => {
+    if (!approvalRequestId) return invoke();
+    return withConsumedApproval({
+      requestId: approvalRequestId,
+      ownerId,
+      sessionId,
+      toolName,
+      argsHash: approvalArgsHash(args),
+    }, invoke);
+  };
+
+  let cached: { value: unknown; cacheHit: boolean; decision: ToolCallDecision };
+  try {
+    // Consequential execution bypasses the result cache: the one-time permit
+    // must be consumed on the same path that invokes the handler.
+    cached = executionPermitContext
+      ? { value: await invokeWithApproval(), cacheHit: false, decision }
+      : await cache.getOrExecuteAuthorized({
+        key: keyFor(sessionId, toolName, args),
         toolName,
-        argsHash: approvalArgsHash(args),
-      }, invoke);
-    },
-  });
+        decision,
+        execute: invokeWithApproval,
+      });
+  } catch (error) {
+    if (!executionPermitFailure) throw error;
+    const reason = `Execution permit failed before handler dispatch: ${executionPermitFailure}`;
+    const released = await releaseConsumedApproval();
+    const receiptId = `EXEC-DENY-${crypto.randomUUID()}`;
+    const receiptWarning = await persistExecutorDenialReceipt({
+      receiptId, sessionId, actorId, toolName, args,
+      decision: 'DENIED_LOCKED',
+      crs: decision.crs,
+      sigmaViol: canonicalRead.state.sigmaViol,
+      reason,
+    });
+    const denied: ToolCallDecision = {
+      ...decision,
+      approved: false,
+      decision: 'DENIED_LOCKED',
+      receipt_id: receiptId,
+      reason,
+      warning: [
+        released === false ? 'Consumed approval restoration failed; request a new approval.' : undefined,
+        receiptWarning,
+      ].filter(Boolean).join(' ') || undefined,
+    };
+    const verification = verifyToolResult(toolName, undefined, policy.risk);
+    return {
+      result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+      approved: false,
+      decision: denied.decision,
+      receiptId,
+      risk: policy.risk,
+      policy,
+      verification,
+    };
+  }
 
   const verification = verifyToolResult(toolName, cached.value, policy.risk);
   if (shouldAdvanceRecoveryForResult(toolName, args, cached.value, cached.cacheHit)
