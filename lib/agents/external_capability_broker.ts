@@ -48,6 +48,14 @@ function tokenArgs(envelope: ExternalActionEnvelope): Record<string, unknown> {
   };
 }
 
+function mandateCapabilityFor(capability: ResolvedToolCapability): string {
+  return /email|mail/i.test(capability.name) ? 'email'
+    : /message|sms|slack/i.test(capability.name) ? 'messaging'
+      : /publish|post/i.test(capability.name) ? 'publish'
+        : /deploy|release/i.test(capability.name) ? 'deploy'
+          : capability.capability;
+}
+
 function riskFor(capability: ResolvedToolCapability): 'read' | 'write' | 'external' | 'destructive' {
   switch (capability.capability) {
     case 'read':
@@ -142,11 +150,7 @@ export async function governExternalAction(input: {
     const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
       ? input.actionArgs.amount : undefined;
     const currency = typeof input.actionArgs.currency === 'string' ? input.actionArgs.currency : undefined;
-    const mandateCapability = /email|mail/i.test(capability.name) ? 'email'
-      : /message|sms|slack/i.test(capability.name) ? 'messaging'
-        : /publish|post/i.test(capability.name) ? 'publish'
-          : /deploy|release/i.test(capability.name) ? 'deploy'
-            : capability.capability;
+    const mandateCapability = mandateCapabilityFor(capability);
     const effect: EffectEnvelope = {
       principalId: input.actorId,
       ownerId: input.ownerId ?? input.actorId,
@@ -407,7 +411,7 @@ export async function consumeExternalAction(input: {
     ownerId: input.ownerId ?? input.actorId,
     tenantId: input.tenantId ?? '',
     sessionId: input.sessionId,
-    capability: capability.capability,
+    capability: mandateCapabilityFor(capability),
     operation: capability.name,
     environmentId: input.environmentId,
     manifestHash: capability.manifestHash,
