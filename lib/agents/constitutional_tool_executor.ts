@@ -868,15 +868,16 @@ async function executeGovernedToolStructuredInternal(
   const persistedDelegation = actionCapability === 'read' ? null : await findPrincipalDelegation({
     effect, ownerId, tenantId: tenantId ?? '',
   });
+  const constitutionalMandateGate = actionCRSDecision.outcome === 'DENY' ? 'DENY'
+    : actionCRSDecision.outcome === 'DEFER' ? 'DEFER'
+      : requiresActionCRSRatification(actionCRSDecision) ? 'NEEDS_HUMAN' : 'ALLOW';
   const mandateEvaluation = evaluatePrincipalMandate({
     effect,
     mandate: taskMandate?.mandate,
     delegation: persistedDelegation ?? boundedDelegation,
     fieldProvenance,
     capabilityAuthorized: true,
-    constitutional: actionCRSDecision.outcome === 'DENY' ? 'DENY'
-      : actionCRSDecision.outcome === 'DEFER' ? 'DEFER'
-        : requiresActionCRSRatification(actionCRSDecision) ? 'NEEDS_HUMAN' : 'ALLOW',
+    constitutional: constitutionalMandateGate,
     executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
   });
   if (actionCapability !== 'read') {
@@ -1338,18 +1339,32 @@ async function executeGovernedToolStructuredInternal(
     }
   }
 
-  // Revalidate durable standing authority immediately before dispatch. A
-  // delegation revoked or expired during policy evaluation cannot authorize
-  // this action. One-off current-task consent and exact plan approvals remain
-  // separate mandate sources.
-  if (mandateEvaluation.mandateSource === 'standing_delegation'
-    && persistedDelegation
-    && mandateEvaluation.mandateId === persistedDelegation.id) {
-    const latestDelegation = await findPrincipalDelegation({
-      effect, ownerId, tenantId: tenantId ?? '',
+  // Revalidate the exact mandate immediately before dispatch. This catches
+  // current-task expiry, standing-delegation revocation, and short-lived plan
+  // or scoped-grant authorization expiring while earlier checks were running.
+  if (mandateEvaluation.disposition === 'ALLOW') {
+    let latestDelegation = persistedDelegation;
+    if (mandateEvaluation.mandateSource === 'standing_delegation'
+      && persistedDelegation
+      && mandateEvaluation.mandateId === persistedDelegation.id) {
+      latestDelegation = await findPrincipalDelegation({
+        effect, ownerId, tenantId: tenantId ?? '',
+      }) ?? undefined;
+    }
+    const finalMandateEvaluation = evaluatePrincipalMandate({
+      effect,
+      mandate: taskMandate?.mandate,
+      delegation: latestDelegation ?? boundedDelegation,
+      fieldProvenance,
+      capabilityAuthorized: true,
+      constitutional: constitutionalMandateGate,
+      executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
     });
-    if (!latestDelegation || latestDelegation.id !== persistedDelegation.id) {
-      const reason = 'Standing delegation was revoked, expired, or ceased to cover the exact effect before dispatch.';
+    if (finalMandateEvaluation.disposition !== 'ALLOW'
+      || finalMandateEvaluation.effectHash !== mandateEvaluation.effectHash
+      || finalMandateEvaluation.mandateId !== mandateEvaluation.mandateId
+      || finalMandateEvaluation.mandateSource !== mandateEvaluation.mandateSource) {
+      const reason = 'The exact mandate expired, was revoked, or no longer authorizes this effect at dispatch time.';
       const released = await releaseConsumedApproval();
       await persistExecutorDenialReceipt({
         receiptId: `MANDATE-DENY-${crypto.randomUUID()}`,
