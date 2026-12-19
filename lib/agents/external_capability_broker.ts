@@ -48,6 +48,13 @@ function tokenArgs(envelope: ExternalActionEnvelope): Record<string, unknown> {
   };
 }
 
+function singleDestination(args: Record<string, unknown>): string | undefined {
+  const candidates = [args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  const unique = [...new Set(candidates)];
+  return unique.length === 1 ? unique[0] : undefined;
+}
+
 function accountEnvelope(args: Record<string, unknown>): {
   accountId?: string;
   sourceAccountId?: string;
@@ -163,8 +170,7 @@ export async function governExternalAction(input: {
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
     const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-    const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint, input.actionArgs.branch, input.actionArgs.head, input.actionArgs.repository, input.actionArgs.repo]
-      .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+    const destination = singleDestination(input.actionArgs);
     const resourcePath = [input.actionArgs.path, input.actionArgs.file_path]
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
     const { accountId, sourceAccountId, destinationAccountId } = accountEnvelope(input.actionArgs);
@@ -424,8 +430,7 @@ export async function consumeExternalAction(input: {
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-  const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint, input.actionArgs.branch, input.actionArgs.head, input.actionArgs.repository, input.actionArgs.repo]
-    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const destination = singleDestination(input.actionArgs);
   const { accountId, sourceAccountId, destinationAccountId } = accountEnvelope(input.actionArgs);
   const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
     ? input.actionArgs.amount : undefined;
@@ -562,8 +567,7 @@ export async function consumeExternalExecutionPermit(input: {
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-  const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint, input.actionArgs.branch, input.actionArgs.head, input.actionArgs.repository, input.actionArgs.repo]
-    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const destination = singleDestination(input.actionArgs);
   const { accountId, sourceAccountId, destinationAccountId } = accountEnvelope(input.actionArgs);
   const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
     ? input.actionArgs.amount : undefined;
