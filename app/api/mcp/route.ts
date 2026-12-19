@@ -34,7 +34,7 @@ import type { ToolManifest } from '@/lib/agents/tool_capability_discovery';
 import { negotiateMcpHandshakeVersion } from '@/lib/mcp_protocol';
 import { resolveAccessToken } from '@/lib/mcp_oauth';
 import { toolAnnotations } from '@/lib/mcp_tool_annotations';
-import { createApprovalRequest, getApprovalRequestStatus } from '@/lib/approval_requests';
+import { createApprovalRequest, consumeApprovalRequest, getApprovalRequestStatus } from '@/lib/approval_requests';
 import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostcondition, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDelegation, validatePrincipalDelegationInput } from '@/lib/agents/principal_delegation_store';
