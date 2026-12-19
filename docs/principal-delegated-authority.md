@@ -8,7 +8,7 @@ The PDDA reference monitor evaluates five independent gates:
 
 1. **Mandate authorization** — the authenticated principal authorized this objective and effect through current-task consent, an explicitly scoped standing delegation, or exact human approval.
 2. **Provenance integrity** — effect-carrying parameters have an acceptable source. Model inference, tool output, and external content are not silently upgraded to principal instructions.
-3. **Capability authorization** — the capability and operation are registered and permitted.
+3. **Capability authorization** — internal tools must resolve through the explicit capability registry; external tools must have an active, unexpired, non-unresolved manifest classification. The exact mandate must independently cover that capability and operation.
 4. **Constitutional admissibility** — CRS, recovery, safety, and integrity gates independently permit the action.
 5. **Execution authorization** — principal, owner, tenant, session, exact effect, expiry, approval consumption, and permit state still match at dispatch.
 
@@ -61,7 +61,7 @@ External client-side actions use a two-stage permit protocol:
 2. `consume_external_action` consumes the exact human approval once and issues a signed permit. This stage returns `permit_issued=true` and `execution_may_begin=false`; it is not an execution grant.
 3. Immediately before the side effect, the adapter calls `consume_execution_permit` with the same environment, manifest, action arguments, session, and permit. Lex verifies the signature, identity, manifest/effect hash, expiry, active standing-delegation status, and one-time database state. Only this second call can return `execution_may_begin=true`.
 
-Permits are HMAC-signed with the existing `LEX_APPROVAL_SIGNING_SECRET`, stored before being returned, expire within 60 seconds, and are atomically consumed once. The permit is bound to the exact external environment and discovered manifest hash as well as the effect envelope.
+Permits are HMAC-signed with the existing `LEX_APPROVAL_SIGNING_SECRET`, stored before being returned, expire within 60 seconds, and are atomically consumed once. The permit is bound to the exact external environment and discovered manifest hash as well as the effect envelope. Capability activity, expiry, and resolved classification are checked again before permit consumption.
 
 **Adapter boundary:** external side effects occur outside the Lex server. Lex can refuse to issue or consume a permit and can provide the exact effect hash, but it cannot technically prevent a non-compliant or malicious third-party adapter from ignoring the response or mutating its own request after the final permit call. Supported adapters must execute only the unchanged arguments whose permit they consumed and must emit their own result/audit event. This limitation must not be represented as end-to-end enforcement by Lex alone.
 
