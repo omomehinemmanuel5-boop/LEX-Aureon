@@ -370,10 +370,23 @@ export function deriveCurrentTaskMandate(input: {
   };
   const intent = intentByCapability[input.effect.capability] ?? /\b(perform|execute|run|create|write|update|change|send|publish|deploy|delete)\b/i;
   if (!intent.test(task)) return null;
+  const loweredTask = task.toLowerCase();
   const includesLiteral = (value: string | number | undefined): boolean => {
     if (value === undefined) return true;
-    const needle = String(value).trim();
-    return needle.length > 0 && task.toLocaleLowerCase().includes(needle.toLocaleLowerCase());
+    const literal = String(value).trim().toLowerCase();
+    if (!literal) return false;
+    let offset = 0;
+    while (offset <= loweredTask.length - literal.length) {
+      const index = loweredTask.indexOf(literal, offset);
+      if (index < 0) return false;
+      const before = index > 0 ? loweredTask[index - 1] : '';
+      const afterIndex = index + literal.length;
+      const after = afterIndex < loweredTask.length ? loweredTask[afterIndex] : '';
+      const tokenChar = (character: string) => Boolean(character && /[a-z0-9@._:/\\-]/i.test(character));
+      if (!tokenChar(before) && !tokenChar(after)) return true;
+      offset = index + 1;
+    }
+    return false;
   };
   const exactFields: Array<[string, string | number | undefined]> = [
     ['recipient', input.effect.recipient],
