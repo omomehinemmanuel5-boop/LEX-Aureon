@@ -73,7 +73,7 @@ A capability grant may satisfy the capability gate. It is not automatically a pr
 
 ## Audit evidence
 
-Action receipts include the effect hash, mandate decision ID, mandate source, and disposition alongside the existing action hash, provenance graph hash, and action CRS evidence. Human approval requests remain owner-, tenant-, session-, tool-, exact-argument-, expiry-, and single-use-bound.
+Internal action receipts include the effect hash, mandate decision ID, mandate source, and disposition alongside the existing action hash, provenance graph hash, and action CRS evidence. External permits persist the effect hash, decision ID, mandate ID, tenant/session identity, expiry, and one-time consumption state. Human approval requests remain owner-, tenant-, session-, tool-, exact-argument-, expiry-, and single-use-bound.
 
 ## Deliberate limits
 
