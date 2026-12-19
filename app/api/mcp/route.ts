@@ -723,16 +723,6 @@ async function handlePost(req: Request) {
           reason: canonical.reason ?? 'Canonical recovery and constitutional gates must allow authority-store mutation.',
         });
       }
-      const consumed = await consumeApprovalRequest({
-        requestId: approvalRequestId, ownerId, tenantId: tenantId ?? '',
-        sessionId, toolName, args: approvalArgs,
-      });
-      if (!consumed.consumed) {
-        return mcpToolResult(id, {
-          status: 'denied', decision: 'DENIED_BLOCKED',
-          reason: 'The exact delegation approval could not be consumed: ' + consumed.reason,
-        });
-      }
       const delegationReview = await interceptToolCall({
         id: crypto.randomUUID(),
         name: toolName,
@@ -759,6 +749,16 @@ async function handlePost(req: Request) {
           status: 'denied', decision: 'DENIED_LOCKED',
           reason: finalCanonical.reason ?? 'Final constitutional state check denied the authority mutation.',
           approval_consumed: true,
+        });
+      }
+      const consumed = await consumeApprovalRequest({
+        requestId: approvalRequestId, ownerId, tenantId: tenantId ?? '',
+        sessionId, toolName, args: approvalArgs,
+      });
+      if (!consumed.consumed) {
+        return mcpToolResult(id, {
+          status: 'denied', decision: 'DENIED_BLOCKED',
+          reason: 'The exact delegation approval could not be consumed: ' + consumed.reason,
         });
       }
       if (toolName === 'create_principal_delegation') {
