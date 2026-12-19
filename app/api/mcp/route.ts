@@ -674,6 +674,7 @@ async function handlePost(req: Request) {
           status: 'approval_required',
           disposition: 'NEEDS_HUMAN',
           request_id: pending.requestId,
+          session_id: sessionId,
           expires_at: new Date(pending.expiresAt).toISOString(),
           approval_url: new URL(`/approvals/link?id=${pending.requestId}`, env.NEXT_PUBLIC_SITE_URL).toString(),
           execution_granted: false,
