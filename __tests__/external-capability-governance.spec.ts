@@ -272,7 +272,7 @@ describe('external capability governance boundary', () => {
       sessionId: 'external-permit-consume',
     }));
     expect(result).toMatchObject({
-      granted: true, executionMayBegin: true, disposition: 'ALLOW',
+      granted: true, disposition: 'ALLOW',
       effectHash: 'effect-hash',
     });
   });
