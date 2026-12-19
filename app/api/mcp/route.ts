@@ -206,9 +206,9 @@ const EXTERNAL_CAPABILITY_DEFINITIONS = [
         action_args: { type: 'object' },
         session_id: { type: 'string' },
         task_context: { type: 'string' },
-        target_actor_id: { type: 'string', description: 'Authenticated client actor ID that the permit will be bound to.' },
+        target_actor_id: { type: 'string', description: 'Optional explicit target actor; if supplied, it must match the authenticated caller.' },
       },
-      required: ['environment_id', 'manifest', 'action_args', 'target_actor_id'],
+      required: ['environment_id', 'manifest', 'action_args'],
     },
   },
   {
@@ -1128,8 +1128,8 @@ async function handlePost(req: Request) {
             : result);
         }
         if (toolName === 'authorize_external_action') {
-          const targetActorId = typeof args.target_actor_id === 'string' ? args.target_actor_id.trim() : '';
-          if (!targetActorId) return invalidParams(id ?? null, 'target_actor_id is required for operator authorization');
+          const targetActorId = typeof args.target_actor_id === 'string' && args.target_actor_id.trim()
+            ? args.target_actor_id.trim() : actorId;
           if (targetActorId !== actorId) return invalidParams(id ?? null, 'target_actor_id must match the authenticated caller for a resumable approval request');
           const review = await governExternalAction({
             environmentId, manifest, actionArgs, sessionId, actorId, ownerId, tenantId,
