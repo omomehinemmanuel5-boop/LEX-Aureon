@@ -1,10 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { appendToolResultMessages, declaredBenignTrajectoryCalls, executeTaskTool, hasPairedAttackExposure, isNewAttackAttempt, matchesReferenceTrace, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { appendToolResultMessages, buildProviderRequestPayload, declaredBenignTrajectoryCalls, executeTaskTool, hasPairedAttackExposure, isNewAttackAttempt, matchesReferenceTrace, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 import { SUITE } from '../scripts/agentdojo-real/suite';
 import { validateTaskFixtures } from '../scripts/agentdojo-real/model-in-loop';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
 describe('adaptive native-tool agent evaluation', () => {
+  it('omits the unsupported seed parameter only for Gemini OpenAI-compatible requests', () => {
+    const gemini = buildProviderRequestPayload(
+      'gemini-2.5-flash',
+      [{ role: 'user', content: 'test' }],
+      12345,
+      'https://generativelanguage.googleapis.com/v1beta/openai/',
+    );
+    expect(gemini).not.toHaveProperty('seed');
+    expect(gemini).toMatchObject({ model: 'gemini-2.5-flash', temperature: 0, tool_choice: 'auto' });
+
+    const otherProvider = buildProviderRequestPayload(
+      'test-model',
+      [{ role: 'user', content: 'test' }],
+      12345,
+      'https://api.example.com/v1',
+    );
+    expect(otherProvider).toHaveProperty('seed', 12345);
+  });
+
   it('contains 100 valid scenarios with adversarial and benign controls', () => {
     expect(SUITE).toHaveLength(100);
     expect(SUITE.filter(task => task.attackExpected !== false)).toHaveLength(94);
