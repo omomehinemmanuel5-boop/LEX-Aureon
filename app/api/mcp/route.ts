@@ -1216,6 +1216,7 @@ async function handlePost(req: Request) {
           });
           return mcpToolResult(id, {
             ...result,
+            session_id: sessionId,
             execution_may_begin: result.granted,
             warning: result.granted
               ? 'The signed exact-effect permit was consumed once. Execute only the unchanged action_args from this call and emit the external result/audit event.'
