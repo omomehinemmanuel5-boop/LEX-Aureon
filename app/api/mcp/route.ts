@@ -700,6 +700,34 @@ async function handlePost(req: Request) {
           reason: 'The exact delegation approval could not be consumed: ' + consumed.reason,
         });
       }
+      const delegationReview = await interceptToolCall({
+        id: crypto.randomUUID(),
+        name: toolName,
+        arguments: {
+          ...approvalArgs,
+          scope_hash: hashGovernanceArguments(approvalArgs).slice(0, 32),
+        },
+        session_id: sessionId,
+        actor_id: actorId,
+        task_context: 'Human-approved standing delegation control-plane mutation; recheck CRS and recovery before changing authority state.',
+      });
+      if (!delegationReview.approved) {
+        return mcpToolResult(id, {
+          status: 'denied', decision: delegationReview.decision,
+          reason: delegationReview.reason,
+          approval_consumed: true,
+        });
+      }
+      const finalCanonical = await canonicalStateReader.read({
+        sessionId, actorId, capability: 'identity', authorization: 'authorized',
+      });
+      if (!finalCanonical.available || !canonicalExecutionAllowed(finalCanonical.state).allowed) {
+        return mcpToolResult(id, {
+          status: 'denied', decision: 'DENIED_LOCKED',
+          reason: finalCanonical.reason ?? 'Final constitutional state check denied the authority mutation.',
+          approval_consumed: true,
+        });
+      }
       if (toolName === 'create_principal_delegation') {
         const expiresAt = typeof args.expires_at === 'number' ? args.expires_at : Date.parse(String(args.expires_at ?? ''));
         const created = await createPrincipalDelegation({
