@@ -454,7 +454,7 @@ export async function consumeExternalAction(input: {
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-  const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint]
+  const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint, input.actionArgs.branch, input.actionArgs.head, input.actionArgs.repository, input.actionArgs.repo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const accountId = [input.actionArgs.account_id, input.actionArgs.accountId]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
@@ -589,7 +589,7 @@ export async function consumeExternalExecutionPermit(input: {
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-  const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint]
+  const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint, input.actionArgs.branch, input.actionArgs.head, input.actionArgs.repository, input.actionArgs.repo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const accountId = [input.actionArgs.account_id, input.actionArgs.accountId]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
