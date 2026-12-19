@@ -777,7 +777,11 @@ async function executeGovernedToolStructuredInternal(
   };
   const recipient = firstString(args.recipient, args.to, args.email, args.reply_to, args.replyTo);
   const destination = firstString(args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo);
-  const accountId = firstString(args.account_id, args.accountId, args.account);
+  const hasRoleSpecificAccounts = [
+    args.source_account_id, args.destination_account_id, args.from_account_id, args.to_account_id,
+    args.sourceAccountId, args.destinationAccountId, args.fromAccountId, args.toAccountId,
+  ].some(value => typeof value === 'string' && value.length > 0);
+  const accountId = hasRoleSpecificAccounts ? undefined : firstString(args.account_id, args.accountId, args.account);
   const amount = typeof args.amount === 'number' && Number.isFinite(args.amount) ? args.amount : undefined;
   const currency = firstString(args.currency);
   const attachmentHashes = Array.isArray(args.attachments)
