@@ -197,7 +197,7 @@ export async function governExternalAction(input: {
             ...(Array.isArray(input.actionArgs.bcc) ? input.actionArgs.bcc : [])].map(String) } : {}),
       impact: capability.capability === 'destructive' ? 'destructive'
         : mandateCapability === 'financial' ? 'financial'
-          : capability.capability === 'identity' ? 'identity' : 'external',
+          : mandateCapability === 'identity' ? 'identity' : 'external',
     };
     const lineage = currentActionProvenance();
     const taskMandate = lineage?.principalTask
@@ -456,7 +456,7 @@ export async function consumeExternalAction(input: {
     impact: capability.capability === 'read' ? 'read'
       : capability.capability === 'destructive' ? 'destructive'
         : mandateCapabilityFor(capability) === 'financial' ? 'financial'
-          : capability.capability === 'identity' ? 'identity' : 'external',
+          : mandateCapabilityFor(capability) === 'identity' ? 'identity' : 'external',
   };
   const allowedFields = ['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'source_account_id', 'destination_account_id', 'amount', 'currency', 'payload', 'attachments', 'cc', 'bcc'];
   const mandate: PrincipalMandate = {
