@@ -1121,7 +1121,6 @@ async function handlePost(req: Request) {
           const result = await governExternalAction({
             environmentId, manifest, actionArgs, sessionId,
             actorId, ownerId, tenantId,
-            approvalToken: typeof args.approval_token === 'string' ? args.approval_token : undefined,
             taskContext: typeof args.task_context === 'string' ? args.task_context.slice(0, 4096) : undefined,
           });
           return mcpToolResult(id, result.executionPermit
