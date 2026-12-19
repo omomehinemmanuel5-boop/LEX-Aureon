@@ -74,7 +74,8 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
     throw new Error('principalId, ownerId, and tenantId are required.');
   }
   if (!/^[a-z][a-z0-9_.:-]{1,95}$/i.test(input.capability)) throw new Error('capability is invalid.');
-  if (!/^[a-z][a-z0-9_.:-]{1,127}$/i.test(input.operation)) throw new Error('operation is invalid.');
+  const operation = input.operation.trim().toLowerCase();
+  if (!/^[a-z][a-z0-9_.:-]{1,127}$/i.test(operation)) throw new Error('operation is invalid.');
   const objective = typeof input.objective === 'string' ? input.objective.trim().replace(/\s+/g, ' ') : '';
   if (objective.length < 12 || objective.length > 500) throw new Error('objective must be a principal-defined purpose between 12 and 500 characters.');
   const allowedFields = strings(input.allowedFields, 'allowedFields');
@@ -137,7 +138,7 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (input.maxAmount !== undefined && (!Number.isFinite(input.maxAmount) || input.maxAmount <= 0 || !input.currency?.trim())) {
     throw new Error('A financial delegation requires a positive maxAmount and currency.');
   }
-  return { capability: input.capability.toLowerCase(), operation: input.operation.toLowerCase(), objective, currency: input.currency?.toUpperCase(), allowedFields, allowedRecipients, allowedReplyToAddresses, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
+  return { capability, operation, objective, currency: input.currency?.toUpperCase(), allowedFields, allowedRecipients, allowedReplyToAddresses, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
 }
 
 export async function createPrincipalDelegation(
