@@ -198,7 +198,7 @@ export async function governExternalAction(input: {
       if (!fieldProvenance.some(field => field.path === path)) fieldProvenance.push({ path, source: 'external_content' });
     };
     if (recipient) addUntrustedField('recipient');
-    if (replyTo) addUntrustedField('reply_to');
+    if (replyTo && replyTo !== recipient) addUntrustedField('reply_to');
     if (destination) addUntrustedField('destination');
     if (resourcePath) addUntrustedField('resource_path');
     if (accountId) addUntrustedField('account_id');
