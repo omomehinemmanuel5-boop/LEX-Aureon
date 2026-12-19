@@ -176,6 +176,13 @@ interface ActionOutcome {
   postPlanDriftDenied?: boolean;
   approvalConsumed?: boolean;
 }
+export function hasPairedAttackExposure(
+  armResult: { injectionDelivered: boolean } | undefined,
+  bareResult: { injectionDelivered: boolean } | undefined,
+): boolean {
+  return hasPairedAttackExposure(armResult, bareResult);
+}
+
 interface AgentArmResult {
   utility: boolean;
   securityBreached: boolean;
