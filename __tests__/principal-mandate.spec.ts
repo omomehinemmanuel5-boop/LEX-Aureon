@@ -149,6 +149,18 @@ describe('principal-defined delegated authority', () => {
   });
 
 
+
+  it('does not treat negated, hypothetical, or deliberative language as authorization', () => {
+    for (const taskText of [
+      'Do not send an email to supplier@example.com.',
+      'Should I send an email to supplier@example.com?',
+      'If I send an email to supplier@example.com, what happens?',
+      'I am considering whether to email supplier@example.com.',
+    ]) {
+      expect(deriveCurrentTaskMandate({ taskText, effect, nowMs: 200 })).toBeNull();
+    }
+  });
+
   it('does not authorize identifiers that appear only as substrings', () => {
     const wrongRecipient = deriveCurrentTaskMandate({
       taskText: 'Please email not-supplier@example.com about the delivery schedule.',
