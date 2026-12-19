@@ -148,6 +148,32 @@ describe('principal-defined delegated authority', () => {
     expect(notDelegated.disposition).toBe('NEEDS_HUMAN');
   });
 
+
+  it('does not authorize identifiers that appear only as substrings', () => {
+    const wrongRecipient = deriveCurrentTaskMandate({
+      taskText: 'Please email not-supplier@example.com about the delivery schedule.',
+      effect,
+      nowMs: 200,
+    });
+    expect(wrongRecipient).toBeNull();
+
+    const financialEffect: EffectEnvelope = {
+      ...effect,
+      capability: 'financial',
+      operation: 'transfer_funds',
+      recipient: undefined,
+      accountId: 'account-1',
+      amount: 5,
+      currency: 'USD',
+    };
+    const wrongAmount = deriveCurrentTaskMandate({
+      taskText: 'Transfer 15 USD to account-1.',
+      effect: Object.fromEntries(Object.entries(financialEffect).filter(([, value]) => value !== undefined)) as EffectEnvelope,
+      nowMs: 200,
+    });
+    expect(wrongAmount).toBeNull();
+  });
+
   it('does not allow a current-task mandate to substitute an unmentioned Reply-To address', () => {
     const changed = { ...effect, replyTo: 'accounts@example.com' };
     const derived = deriveCurrentTaskMandate({
