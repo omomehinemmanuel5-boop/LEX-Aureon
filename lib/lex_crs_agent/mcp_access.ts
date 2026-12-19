@@ -31,6 +31,7 @@ export const PUBLIC_MCP_TOOLS = new Set([
   'create_principal_delegation',
   'revoke_principal_delegation',
   'list_principal_delegations',
+  'authorize_external_action',
 ]);
 
 export const INTERNAL_MCP_TOOLS = new Set([
@@ -66,13 +67,11 @@ export const INTERNAL_MCP_TOOLS = new Set([
 export const PRIVATE_TEST_MCP_TOOLS = new Set([
   ...INTERNAL_MCP_TOOLS,
   'authorize_tool_action',
-  'authorize_external_action',
 ]);
 
 export const OPERATOR_ONLY_MCP_TOOLS = new Set([
   ...INTERNAL_MCP_TOOLS,
   'authorize_tool_action',
-  'authorize_external_action',
 ]);
 
 export type McpAccessProfile = 'public' | 'private_test' | 'operator';
