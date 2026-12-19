@@ -1216,13 +1216,43 @@ async function handlePost(req: Request) {
             environmentId, manifest, actionArgs, sessionId, actorId,
             ownerId, tenantId: tenantId ?? '', executionPermit,
           });
+          if (!result.granted) {
+            return mcpToolResult(id, {
+              ...result, session_id: sessionId, execution_may_begin: false,
+            });
+          }
+          try {
+            await writeGovernanceReceipt({
+              receipt_id: `EXTERNAL-PERMIT-${result.permitId}`,
+              session_id: sessionId,
+              actor_id: actorId,
+              tool_name: manifest.name,
+              args_hash: hashGovernanceArguments({
+                environment_id: environmentId,
+                session_id: sessionId,
+                permit_id: result.permitId,
+                effect_sha256: result.effectHash,
+              }).slice(0, 32),
+              decision: 'EXTERNAL_EXECUTION_PERMIT_CONSUMED',
+              crs: finalReview.crs,
+              reason: `External one-time execution permit consumed before adapter side effect; decision_id=${result.decisionId}; effect_sha256=${result.effectHash}; permit_id=${result.permitId}; manifest_sha256=${hashGovernanceArguments({ manifest }).slice(0, 32)}.`,
+              sigma_viol: finalCanonical.state.sigmaViol,
+            });
+          } catch {
+            return mcpToolResult(id, {
+              ...result,
+              granted: false,
+              execution_may_begin: false,
+              decision: 'DENIED_LOCKED',
+              disposition: 'DEFER',
+              reason: 'The exact permit was consumed, but its execution receipt could not be persisted. The adapter must not execute; a new authorization is required.',
+            });
+          }
           return mcpToolResult(id, {
             ...result,
             session_id: sessionId,
-            execution_may_begin: result.granted,
-            warning: result.granted
-              ? 'The signed exact-effect permit was consumed once. Execute only the unchanged action_args from this call and emit the external result/audit event.'
-              : undefined,
+            execution_may_begin: true,
+            warning: 'The signed exact-effect permit was consumed once and its audit receipt persisted. Execute only the unchanged action_args from this call and emit the external result/audit event.',
           });
         }
         const approvalRequestId = typeof args.approval_request_id === 'string' ? args.approval_request_id : undefined;
