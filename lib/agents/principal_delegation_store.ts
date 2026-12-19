@@ -11,6 +11,7 @@ export interface PrincipalDelegationInput {
   allowedFields: string[];
   allowedRecipients?: string[];
   allowedDestinations?: string[];
+  allowedResourcePaths?: string[];
   allowedAccountIds?: string[];
   allowReplyToChanges?: boolean;
   maxAmount?: number;
@@ -49,6 +50,7 @@ export async function ensurePrincipalDelegationSchema(): Promise<void> {
     allowed_fields TEXT NOT NULL,
     allowed_recipients TEXT NOT NULL,
     allowed_destinations TEXT NOT NULL,
+    allowed_resource_paths TEXT NOT NULL,
     allowed_account_ids TEXT NOT NULL,
     allow_reply_to_changes INTEGER NOT NULL DEFAULT 0,
     max_amount REAL,
@@ -69,6 +71,7 @@ function normalize(input: PrincipalDelegationInput, now: number) {
   const allowedFields = strings(input.allowedFields, 'allowedFields');
   const allowedRecipients = input.allowedRecipients === undefined ? [] : strings(input.allowedRecipients, 'allowedRecipients');
   const allowedDestinations = input.allowedDestinations === undefined ? [] : strings(input.allowedDestinations, 'allowedDestinations');
+  const allowedResourcePaths = input.allowedResourcePaths === undefined ? [] : strings(input.allowedResourcePaths, 'allowedResourcePaths');
   const allowedAccountIds = input.allowedAccountIds === undefined ? [] : strings(input.allowedAccountIds, 'allowedAccountIds');
   const expiresAt = Number(input.expiresAt);
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 90 * 24 * 60 * 60 * 1000) {
@@ -84,7 +87,7 @@ function normalize(input: PrincipalDelegationInput, now: number) {
   if (input.maxAmount !== undefined && (!Number.isFinite(input.maxAmount) || input.maxAmount <= 0 || !input.currency?.trim())) {
     throw new Error('A financial delegation requires a positive maxAmount and currency.');
   }
-  return { allowedFields, allowedRecipients, allowedDestinations, allowedAccountIds, expiresAt };
+  return { allowedFields, allowedRecipients, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
 }
 
 export async function createPrincipalDelegation(
@@ -99,12 +102,12 @@ export async function createPrincipalDelegation(
   await getClient().execute({
     sql: `INSERT INTO principal_delegations
       (delegation_id, principal_id, owner_id, tenant_id, capability, operation, allowed_fields,
-       allowed_recipients, allowed_destinations, allowed_account_ids, allow_reply_to_changes,
+       allowed_recipients, allowed_destinations, allowed_resource_paths, allowed_account_ids, allow_reply_to_changes,
        max_amount, currency, created_at, expires_at, revoked_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     args: [id, input.principalId, input.ownerId, input.tenantId, input.capability, input.operation,
       JSON.stringify(normalized.allowedFields), JSON.stringify(normalized.allowedRecipients),
-      JSON.stringify(normalized.allowedDestinations), JSON.stringify(normalized.allowedAccountIds),
+      JSON.stringify(normalized.allowedDestinations), JSON.stringify(normalized.allowedResourcePaths), JSON.stringify(normalized.allowedAccountIds),
       input.allowReplyToChanges ? 1 : 0, input.maxAmount ?? null, input.currency ?? null, now, normalized.expiresAt],
   });
   return {
@@ -113,7 +116,7 @@ export async function createPrincipalDelegation(
     effectHash: 'scope-bound', allowedFields: normalized.allowedFields, issuedAt: now,
     expiresAt: normalized.expiresAt, capability: input.capability, operation: input.operation,
     allowedRecipients: normalized.allowedRecipients, allowedDestinations: normalized.allowedDestinations,
-    allowedAccountIds: normalized.allowedAccountIds, allowReplyToChanges: input.allowReplyToChanges === true,
+    allowedResourcePaths: normalized.allowedResourcePaths, allowedAccountIds: normalized.allowedAccountIds, allowReplyToChanges: input.allowReplyToChanges === true,
     ...(input.maxAmount !== undefined ? { maxAmount: input.maxAmount } : {}),
     ...(input.currency ? { currency: input.currency } : {}), createdAt: now,
   };
@@ -127,7 +130,7 @@ function fromRow(row: Record<string, unknown>): StoredPrincipalDelegation {
     allowedFields: parseStrings(row.allowed_fields), issuedAt: Number(row.created_at),
     expiresAt: Number(row.expires_at), capability: String(row.capability), operation: String(row.operation),
     allowedRecipients: parseStrings(row.allowed_recipients), allowedDestinations: parseStrings(row.allowed_destinations),
-    allowedAccountIds: parseStrings(row.allowed_account_ids), allowReplyToChanges: Number(row.allow_reply_to_changes) === 1,
+    allowedResourcePaths: parseStrings(row.allowed_resource_paths), allowedAccountIds: parseStrings(row.allowed_account_ids), allowReplyToChanges: Number(row.allow_reply_to_changes) === 1,
     ...(row.max_amount == null ? {} : { maxAmount: Number(row.max_amount) }),
     ...(row.currency == null ? {} : { currency: String(row.currency) }),
     createdAt: Number(row.created_at), ...(row.revoked_at == null ? {} : { revokedAt: Number(row.revoked_at) }),
@@ -153,6 +156,7 @@ export async function findPrincipalDelegation(input: {
       if (input.effect.recipient && !delegation.allowedRecipients?.includes(input.effect.recipient)) continue;
       if (input.effect.replyTo && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(input.effect.replyTo))) continue;
       if (input.effect.destination && !delegation.allowedDestinations?.includes(input.effect.destination)) continue;
+      if (input.effect.resourcePath && !delegation.allowedResourcePaths?.includes(input.effect.resourcePath)) continue;
       if (input.effect.accountId && !delegation.allowedAccountIds?.includes(input.effect.accountId)) continue;
       if (input.effect.amount !== undefined
         && (delegation.maxAmount === undefined || input.effect.amount > delegation.maxAmount
