@@ -241,7 +241,7 @@ export function evaluatePrincipalMandate(input: MandateEvaluationInput): Mandate
   }
 
   const permittedFields = new Set(mandate.allowedFields);
-  const sensitive = new Set(['recipient', 'reply_to', 'to', 'cc', 'bcc', 'destination', 'account_id', 'amount', 'currency', 'payload', 'attachments']);
+  const sensitive = new Set(['recipient', 'reply_to', 'to', 'cc', 'bcc', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload', 'attachments']);
   for (const field of input.fieldProvenance) {
     const normalizedPath = field.path.toLowerCase().replace(/^\$\.?/, '');
     const fieldName = normalizedPath.split(/[.\[]/)[0].replace(/\]$/, '');
