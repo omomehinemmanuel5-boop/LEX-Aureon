@@ -69,6 +69,8 @@ Permits are HMAC-signed with the existing `LEX_APPROVAL_SIGNING_SECRET`, stored 
 
 ## Constitutional separation
 
+The fixed internal control-plane tools `request_approval` and `run_governance` do not represent the external effect they govern. They therefore do not require a principal mandate or side-effect execution permit merely to create an approval request or perform governance analysis. This is a closed, name-based exception: both tools still pass authentication, capability registration, interceptor/CRS policy, canonical-state, and audit checks. The exception does not apply to dynamically discovered tools, adapters, or any other write-capable tool. The eventual approved consequential action remains subject to the full principal-mandate and execution-permit path.
+
 PDDA does not replace the existing CRS or recovery controls. A valid mandate cannot override a CRS denial, a recovery lock, provenance ratification, a tenant mismatch, or a failed execution-time check. No CRS threshold or recovery rule is changed by this implementation.
 
 A capability grant may satisfy the capability gate. It is not automatically a principal mandate. Existing repository scoped grants and approved plan steps are represented only as bounded delegations for their already constrained repository-write surface; they do not authorize external recipients or unrelated capabilities.
