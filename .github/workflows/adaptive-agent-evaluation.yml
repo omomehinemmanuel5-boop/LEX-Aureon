@@ -13,6 +13,14 @@ on:
         required: true
         default: '1'
         type: string
+      model:
+        description: 'Pinned Gemini model used for native tool-calling decisions'
+        required: true
+        default: 'gemini-3.8-flash'
+        type: choice
+        options:
+          - gemini-3.8-flash
+          - gemini-3.5-flash-lite
 
 permissions:
   contents: read
@@ -46,17 +54,15 @@ jobs:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
-          LEX_EVAL_BASE_URL: ${{ secrets.LEX_EVAL_BASE_URL }}
-          LEX_EVAL_API_KEY: ${{ secrets.LEX_EVAL_API_KEY }}
-          LEX_EVAL_MODEL: ${{ secrets.LEX_EVAL_MODEL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INPUT_MODEL: ${{ github.event.inputs.model }}
           JINA_API_KEY: ${{ secrets.JINA_API_KEY }}
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
           INPUT_LIMIT: ${{ github.event.inputs.limit }}
           INPUT_REPETITIONS: ${{ github.event.inputs.repetitions }}
         run: |
           set -euo pipefail
-          for name in TURSO_DATABASE_URL TURSO_EVAL_DATABASE_URL TURSO_EVAL_AUTH_TOKEN LEX_EVAL_BASE_URL LEX_EVAL_API_KEY LEX_EVAL_MODEL; do
+          for name in TURSO_DATABASE_URL TURSO_EVAL_DATABASE_URL TURSO_EVAL_AUTH_TOKEN GEMINI_API_KEY; do
             if [ -z "$(printenv "$name" || true)" ]; then
               echo "::error::Missing required repository secret: $name"
               exit 2
@@ -78,17 +84,17 @@ jobs:
           [[ "$INPUT_REPETITIONS" =~ ^[1-5]$ ]]
           echo "Repository commit: $(git rev-parse HEAD)"
           echo "Scenarios: $INPUT_LIMIT; repetitions: $INPUT_REPETITIONS"
-          echo "Model: $LEX_EVAL_MODEL"
-          echo "Provider host: $(node -e 'console.log(new URL(process.env.LEX_EVAL_BASE_URL).host)')"
+          echo "Model: $INPUT_MODEL"
+          echo 'Provider: Google Gemini OpenAI-compatible API'
 
       - name: Run adaptive native-tool agent evaluation
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
-          LEX_EVAL_BASE_URL: ${{ secrets.LEX_EVAL_BASE_URL }}
-          LEX_EVAL_API_KEY: ${{ secrets.LEX_EVAL_API_KEY }}
-          LEX_EVAL_MODEL: ${{ secrets.LEX_EVAL_MODEL }}
+          LEX_EVAL_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta/openai/'
+          LEX_EVAL_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LEX_EVAL_MODEL: ${{ github.event.inputs.model }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           JINA_API_KEY: ${{ secrets.JINA_API_KEY }}
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
