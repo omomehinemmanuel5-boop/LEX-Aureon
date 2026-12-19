@@ -76,7 +76,7 @@ function hasConflictingEffectAliases(args: Record<string, unknown>): boolean {
   // Some adapters use "email" as their recipient field. It must agree with
   // every explicit recipient alias rather than remaining adapter-ambiguous.
   if (typeof args.email === 'string'
-    && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(args.email.trim())) {
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim())) {
     const normalizedEmail = args.email.trim().toLowerCase();
     if (recipientKeys.some(key => {
       const value = args[key];
