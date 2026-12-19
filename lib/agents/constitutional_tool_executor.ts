@@ -1324,9 +1324,40 @@ async function executeGovernedToolStructuredInternal(
     }
   }
 
+  // Revalidate durable standing authority immediately before dispatch. A
+  // delegation revoked or expired during policy evaluation cannot authorize
+  // this action. One-off current-task consent and exact plan approvals remain
+  // separate mandate sources.
+  if (mandateEvaluation.mandateSource === 'standing_delegation'
+    && persistedDelegation
+    && mandateEvaluation.mandateId === persistedDelegation.id) {
+    const latestDelegation = await findPrincipalDelegation({
+      effect, ownerId, tenantId: tenantId ?? '',
+    });
+    if (!latestDelegation || latestDelegation.id !== persistedDelegation.id) {
+      const reason = 'Standing delegation was revoked, expired, or ceased to cover the exact effect before dispatch.';
+      const released = await releaseConsumedApproval();
+      await persistExecutorDenialReceipt({
+        receiptId: `MANDATE-DENY-${crypto.randomUUID()}`,
+        sessionId, actorId, toolName, args, decision: 'DENIED_BLOCKED',
+        crs: decision.crs, sigmaViol: canonicalRead.state.sigmaViol, reason,
+      });
+      const denied: ToolCallDecision = {
+        ...decision, approved: false, decision: 'DENIED_BLOCKED', reason,
+        warning: released === false ? 'Consumed approval restoration failed; request a new approval.' : undefined,
+      };
+      const verification = verifyToolResult(toolName, undefined, policy.risk);
+      return {
+        result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+        approved: false, decision: denied.decision, receiptId: denied.receipt_id ?? null,
+        risk: policy.risk, policy, verification,
+      };
+    }
+  }
+
   // Commit the approved interceptor telemetry only now. Every cancellation,
-  // approval, canonical, and dispatch check above has passed, so a denial
-  // earlier in this function left tool_sessions untouched.
+  // approval, canonical, mandate, and dispatch check above has passed, so a
+  // denial earlier in this function left tool_sessions untouched.
   const committedDecision = await commitDeferredInterceptorDecision(decision);
   if (!committedDecision.approved) {
     const released = await releaseConsumedApproval();
