@@ -566,6 +566,36 @@ describe('governed tool execution integration boundary', () => {
     expect(result.result).toContain('post_action_canonical_health_band: OPTIMAL');
   });
 
+  it('allows request_approval to create a pending request without an external-effect mandate', async () => {
+    const createRequest = vi.fn(async () => 'APPROVAL_REQUEST_CREATED');
+
+    const result = await executeGovernedToolStructured(
+      'request_approval',
+      { tool_name: 'write_file', arguments: { path: 'README.md', content: 'proposed' } },
+      createRequest,
+      'approval-control-plane-session',
+    );
+
+    expect(createRequest).toHaveBeenCalledOnce();
+    expect(result.approved).toBe(true);
+    expect(result.result).toContain('APPROVAL_REQUEST_CREATED');
+  });
+
+  it('allows initialized run_governance calls without treating governance analysis as an external effect', async () => {
+    const runGovernance = vi.fn(async () => 'GOVERNANCE_EVALUATED');
+
+    const result = await executeGovernedToolStructured(
+      'run_governance',
+      { prompt: 'Evaluate this proposed action.' },
+      runGovernance,
+      'governance-control-plane-session',
+    );
+
+    expect(runGovernance).toHaveBeenCalledOnce();
+    expect(result.approved).toBe(true);
+    expect(result.result).toContain('GOVERNANCE_EVALUATED');
+  });
+
   it('fails closed instead of executing when governance state is unavailable', async () => {
     dbExecute.mockRejectedValueOnce(new Error('state store unavailable'));
     const read = vi.fn(async () => 'SHOULD_NOT_EXECUTE');

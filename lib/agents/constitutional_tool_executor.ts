@@ -69,6 +69,11 @@ export function isNonMutatingGovernanceTool(toolName: string, args: Record<strin
 // sampling, but it must never be cached as an ordinary read.
 const RECOVERY_CONTROL_TOOLS = new Set(['advance_recovery_plane', 'request_recovery_pulse', 'reconcile_plan']);
 const APPROVAL_CONTROL_TOOLS = new Set(['request_approval']);
+// These authenticated control-plane tools create governance decisions/requests;
+// they do not execute the external effect being governed. Keep their CRS,
+// interceptor, identity, and audit gates, but do not require a second mandate
+// or an external-effect execution permit to reach the governance handler.
+const PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS = new Set(['request_approval', 'run_governance']);
 
 /**
  * run_governance delegates to executeGovern(), which owns recovery advancement
@@ -901,6 +906,9 @@ async function executeGovernedToolStructuredInternal(
       : requiresActionCRSRatification(actionCRSDecision) ? 'NEEDS_HUMAN' : 'ALLOW';
   const bootstrapInitialization = capability.bootstrapAllowed === true
     && canonicalRead.state.healthBand === 'UNINITIALIZED';
+  const principalMandateRequired = actionCapability !== 'read'
+    && !bootstrapInitialization
+    && !PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName);
   const mandateEvaluation = evaluatePrincipalMandate({
     effect,
     mandate: taskMandate?.mandate,
@@ -917,7 +925,7 @@ async function executeGovernedToolStructuredInternal(
     evaluation: ReturnType<typeof evaluatePrincipalMandate>;
     mandate: PrincipalMandate;
   } | null = null;
-  if (actionCapability !== 'read' && !bootstrapInitialization) {
+  if (principalMandateRequired) {
     if (mandateEvaluation.disposition === 'DENY') {
       policy = { ...policy, decision: 'deny', disposition: 'DENY', requiresApproval: false,
         reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
@@ -1436,7 +1444,7 @@ async function executeGovernedToolStructuredInternal(
   // Revalidate the exact mandate immediately before dispatch. This catches
   // current-task expiry, standing-delegation revocation, and short-lived plan
   // or scoped-grant authorization expiring while earlier checks were running.
-  if (actionCapability !== 'read' && !bootstrapInitialization && executionMandateEvaluation.disposition === 'ALLOW') {
+  if (principalMandateRequired && executionMandateEvaluation.disposition === 'ALLOW') {
     let latestDelegation = persistedDelegation;
     if (executionMandateEvaluation.mandateSource === 'standing_delegation'
       && persistedDelegation
@@ -1496,7 +1504,7 @@ async function executeGovernedToolStructuredInternal(
     executionPermitContext = { evaluation: finalMandateEvaluation, mandate: permitMandate };
   }
 
-  if (actionCapability !== 'read' && !bootstrapInitialization && !executionPermitContext) {
+  if (principalMandateRequired && !executionPermitContext) {
     const reason = 'No cryptographically bound execution permit could be established; handler dispatch is blocked.';
     const released = await releaseConsumedApproval();
     await persistExecutorDenialReceipt({
