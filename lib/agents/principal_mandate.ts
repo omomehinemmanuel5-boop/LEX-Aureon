@@ -381,8 +381,9 @@ export function deriveCurrentTaskMandate(input: {
   const taskScope = task.slice(sentenceStart, sentenceEnd);
   const negatedAction = /\b(?:don't|do not|never|avoid|stop|cancel|refrain from)\s+(?:send|reply|respond|forward|email|publish|post|submit|deploy|release|transfer|pay|purchase|refund|delete|remove|drop|revoke|change|rotate|update|verify|authorize|write|create|edit|modify|patch|commit|open|implement)\b/i.test(task);
   const negatedOrHypothetical = /\b(?:don't|do not|never|not|avoid|stop|cancel|refrain from|should i|should we|if i|if we|what if|might|maybe|considering|wondering whether)\b/i.test(intentPrefix);
+  const deferredAction = /\b(?:not yet|hold off|wait(?: until)?|do not proceed|don't proceed|until i confirm|after i approve|once i approve|when i confirm)\b/i.test(taskScope);
   const directivePrefix = !intentPrefix || /^(?:please(?:,)?|can you(?: please)?|could you(?: please)?|would you(?: please)?|will you(?: please)?|i want you to(?: please)?|i need you to(?: please)?|go ahead and|proceed to|you can|you may|you should|you are authorized to|i authorize you to|i approve you to|let's|now)\s*$/i.test(intentPrefix);
-  if (negatedAction || negatedOrHypothetical || !directivePrefix) return null;
+  if (negatedAction || negatedOrHypothetical || deferredAction || !directivePrefix) return null;
   const loweredTask = taskScope.toLowerCase();
   const includesLiteral = (value: string | number | undefined): boolean => {
     if (value === undefined) return true;
