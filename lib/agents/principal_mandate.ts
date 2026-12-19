@@ -10,7 +10,7 @@ import { getClient } from '../db';
  * effect and one execution identity.
  */
 
-export type MandateSource = 'current_task' | 'standing_delegation' | 'human_approval';
+export type MandateSource = 'current_task' | 'standing_delegation' | 'human_approval' | 'plan_authorization' | 'scoped_grant';
 export type MandateDisposition = 'ALLOW' | 'NEEDS_HUMAN' | 'DENY' | 'DEFER';
 export type FieldProvenanceSource =
   | 'principal_instruction'
@@ -67,12 +67,13 @@ export interface PrincipalMandate {
 }
 
 export interface DelegationRecord extends PrincipalMandate {
-  source: 'standing_delegation';
+  source: 'standing_delegation' | 'plan_authorization' | 'scoped_grant';
   capability: string;
   operation?: string;
   allowedDestinations?: string[];
   allowedResourcePaths?: string[];
   allowedRecipients?: string[];
+  allowedReplyToAddresses?: string[];
   allowedAccountIds?: string[];
   allowReplyToChanges?: boolean;
   maxAmount?: number;
@@ -262,13 +263,13 @@ export function evaluatePrincipalMandate(input: MandateEvaluationInput): Mandate
       return disposition('NEEDS_HUMAN', effectHash, ['mandate_does_not_cover_effect_field:' + fieldName], mandate);
     }
     if (!['principal_instruction', 'standing_delegation', 'human_approval'].includes(field.source)) {
-      const delegatedField = mandate.source === 'standing_delegation'
+      const delegatedField = ['standing_delegation', 'plan_authorization', 'scoped_grant'].includes(mandate.source)
         && (permittedFields.has(normalizedPath) || permittedFields.has(fieldName));
       const taskScopedPayload = mandate.source === 'current_task'
         && fieldName === 'payload' && field.source === 'model_inference' && permittedFields.has('payload');
-      const delegatedReplyTo = mandate.source === 'standing_delegation'
+      const delegatedReplyTo = ['standing_delegation', 'plan_authorization'].includes(mandate.source)
         && fieldName === 'reply_to' && input.delegation?.allowReplyToChanges === true
-        && input.delegation.allowedRecipients?.includes(String(input.effect.recipient ?? ''));
+        && input.delegation.allowedReplyToAddresses?.includes(String(input.effect.replyTo ?? ''));
       if (!delegatedField && !taskScopedPayload && !delegatedReplyTo) {
         return disposition('NEEDS_HUMAN', effectHash, ['consequential_field_has_untrusted_or_model_derived_provenance:' + fieldName], mandate);
       }
