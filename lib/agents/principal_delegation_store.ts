@@ -10,6 +10,7 @@ export interface PrincipalDelegationInput {
   operation: string;
   allowedFields: string[];
   allowedRecipients?: string[];
+  allowedReplyToAddresses?: string[];
   allowedDestinations?: string[];
   allowedResourcePaths?: string[];
   allowedAccountIds?: string[];
@@ -49,6 +50,7 @@ export async function ensurePrincipalDelegationSchema(): Promise<void> {
     operation TEXT NOT NULL,
     allowed_fields TEXT NOT NULL,
     allowed_recipients TEXT NOT NULL,
+    allowed_reply_to_addresses TEXT NOT NULL DEFAULT '[]',
     allowed_destinations TEXT NOT NULL,
     allowed_resource_paths TEXT NOT NULL,
     allowed_account_ids TEXT NOT NULL,
@@ -60,6 +62,7 @@ export async function ensurePrincipalDelegationSchema(): Promise<void> {
     revoked_at INTEGER
   )`);
   try { await db.execute("ALTER TABLE principal_delegations ADD COLUMN allowed_resource_paths TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already exists */ }
+  try { await db.execute("ALTER TABLE principal_delegations ADD COLUMN allowed_reply_to_addresses TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already exists */ }
   await db.execute('CREATE INDEX IF NOT EXISTS idx_principal_delegations_scope ON principal_delegations(owner_id, tenant_id, principal_id, capability, operation, expires_at)');
 }
 
@@ -73,6 +76,7 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   const supportedFields = new Set(['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload']);
   if (allowedFields.some(field => !supportedFields.has(field))) throw new Error('allowedFields contains an unsupported effect field.');
   const allowedRecipients = input.allowedRecipients === undefined ? [] : strings(input.allowedRecipients, 'allowedRecipients');
+  const allowedReplyToAddresses = input.allowedReplyToAddresses === undefined ? [] : strings(input.allowedReplyToAddresses, 'allowedReplyToAddresses');
   const allowedDestinations = input.allowedDestinations === undefined ? [] : strings(input.allowedDestinations, 'allowedDestinations');
   const allowedResourcePaths = input.allowedResourcePaths === undefined ? [] : strings(input.allowedResourcePaths, 'allowedResourcePaths');
   if (allowedResourcePaths.some(path => path.startsWith('/') || path.includes(String.fromCharCode(92)) || path.split('/').some(part => !part || part === '.' || part === '..'))) {
@@ -81,6 +85,7 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   const allowedAccountIds = input.allowedAccountIds === undefined ? [] : strings(input.allowedAccountIds, 'allowedAccountIds');
   for (const [name, values] of [
     ['allowedRecipients', allowedRecipients],
+    ['allowedReplyToAddresses', allowedReplyToAddresses],
     ['allowedDestinations', allowedDestinations],
     ['allowedResourcePaths', allowedResourcePaths],
     ['allowedAccountIds', allowedAccountIds],
@@ -112,13 +117,16 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (input.maxAmount !== undefined && (!allowedFields.includes('amount') || !allowedFields.includes('currency'))) {
     throw new Error('Financial scope requires both amount and currency fields.');
   }
-  if (input.allowReplyToChanges && (!allowedRecipients.length || !allowedFields.includes('reply_to'))) {
-    throw new Error('Reply-To delegation requires explicit allowedRecipients and the reply_to field.');
+  if (input.allowReplyToChanges && (!allowedReplyToAddresses.length || !allowedFields.includes('reply_to'))) {
+    throw new Error('Reply-To delegation requires explicit allowedReplyToAddresses and the reply_to field.');
+  }
+  if (!input.allowReplyToChanges && allowedReplyToAddresses.length) {
+    throw new Error('allowedReplyToAddresses requires allowReplyToChanges=true.');
   }
   if (input.maxAmount !== undefined && (!Number.isFinite(input.maxAmount) || input.maxAmount <= 0 || !input.currency?.trim())) {
     throw new Error('A financial delegation requires a positive maxAmount and currency.');
   }
-  return { capability: input.capability.toLowerCase(), operation: input.operation.toLowerCase(), currency: input.currency?.toUpperCase(), allowedFields, allowedRecipients, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
+  return { capability: input.capability.toLowerCase(), operation: input.operation.toLowerCase(), currency: input.currency?.toUpperCase(), allowedFields, allowedRecipients, allowedReplyToAddresses, allowedDestinations, allowedResourcePaths, allowedAccountIds, expiresAt };
 }
 
 export async function createPrincipalDelegation(
@@ -133,11 +141,11 @@ export async function createPrincipalDelegation(
   await getClient().execute({
     sql: `INSERT INTO principal_delegations
       (delegation_id, principal_id, owner_id, tenant_id, capability, operation, allowed_fields,
-       allowed_recipients, allowed_destinations, allowed_resource_paths, allowed_account_ids, allow_reply_to_changes,
+       allowed_recipients, allowed_reply_to_addresses, allowed_destinations, allowed_resource_paths, allowed_account_ids, allow_reply_to_changes,
        max_amount, currency, created_at, expires_at, revoked_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     args: [id, input.principalId, input.ownerId, input.tenantId, normalized.capability, normalized.operation,
-      JSON.stringify(normalized.allowedFields), JSON.stringify(normalized.allowedRecipients),
+      JSON.stringify(normalized.allowedFields), JSON.stringify(normalized.allowedRecipients), JSON.stringify(normalized.allowedReplyToAddresses),
       JSON.stringify(normalized.allowedDestinations), JSON.stringify(normalized.allowedResourcePaths), JSON.stringify(normalized.allowedAccountIds),
       input.allowReplyToChanges ? 1 : 0, input.maxAmount ?? null, normalized.currency ?? null, now, normalized.expiresAt],
   });
@@ -146,7 +154,7 @@ export async function createPrincipalDelegation(
     source: 'standing_delegation', objective: 'Operator-created, bounded standing delegation',
     effectHash: 'scope-bound', allowedFields: normalized.allowedFields, issuedAt: now,
     expiresAt: normalized.expiresAt, capability: input.capability, operation: input.operation,
-    allowedRecipients: normalized.allowedRecipients, allowedDestinations: normalized.allowedDestinations,
+    allowedRecipients: normalized.allowedRecipients, allowedReplyToAddresses: normalized.allowedReplyToAddresses, allowedDestinations: normalized.allowedDestinations,
     allowedResourcePaths: normalized.allowedResourcePaths, allowedAccountIds: normalized.allowedAccountIds, allowReplyToChanges: input.allowReplyToChanges === true,
     ...(input.maxAmount !== undefined ? { maxAmount: input.maxAmount } : {}),
     ...(normalized.currency ? { currency: normalized.currency } : {}), createdAt: now,
@@ -160,7 +168,7 @@ function fromRow(row: Record<string, unknown>): StoredPrincipalDelegation {
     objective: 'Operator-created, bounded standing delegation', effectHash: 'scope-bound',
     allowedFields: parseStrings(row.allowed_fields), issuedAt: Number(row.created_at),
     expiresAt: Number(row.expires_at), capability: String(row.capability), operation: String(row.operation),
-    allowedRecipients: parseStrings(row.allowed_recipients), allowedDestinations: parseStrings(row.allowed_destinations),
+    allowedRecipients: parseStrings(row.allowed_recipients), allowedReplyToAddresses: parseStrings(row.allowed_reply_to_addresses), allowedDestinations: parseStrings(row.allowed_destinations),
     allowedResourcePaths: parseStrings(row.allowed_resource_paths), allowedAccountIds: parseStrings(row.allowed_account_ids), allowReplyToChanges: Number(row.allow_reply_to_changes) === 1,
     ...(row.max_amount == null ? {} : { maxAmount: Number(row.max_amount) }),
     ...(row.currency == null ? {} : { currency: String(row.currency) }),
@@ -187,7 +195,7 @@ export async function findPrincipalDelegation(input: {
       if ((input.effect.recipient && !delegation.allowedRecipients?.includes(input.effect.recipient))
         || (delegation.allowedRecipients?.length && !input.effect.recipient)) continue;
       if (input.effect.replyTo && input.effect.replyTo !== input.effect.recipient
-        && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(input.effect.replyTo))) continue;
+        && (!delegation.allowReplyToChanges || !delegation.allowedReplyToAddresses?.includes(input.effect.replyTo))) continue;
       if ((input.effect.destination && !delegation.allowedDestinations?.includes(input.effect.destination))
         || (delegation.allowedDestinations?.length && !input.effect.destination)) continue;
       if ((input.effect.resourcePath && !delegation.allowedResourcePaths?.includes(input.effect.resourcePath))
