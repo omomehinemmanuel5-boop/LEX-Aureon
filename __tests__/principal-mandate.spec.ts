@@ -104,9 +104,10 @@ describe('principal-defined delegated authority', () => {
       allowedRecipients: ['supplier@example.com'],
       allowedFields: ['recipient', 'payload'],
     };
+    const { recipient: _recipient, ...effectWithoutRecipient } = effect;
     expect(evaluatePrincipalMandate({
       ...base,
-      effect: { ...effect, recipient: undefined },
+      effect: effectWithoutRecipient,
       mandate: undefined,
       delegation: scoped,
     }).disposition).toBe('NEEDS_HUMAN');
