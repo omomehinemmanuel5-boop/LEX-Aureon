@@ -7,6 +7,7 @@ const base = {
   tenantId: 'tenant-1',
   capability: 'email',
   operation: 'send_email',
+  objective: 'Send routine supplier updates to the explicitly named supplier.',
   allowedFields: ['recipient', 'payload'],
   allowedRecipients: ['supplier@example.com'],
   expiresAt: 10_000,
