@@ -74,7 +74,7 @@ async function persistNonStateMovingMcpReceipt(input: {
   actorId: string;
   toolName: string;
   args: Record<string, unknown>;
-  decision: 'DENIED_LOCKED' | 'DENIED_BLOCKED' | 'APPROVAL_REQUIRED' | 'PRINCIPAL_DELEGATION_CREATED' | 'PRINCIPAL_DELEGATION_REVOKED' | 'PRINCIPAL_DELEGATION_REVOKE_NOOP';
+  decision: 'DENIED_LOCKED' | 'DENIED_BLOCKED' | 'APPROVAL_REQUIRED' | 'PRINCIPAL_DELEGATION_APPROVAL_REQUIRED' | 'PRINCIPAL_DELEGATION_CREATED' | 'PRINCIPAL_DELEGATION_REVOKED' | 'PRINCIPAL_DELEGATION_REVOKE_NOOP';
   reason: string;
   state?: { C: number; R: number; S: number; M: number; sigmaViol: number };
 }): Promise<void> {
