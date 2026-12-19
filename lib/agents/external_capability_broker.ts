@@ -73,11 +73,11 @@ function accountEnvelope(args: Record<string, unknown>): {
 } {
   const pick = (values: unknown[]) => values.find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const sourceAccountId = pick([
-    args.source_account_id, args.from_account_id, args.sourceAccountId, args.fromAccount,
+    args.source_account_id, args.from_account_id, args.source_account, args.from_account, args.sourceAccountId, args.fromAccount,
     args.source_iban, args.from_iban,
   ]);
   const destinationAccountId = pick([
-    args.destination_account_id, args.to_account_id, args.destinationAccountId, args.toAccount,
+    args.destination_account_id, args.to_account_id, args.destination_account, args.to_account, args.destinationAccountId, args.toAccount,
     args.destination_iban, args.to_iban,
   ]);
   const accountId = sourceAccountId || destinationAccountId ? undefined
