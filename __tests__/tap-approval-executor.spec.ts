@@ -2,18 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { registerExecutionPermitMock, consumeSignedExecutionPermitMock, signExecutionPermitClaimsMock } = vi.hoisted(() => ({ registerExecutionPermitMock: vi.fn(async () => undefined), consumeSignedExecutionPermitMock: vi.fn(async () => ({ consumed: true, permitId: 'p', decisionId: 'd', reason: 'consumed' })), signExecutionPermitClaimsMock: vi.fn(() => 'permit') }));
 vi.mock('../lib/agents/principal_mandate', async (importOriginal) => { const actual = await importOriginal<typeof import('../lib/agents/principal_mandate')>(); return { ...actual, registerExecutionPermit: registerExecutionPermitMock, consumeSignedExecutionPermit: consumeSignedExecutionPermitMock, signExecutionPermitClaims: signExecutionPermitClaimsMock }; });
-const { readCanonicalGovernanceState, canonicalExecutionAllowed, interceptToolCall, consumeApprovalRequest, approvalArgsHash, consumeScopedGrant, writeGovernanceReceipt } = vi.hoisted(() => ({
+const { readCanonicalGovernanceState, canonicalExecutionAllowed, interceptToolCall, consumeApprovalRequest, approvalArgsHash, releaseConsumedApprovalRequest, consumeScopedGrant, writeGovernanceReceipt } = vi.hoisted(() => ({
   readCanonicalGovernanceState: vi.fn(),
   canonicalExecutionAllowed: vi.fn(),
   interceptToolCall: vi.fn(),
   consumeApprovalRequest: vi.fn(),
   approvalArgsHash: vi.fn(() => 'bound-hash'),
+  releaseConsumedApprovalRequest: vi.fn(async () => true),
   consumeScopedGrant: vi.fn(),
   writeGovernanceReceipt: vi.fn(async () => undefined),
 }));
 vi.mock('../lib/agents/canonical_governance_state', () => ({ readCanonicalGovernanceState, canonicalExecutionAllowed }));
 vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall, interceptToolCallDeferred: interceptToolCall, commitDeferredInterceptorDecision: async (d: { approved: boolean }) => d }));
-vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash }));
+vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash, releaseConsumedApprovalRequest }));
 vi.mock('../lib/scoped_grants', () => ({ consumeScopedGrant }));
 vi.mock('../lib/agents/principal_delegation_store', () => ({ findPrincipalDelegation: vi.fn(async () => null) }));
 vi.mock('../lib/agents/governance_commit', () => ({ writeGovernanceReceipt }));
