@@ -53,7 +53,7 @@ function recipientEnvelope(args: Record<string, unknown>): string | undefined {
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   if (explicit) return explicit;
   return typeof args.email === 'string'
-    && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(args.email.trim())
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim())
     ? args.email.trim() : undefined;
 }
 
