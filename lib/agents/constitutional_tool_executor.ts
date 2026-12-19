@@ -9,7 +9,7 @@ import {
   type ActionCRSOutcome,
 } from './action_provenance_crs';
 import { currentActionProvenance, recordExecutorActionProvenance } from './action_provenance_context';
-import { deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, type DelegationRecord, type EffectEnvelope, type FieldProvenance } from './principal_mandate';
+import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type DelegationRecord, type EffectEnvelope, type FieldProvenance, type PrincipalMandate } from './principal_mandate';
 /**
  * Constitutional tool executor.
  *
