@@ -59,6 +59,7 @@ export async function ensurePrincipalDelegationSchema(): Promise<void> {
     expires_at INTEGER NOT NULL,
     revoked_at INTEGER
   )`);
+  try { await db.execute("ALTER TABLE principal_delegations ADD COLUMN allowed_resource_paths TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already exists */ }
   await db.execute('CREATE INDEX IF NOT EXISTS idx_principal_delegations_scope ON principal_delegations(owner_id, tenant_id, principal_id, capability, operation, expires_at)');
 }
 
