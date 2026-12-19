@@ -42,6 +42,17 @@ describe('standing principal delegation scope validation', () => {
     }, 1_000).allowedFields).toContain('reply_to');
   });
 
+
+  it('rejects wildcard recipients, destinations, accounts, and paths', () => {
+    expect(() => validatePrincipalDelegationInput({
+      ...base, allowedRecipients: ['*@example.com'],
+    }, 1_000)).toThrow(/cannot contain wildcard values/);
+    expect(() => validatePrincipalDelegationInput({
+      ...base, allowedRecipients: undefined, allowedDestinations: ['https://*.example.com'],
+      allowedFields: ['destination', 'payload'],
+    }, 1_000)).toThrow(/cannot contain wildcard values/);
+  });
+
   it('rejects unsafe or traversing resource paths', () => {
     expect(() => validatePrincipalDelegationInput({
       ...base, allowedRecipients: undefined, allowedFields: ['resource_path', 'payload'],
