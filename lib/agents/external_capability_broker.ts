@@ -140,7 +140,7 @@ export async function governExternalAction(input: {
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
     const replyTo = [input.actionArgs.reply_to, input.actionArgs.replyTo]
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-    const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint]
+    const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint, input.actionArgs.branch, input.actionArgs.head, input.actionArgs.repository, input.actionArgs.repo]
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
     const resourcePath = [input.actionArgs.path, input.actionArgs.file_path]
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
