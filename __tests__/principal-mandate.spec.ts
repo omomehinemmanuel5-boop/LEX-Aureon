@@ -38,7 +38,6 @@ const base = {
   mandate,
   fieldProvenance: [
     { path: 'recipient', source: 'principal_instruction' as const },
-    { path: 'payload', source: 'model_inference' as const },
   ],
   capabilityAuthorized: true,
   constitutional: 'ALLOW' as const,
@@ -66,6 +65,12 @@ describe('principal-defined delegated authority', () => {
 
   it('defers when constitutional state is unavailable', () => {
     expect(evaluatePrincipalMandate({ ...base, constitutional: 'DEFER' }).disposition).toBe('DEFER');
+  });
+
+  it('requires human confirmation for model-generated payload outside explicit principal provenance', () => {
+    expect(evaluatePrincipalMandate({
+      ...base, fieldProvenance: [{ path: 'payload', source: 'model_inference' }],
+    }).disposition).toBe('NEEDS_HUMAN');
   });
 
   it('requires human confirmation for model-selected recipients without a standing delegation', () => {
