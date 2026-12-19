@@ -398,6 +398,9 @@ export async function consumeExternalAction(input: {
 }): Promise<{ granted: boolean; disposition: GovernanceDisposition; approvalId?: string; executionPermit?: string; effectHash?: string; mandateDecisionId?: string; reason: string }> {
   const capability = await getDiscoveredToolCapability(input.environmentId, input.manifest.name);
   if (!capability) return { granted: false, disposition: 'DEFER', reason: 'Discovered capability is missing or expired; rediscover before execution.' };
+  if (!externalCapabilityAuthorized(capability)) {
+    return { granted: false, disposition: 'DENY', reason: 'External capability is unresolved or no longer authorized; approval was not consumed.' };
+  }
 
   // The execution permit binds to the manifest that was reviewed, not merely
   // the tool name. Reject manifest drift before consuming the one-time token.
