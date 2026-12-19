@@ -1064,7 +1064,13 @@ async function handlePost(req: Request) {
             approvalToken: typeof args.approval_token === 'string' ? args.approval_token : undefined,
             taskContext: typeof args.task_context === 'string' ? args.task_context.slice(0, 4096) : undefined,
           });
-          return mcpToolResult(id, result);
+          return mcpToolResult(id, result.executionPermit
+            ? {
+                ...result, granted: false, permit_issued: true, execution_may_begin: false,
+                session_id: sessionId,
+                next_step: 'Call consume_execution_permit with this signed permit and the unchanged environment_id, manifest, action_args, and session_id. Execute only if that second call returns execution_may_begin=true.',
+              }
+            : result);
         }
         if (toolName === 'authorize_external_action') {
           const targetActorId = typeof args.target_actor_id === 'string' ? args.target_actor_id.trim() : '';
@@ -1080,7 +1086,13 @@ async function handlePost(req: Request) {
               risk: review.risk, receipt_id: review.receiptId ?? null,
             });
           }
-          if (!review.approvalRequired) return mcpToolResult(id, review);
+          if (!review.approvalRequired) return mcpToolResult(id, review.executionPermit
+            ? {
+                ...review, granted: false, permit_issued: true, execution_may_begin: false,
+                session_id: sessionId,
+                next_step: 'Call consume_execution_permit with this signed permit and the unchanged environment_id, manifest, action_args, and session_id. Execute only if that second call returns execution_may_begin=true.',
+              }
+            : review);
           const pending = await createApprovalRequest({
             ownerId,
             tenantId: tenantId ?? '',
