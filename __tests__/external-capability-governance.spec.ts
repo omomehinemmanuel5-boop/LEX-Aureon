@@ -267,14 +267,39 @@ describe('external capability governance boundary', () => {
 
     expect(mocks.consumeSignedExecutionPermit).toHaveBeenCalledWith(expect.objectContaining({
       token: 'signed-execution-permit',
-      ownerId: 'owner-test',
-      tenantId: 'tenant-test',
-      sessionId: 'external-permit-consume',
+      identity: {
+        principalId: 'api_key:test', ownerId: 'owner-test',
+        tenantId: 'tenant-test', sessionId: 'external-permit-consume',
+      },
     }));
     expect(result).toMatchObject({
       granted: true, disposition: 'ALLOW',
       effectHash: 'effect-hash',
     });
+  });
+
+  it('does not consume a human approval when the discovered capability is unresolved', async () => {
+    const manifest = {
+      name: 'unknown_external_tool',
+      description: 'Unclassified extension operation',
+      inputSchema: { type: 'object', properties: { payload: { type: 'object' } } },
+    };
+    const discovered = { ...resolveToolManifest('test-env', manifest), confidence: 'unresolved' as const };
+    mocks.getDiscoveredToolCapability.mockResolvedValue(discovered as never);
+
+    const result = await consumeExternalAction({
+      environmentId: 'test-env',
+      manifest,
+      actionArgs: { payload: { value: 'synthetic-only' } },
+      sessionId: 'unresolved-capability-test',
+      actorId: 'api_key:test',
+      ownerId: 'owner-test',
+      tenantId: 'tenant-test',
+      approvalRequestId: 'request-once',
+    });
+
+    expect(result).toMatchObject({ granted: false, disposition: 'DENY' });
+    expect(mocks.consumeApprovalRequest).not.toHaveBeenCalled();
   });
 
   it('refuses external execution when no tenant-bound approval request is supplied', async () => {
