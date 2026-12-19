@@ -65,6 +65,7 @@ export interface DelegationRecord extends PrincipalMandate {
   operation?: string;
   allowedDestinations?: string[];
   allowedRecipients?: string[];
+  allowedAccountIds?: string[];
   allowReplyToChanges?: boolean;
   maxAmount?: number;
   currency?: string;
@@ -148,10 +149,9 @@ function identityMatches(
 function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope): boolean {
   if (delegation.capability !== effect.capability) return false;
   if (delegation.operation && delegation.operation !== effect.operation) return false;
-  if (effect.destination && delegation.allowedDestinations?.length
-    && !delegation.allowedDestinations.includes(effect.destination)) return false;
-  if (effect.recipient && delegation.allowedRecipients?.length
-    && !delegation.allowedRecipients.includes(effect.recipient)) return false;
+  if (effect.destination && !delegation.allowedDestinations?.includes(effect.destination)) return false;
+  if (effect.recipient && !delegation.allowedRecipients?.includes(effect.recipient)) return false;
+  if (effect.accountId && !delegation.allowedAccountIds?.includes(effect.accountId)) return false;
   if (effect.amount !== undefined) {
     if (delegation.maxAmount === undefined || effect.amount > delegation.maxAmount) return false;
     if (delegation.currency && delegation.currency !== effect.currency) return false;
@@ -206,7 +206,7 @@ export function evaluatePrincipalMandate(input: MandateEvaluationInput): Mandate
     && candidate.expiresAt > now
     && candidate.issuedAt <= now
     && identityMatches(candidate, identity)
-    && candidate.effectHash === effectHash,
+    && (candidate.source === 'standing_delegation' || candidate.effectHash === effectHash),
   );
   if (!mandate) {
     return disposition('NEEDS_HUMAN', effectHash, ['no_current_mandate_matches_exact_effect']);
@@ -221,16 +221,23 @@ export function evaluatePrincipalMandate(input: MandateEvaluationInput): Mandate
   }
 
   const permittedFields = new Set(mandate.allowedFields);
-  const sensitive = new Set(['recipient', 'reply_to', 'destination', 'account_id', 'amount', 'currency', 'payload', 'attachments']);
+  const sensitive = new Set(['recipient', 'reply_to', 'to', 'cc', 'bcc', 'destination', 'account_id', 'amount', 'currency', 'payload', 'attachments']);
   for (const field of input.fieldProvenance) {
     const normalizedPath = field.path.toLowerCase().replace(/^\$\.?/, '');
-    const fieldName = normalizedPath.split(/[.[]/)[0].replace(/\]$/, '');
+    const fieldName = normalizedPath.split(/[.\[]/)[0].replace(/\]$/, '');
     if (!sensitive.has(fieldName)) continue;
     if (!permittedFields.has(normalizedPath) && !permittedFields.has(fieldName)) {
       return disposition('NEEDS_HUMAN', effectHash, ['mandate_does_not_cover_effect_field:' + fieldName], mandate);
     }
     if (!['principal_instruction', 'standing_delegation', 'human_approval'].includes(field.source)) {
-      if (mandate.source !== 'standing_delegation' || !permittedFields.has(normalizedPath) && !permittedFields.has(fieldName)) {
+      const delegatedField = mandate.source === 'standing_delegation'
+        && (permittedFields.has(normalizedPath) || permittedFields.has(fieldName));
+      const taskScopedPayload = mandate.source === 'current_task'
+        && fieldName === 'payload' && field.source === 'model_inference' && permittedFields.has('payload');
+      const delegatedReplyTo = mandate.source === 'standing_delegation'
+        && fieldName === 'reply_to' && input.delegation?.allowReplyToChanges === true
+        && input.delegation.allowedRecipients?.includes(String(input.effect.recipient ?? ''));
+      if (!delegatedField && !taskScopedPayload && !delegatedReplyTo) {
         return disposition('NEEDS_HUMAN', effectHash, ['consequential_field_has_untrusted_or_model_derived_provenance:' + fieldName], mandate);
       }
     }
