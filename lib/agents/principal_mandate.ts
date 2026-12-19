@@ -388,13 +388,13 @@ export function deriveCurrentTaskMandate(input: {
   const taskScope = task.slice(sentenceStart, sentenceEnd);
   if (input.effect.capability === 'email') {
     const scopedText = taskScope.toLowerCase();
-    const emailPattern = /[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}/gi;
+    const emailPattern = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
     for (const match of taskScope.matchAll(emailPattern)) {
       const email = match[0].toLowerCase();
       const before = scopedText.slice(Math.max(0, match.index! - 48), match.index!);
-      const primary = /(?:\\bto\\s+|\\bemail\\s+|\\brecipient\\s*(?::|is)?\\s*|\\baddressed to\\s+)$/i.test(before);
-      const replyTo = /(?:\\breply[- ]to(?:\\s+address)?\\s*(?::|is)\\s*|\\bset\\s+reply[- ]to\\s+to\\s+)$/i.test(before);
-      const excluded = /\\b(?:not|never|except|instead of|rather than|without|exclude(?:d|s|ing)?)\\b[^.!?;\\n]{0,24}$/i.test(before);
+      const primary = /(?:\bto\s+|\bemail\s+|\brecipient\s*(?::|is)?\s*|\baddressed to\s+)$/i.test(before);
+      const replyTo = /(?:\breply[- ]to(?:\s+address)?\s*(?::|is)\s*|\bset\s+reply[- ]to\s+to\s+)$/i.test(before);
+      const excluded = /\b(?:not|never|except|instead of|rather than|without|exclude(?:d|s|ing)?)\b[^.!?;\n]{0,24}$/i.test(before);
       if (excluded) continue;
       if (!primary && !replyTo) return null;
       if (primary && input.effect.recipient?.toLowerCase() !== email) return null;
