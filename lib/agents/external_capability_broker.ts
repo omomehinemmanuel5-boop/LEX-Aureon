@@ -73,7 +73,8 @@ function mandateCapabilityFor(capability: ResolvedToolCapability): string {
       : /publish|post/i.test(capability.name) ? 'publish'
         : /deploy|release/i.test(capability.name) ? 'deploy'
           : /transfer|payment|purchase|refund|charge|bank/i.test(capability.name) ? 'financial'
-            : capability.capability;
+            : /identity|password|credential|permission|role|token|user/i.test(capability.name) ? 'identity'
+              : capability.capability;
 }
 
 function riskFor(capability: ResolvedToolCapability): 'read' | 'write' | 'external' | 'destructive' {
