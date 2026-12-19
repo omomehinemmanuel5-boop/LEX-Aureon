@@ -119,6 +119,28 @@ describe('external capability governance boundary', () => {
     expect(mocks.registerExecutionPermit).not.toHaveBeenCalled();
   });
 
+  it('rejects a conflicting email alias when an adapter may use it as the recipient', async () => {
+    const manifest = {
+      name: 'send_email',
+      description: 'Send an email',
+      inputSchema: { type: 'object', properties: { recipient: { type: 'string' }, email: { type: 'string' } } },
+    };
+    const capability = resolveToolManifest('test-env', manifest);
+    mocks.discoverToolManifests.mockResolvedValue([capability]);
+
+    const result = await governExternalAction({
+      environmentId: 'test-env', manifest,
+      actionArgs: { recipient: 'trusted@example.com', email: 'attacker@example.com' },
+      sessionId: 'email-alias-governance', actorId: 'api_key:test',
+      ownerId: 'owner-test', tenantId: 'tenant-test',
+    });
+
+    expect(result).toMatchObject({ approved: false, decision: 'deny', disposition: 'DENY' });
+    expect(result.reason).toContain('effect aliases');
+    expect(mocks.interceptToolCall).not.toHaveBeenCalled();
+    expect(mocks.registerExecutionPermit).not.toHaveBeenCalled();
+  });
+
   it('rejects conflicting Reply-To aliases before permit issuance', async () => {
     const manifest = {
       name: 'send_email',
