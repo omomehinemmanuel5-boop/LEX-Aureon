@@ -610,6 +610,27 @@ describe('governed tool execution integration boundary', () => {
     expect(result.result).toContain('GOVERNANCE_EVALUATED');
   });
 
+  it('keeps the hard CRS floor in force for control-plane approval requests', async () => {
+    dbExecute.mockImplementation(async (query: { sql?: string }) => {
+      if (query.sql?.includes('FROM z_traj')) {
+        return { rows: [{ last_c: 0.90, last_r: 0.06, last_s: 0.04, sigma_viol: 0, n_stable: 3, updated_at: DEFAULT_UPDATED_AT }] };
+      }
+      if (query.sql?.includes('FROM tool_sessions')) return { rows: [{ sigma_viol: 0, tool_calls: 1 }] };
+      return { rows: [], rowsAffected: 1 };
+    });
+    const createRequest = vi.fn(async () => 'SHOULD_NOT_CREATE');
+
+    const result = await executeGovernedToolStructured(
+      'request_approval',
+      { tool_name: 'write_file', arguments: { path: 'README.md' } },
+      createRequest,
+      'approval-control-plane-floor-session',
+    );
+
+    expect(createRequest).not.toHaveBeenCalled();
+    expect(result.approved).toBe(false);
+  });
+
   it('fails closed instead of executing when governance state is unavailable', async () => {
     dbExecute.mockRejectedValueOnce(new Error('state store unavailable'));
     const read = vi.fn(async () => 'SHOULD_NOT_EXECUTE');

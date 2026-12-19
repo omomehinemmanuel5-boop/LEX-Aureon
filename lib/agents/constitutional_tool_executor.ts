@@ -76,6 +76,33 @@ const APPROVAL_CONTROL_TOOLS = new Set(['request_approval']);
 const PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS = new Set(['request_approval', 'run_governance']);
 
 /**
+ * Control-plane admission is not external-effect authorization. These fixed
+ * handlers may create an approval request or evaluate governance while the
+ * trajectory is RESTORING, but never below the hard CRS floor, with invalid
+ * canonical evidence, or when canonical authorization is denied.
+ */
+function controlPlaneExecutionAllowed(
+  state: CanonicalGovernanceState,
+  bootstrapAllowed = false,
+): { allowed: boolean; reason?: string } {
+  if (!state.trajectoryAvailable) {
+    return bootstrapAllowed
+      ? { allowed: true }
+      : { allowed: false, reason: 'Canonical trajectory state is uninitialized; this control-plane tool is not bootstrap-authorized.' };
+  }
+  if (!Number.isFinite(state.M) || state.M < CONSTITUTION.TAU_FLOOR) {
+    return { allowed: false, reason: `Canonical M=${String(state.M)} is below the hard CRS floor; control-plane execution is suspended.` };
+  }
+  if (!sigmaWithinBound(state.sigmaViol)) {
+    return { allowed: false, reason: 'Canonical sigma violations are outside the permitted bound; control-plane execution is suspended.' };
+  }
+  if (state.authorization === 'denied') {
+    return { allowed: false, reason: 'Canonical authorization state denies control-plane execution.' };
+  }
+  return { allowed: true };
+}
+
+/**
  * run_governance delegates to executeGovern(), which owns recovery advancement
  * for direct API callers. Advancing here as well would count two recovery
  * observations for one MCP request; executeGovern() also correctly skips
@@ -594,7 +621,9 @@ async function executeGovernedToolStructuredInternal(
     };
   }
 
-  const canonicalGate = canonicalExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true);
+  const canonicalGate = PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName)
+    ? controlPlaneExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true)
+    : canonicalExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true);
   if (!canonicalGate.allowed) {
     // The preflight recovery pulse above is the only mutation allowed for this
     // request. A second pulse here would double-count stability observations.
@@ -1415,7 +1444,9 @@ async function executeGovernedToolStructuredInternal(
     const dispatchState = dispatchRead.available ? dispatchRead.state : undefined;
     const bandBreach = dispatchState ? recoveryBandBreachReason(dispatchState) : null;
     const dispatchGate = dispatchState
-      ? canonicalExecutionAllowed(dispatchState, capability.bootstrapAllowed === true)
+      ? PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName)
+        ? controlPlaneExecutionAllowed(dispatchState, capability.bootstrapAllowed === true)
+        : canonicalExecutionAllowed(dispatchState, capability.bootstrapAllowed === true)
       : { allowed: false, reason: bandBreach };
     if (!dispatchGate.allowed || bandBreach) {
       let breachRecorded = false;
