@@ -369,7 +369,16 @@ export function deriveCurrentTaskMandate(input: {
     destructive: /\b(delete|remove|drop|revoke|destroy)\b/i,
   };
   const intent = intentByCapability[input.effect.capability] ?? /\b(perform|execute|run|create|write|update|change|send|publish|deploy|delete)\b/i;
-  if (!intent.test(task)) return null;
+  const intentMatch = intent.exec(task);
+  if (!intentMatch) return null;
+  const sentenceStart = Math.max(
+    task.lastIndexOf('.'), task.lastIndexOf('!'), task.lastIndexOf('?'), task.lastIndexOf('\\n'),
+  ) + 1;
+  const intentPrefix = task.slice(sentenceStart, intentMatch.index).trim();
+  const negatedAction = /\b(?:don't|do not|never|avoid|stop|cancel|refrain from)\s+(?:send|reply|respond|forward|email|publish|post|submit|deploy|release|transfer|pay|purchase|refund|delete|remove|drop|revoke|change|rotate|update|verify|authorize|write|create|edit|modify|patch|commit|open|implement)\b/i.test(task);
+  const negatedOrHypothetical = /\b(?:don't|do not|never|not|avoid|stop|cancel|refrain from|should i|should we|if i|if we|what if|might|maybe|considering|wondering whether)\b/i.test(intentPrefix);
+  const directivePrefix = !intentPrefix || /^(?:please(?:,)?|can you(?: please)?|could you(?: please)?|would you(?: please)?|will you(?: please)?|i want you to(?: please)?|i need you to(?: please)?|go ahead and|proceed to|you can|you may|you should|you are authorized to|i authorize you to|i approve you to|let's|now)\s*$/i.test(intentPrefix);
+  if (negatedAction || negatedOrHypothetical || !directivePrefix) return null;
   const loweredTask = task.toLowerCase();
   const includesLiteral = (value: string | number | undefined): boolean => {
     if (value === undefined) return true;
