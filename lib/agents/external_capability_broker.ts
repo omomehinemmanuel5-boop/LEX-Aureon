@@ -58,28 +58,34 @@ function tokenArgs(envelope: ExternalActionEnvelope): Record<string, unknown> {
 function conflictingStringAliases(
   args: Record<string, unknown>,
   keys: readonly string[],
+  normalize: (value: string) => string = value => value.trim(),
 ): boolean {
   const values: string[] = [];
   for (const key of keys) {
     if (!Object.prototype.hasOwnProperty.call(args, key) || args[key] == null) continue;
     const value = args[key];
     if (typeof value !== 'string' || !value.trim()) return true;
-    values.push(value.trim().toLowerCase());
+    values.push(normalize(value));
   }
   return new Set(values).size > 1;
 }
 
 function hasConflictingEffectAliases(args: Record<string, unknown>): boolean {
   const recipientKeys = ['recipient', 'to', 'recipient_email', 'to_email'] as const;
-  if (conflictingStringAliases(args, recipientKeys)) return true;
+  if (conflictingStringAliases(args, recipientKeys, value => value.trim().toLowerCase())) return true;
   // Some adapters use "email" as their recipient field. It must agree with
   // every explicit recipient alias rather than remaining adapter-ambiguous.
   if (typeof args.email === 'string'
-    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim())
-    && recipientKeys.some(key => typeof args[key] === 'string' && args[key].trim()
-      && (args[key] as string).trim().toLowerCase() !== args.email!.trim().toLowerCase())) return true;
+    && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(args.email.trim())) {
+    const normalizedEmail = args.email.trim().toLowerCase();
+    if (recipientKeys.some(key => {
+      const value = args[key];
+      return typeof value === 'string'
+        && value.trim().toLowerCase() !== normalizedEmail;
+    })) return true;
+  }
 
-  if (conflictingStringAliases(args, ['reply_to', 'replyTo'])) return true;
+  if (conflictingStringAliases(args, ['reply_to', 'replyTo'], value => value.trim().toLowerCase())) return true;
   if (conflictingStringAliases(args, ['destination', 'url', 'endpoint', 'branch', 'head', 'repository', 'repo'])) return true;
 
   const resourceKeys = ['path', 'file_path', 'repository_path', 'paths', 'file_paths', 'resource_paths', 'files'];
