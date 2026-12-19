@@ -27,6 +27,8 @@ export interface EffectEnvelope {
   sessionId: string;
   capability: string;
   operation: string;
+  environmentId?: string;
+  manifestHash?: string;
   destination?: string;
   recipient?: string;
   replyTo?: string;
