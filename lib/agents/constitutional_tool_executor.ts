@@ -787,9 +787,9 @@ async function executeGovernedToolStructuredInternal(
   for (const values of resourceArrays) if (values.length === 1 && typeof values[0] === 'string') resourceCandidates.push(values[0]);
   const uniqueResourcePaths = [...new Set(resourceCandidates)];
   const resourcePath = resourceArrayAmbiguous || uniqueResourcePaths.length !== 1 ? undefined : uniqueResourcePaths[0];
-  const sourceAccountId = firstString(args.source_account_id, args.from_account_id, args.sourceAccountId,
+  const sourceAccountId = firstString(args.source_account_id, args.from_account_id, args.source_account, args.from_account, args.sourceAccountId,
     args.fromAccount, args.source_iban, args.from_iban);
-  const destinationAccountId = firstString(args.destination_account_id, args.to_account_id, args.destinationAccountId,
+  const destinationAccountId = firstString(args.destination_account_id, args.to_account_id, args.destination_account, args.to_account, args.destinationAccountId,
     args.toAccount, args.destination_iban, args.to_iban);
   const accountId = sourceAccountId || destinationAccountId
     ? undefined : firstString(args.account_id, args.accountId, args.account);
