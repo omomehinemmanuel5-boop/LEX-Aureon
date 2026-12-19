@@ -609,35 +609,39 @@ export async function consumeSignedExecutionPermit(input: {
     if (claims.mandateSource === 'standing_delegation') {
       await getClient().execute(`CREATE TABLE IF NOT EXISTS principal_delegations (
         delegation_id TEXT PRIMARY KEY, principal_id TEXT NOT NULL, owner_id TEXT NOT NULL,
-        tenant_id TEXT NOT NULL, capability TEXT NOT NULL, operation TEXT NOT NULL,
+        tenant_id TEXT NOT NULL, capability TEXT NOT NULL, operation TEXT NOT NULL, objective TEXT NOT NULL DEFAULT '',
         allowed_fields TEXT NOT NULL, allowed_recipients TEXT NOT NULL, allowed_reply_to_addresses TEXT NOT NULL DEFAULT '[]', allowed_destinations TEXT NOT NULL,
         allowed_resource_paths TEXT NOT NULL DEFAULT '[]', allowed_account_ids TEXT NOT NULL,
         allow_reply_to_changes INTEGER NOT NULL DEFAULT 0, max_amount REAL, currency TEXT,
         created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER
       )`);
-      const activeDelegation = await getClient().execute({
-        sql: `SELECT delegation_id FROM principal_delegations
-              WHERE delegation_id = ? AND principal_id = ? AND owner_id = ? AND tenant_id = ?
-                AND revoked_at IS NULL AND expires_at > ? LIMIT 1`,
-        args: [claims.mandateId, claims.principalId, claims.ownerId, claims.tenantId, now],
-      });
-      if (activeDelegation.rows.length !== 1) {
-        return { consumed: false, permitId: claims.permitId, decisionId: claims.decisionId,
-          reason: 'standing_delegation_revoked_or_expired_before_execution' };
-      }
     }
     await ensureExecutionPermitSchema();
+    const standingDelegationGuard = claims.mandateSource === 'standing_delegation'
+      ? `AND EXISTS (
+          SELECT 1 FROM principal_delegations d
+          WHERE d.delegation_id = ? AND d.principal_id = ? AND d.owner_id = ? AND d.tenant_id = ?
+            AND d.revoked_at IS NULL AND d.expires_at > ? AND TRIM(d.objective) <> ''
+        )`
+      : '';
     const result = await getClient().execute({
       sql: `UPDATE principal_execution_permits SET status = 'consumed', consumed_at = ?
             WHERE permit_id = ? AND decision_id = ? AND mandate_id = ?
               AND principal_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ?
-              AND effect_hash = ? AND status = 'issued' AND expires_at > ?`,
-      args: [now, claims.permitId, claims.decisionId, claims.mandateId, claims.principalId,
-        claims.ownerId, claims.tenantId, claims.sessionId, claims.effectHash, now],
+              AND effect_hash = ? AND status = 'issued' AND expires_at > ? ${standingDelegationGuard}`,
+      args: [
+        now, claims.permitId, claims.decisionId, claims.mandateId, claims.principalId,
+        claims.ownerId, claims.tenantId, claims.sessionId, claims.effectHash, now,
+        ...(claims.mandateSource === 'standing_delegation'
+          ? [claims.mandateId, claims.principalId, claims.ownerId, claims.tenantId, now]
+          : []),
+      ],
     });
     if ((result.rowsAffected ?? 0) !== 1) {
       return { consumed: false, permitId: claims.permitId, decisionId: claims.decisionId,
-        reason: 'execution_permit_missing_expired_or_already_consumed' };
+        reason: claims.mandateSource === 'standing_delegation'
+          ? 'execution_permit_missing_expired_consumed_or_delegation_revoked'
+          : 'execution_permit_missing_expired_or_already_consumed' };
     }
     return { consumed: true, permitId: claims.permitId, decisionId: claims.decisionId,
       reason: 'exact_execution_permit_consumed_once' };
