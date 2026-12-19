@@ -102,6 +102,12 @@ export function validatePrincipalDelegationInput(input: PrincipalDelegationInput
   if (['email', 'messaging'].includes(capability) && !allowedRecipients.length) {
     throw new Error('Email and messaging delegations require explicit allowedRecipients.');
   }
+  if (capability === 'email' && allowedRecipients.some(value => !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value))) {
+    throw new Error('Email delegations require exact email addresses, not contact aliases.');
+  }
+  if (capability === 'email' && allowedReplyToAddresses.some(value => !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value))) {
+    throw new Error('Email Reply-To delegations require exact email addresses.');
+  }
   if (['publish', 'deploy'].includes(capability) && !allowedDestinations.length) {
     throw new Error('Publish and deploy delegations require explicit allowedDestinations.');
   }
