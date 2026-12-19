@@ -14,6 +14,13 @@ import { currentActionProvenance } from './action_provenance_context';
 import { propagateActionTaint } from './action_provenance_crs';
 import { findPrincipalDelegation } from './principal_delegation_store';
 
+function externalCapabilityAuthorized(capability: ResolvedToolCapability): boolean {
+  return capability.active === true
+    && capability.expiresAt > Date.now()
+    && capability.confidence !== 'unresolved'
+    && /^[a-f0-9]{64}$/i.test(capability.manifestHash);
+}
+
 export type ExternalActionDecision =
   | 'allow'
   | 'approval_required'
@@ -259,7 +266,7 @@ export async function governExternalAction(input: {
       mandate: taskMandate?.mandate,
       delegation: persistedDelegation ?? undefined,
       fieldProvenance,
-      capabilityAuthorized: true,
+      capabilityAuthorized: externalCapabilityAuthorized(capability),
       constitutional: 'ALLOW',
       executionIdentity: {
         principalId: input.actorId, ownerId: input.ownerId ?? input.actorId,
@@ -514,7 +521,7 @@ export async function consumeExternalAction(input: {
     effect,
     mandate,
     fieldProvenance,
-    capabilityAuthorized: true,
+    capabilityAuthorized: externalCapabilityAuthorized(capability),
     constitutional: 'ALLOW',
     executionIdentity: {
       principalId: input.actorId, ownerId: input.ownerId ?? input.actorId,
