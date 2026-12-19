@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { getClient } from '../db';
 
 /**
  * Principal-defined delegated authority (PDDA).
@@ -456,4 +457,72 @@ export function verifySignedExecutionPermit(
   return effectCheck.valid
     ? { valid: true, claims, reason: effectCheck.reason }
     : { valid: false, reason: effectCheck.reason };
+}
+
+
+async function ensureExecutionPermitSchema(): Promise<void> {
+  await getClient().execute(`CREATE TABLE IF NOT EXISTS principal_execution_permits (
+    permit_id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL,
+    mandate_id TEXT NOT NULL,
+    principal_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    effect_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('issued','consumed','expired')),
+    created_at INTEGER NOT NULL,
+    consumed_at INTEGER
+  )`);
+  await getClient().execute('CREATE INDEX IF NOT EXISTS idx_principal_permits_scope ON principal_execution_permits(owner_id, tenant_id, session_id, status, expires_at)');
+}
+
+/** Persist an issued permit before it is returned to an external adapter. */
+export async function registerExecutionPermit(claims: ExecutionPermitClaims): Promise<void> {
+  await ensureExecutionPermitSchema();
+  await getClient().execute({
+    sql: `INSERT INTO principal_execution_permits
+      (permit_id, decision_id, mandate_id, principal_id, owner_id, tenant_id, session_id,
+       effect_hash, expires_at, status, created_at, consumed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'issued', ?, NULL)`,
+    args: [claims.permitId, claims.decisionId, claims.mandateId, claims.principalId,
+      claims.ownerId, claims.tenantId, claims.sessionId, claims.effectHash, claims.expiresAt, claims.issuedAt],
+  });
+}
+
+/** Atomically consume one signed permit for one exact effect and identity. */
+export async function consumeSignedExecutionPermit(input: {
+  token: unknown;
+  effect: EffectEnvelope;
+  identity: { principalId: string; ownerId: string; tenantId: string; sessionId: string };
+  nowMs?: number;
+}): Promise<{ consumed: boolean; permitId?: string; decisionId?: string; reason: string }> {
+  const now = input.nowMs ?? Date.now();
+  const verified = verifySignedExecutionPermit(input.token, input.effect, now);
+  if (!verified.valid || !verified.claims) return { consumed: false, reason: verified.reason };
+  const claims = verified.claims;
+  if (!identityMatches(claims, input.identity)) {
+    return { consumed: false, reason: 'execution_permit_caller_identity_mismatch' };
+  }
+  try {
+    await ensureExecutionPermitSchema();
+    const result = await getClient().execute({
+      sql: `UPDATE principal_execution_permits SET status = 'consumed', consumed_at = ?
+            WHERE permit_id = ? AND decision_id = ? AND mandate_id = ?
+              AND principal_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ?
+              AND effect_hash = ? AND status = 'issued' AND expires_at > ?`,
+      args: [now, claims.permitId, claims.decisionId, claims.mandateId, claims.principalId,
+        claims.ownerId, claims.tenantId, claims.sessionId, claims.effectHash, now],
+    });
+    if ((result.rowsAffected ?? 0) !== 1) {
+      return { consumed: false, permitId: claims.permitId, decisionId: claims.decisionId,
+        reason: 'execution_permit_missing_expired_or_already_consumed' };
+    }
+    return { consumed: true, permitId: claims.permitId, decisionId: claims.decisionId,
+      reason: 'exact_execution_permit_consumed_once' };
+  } catch {
+    return { consumed: false, permitId: claims.permitId, decisionId: claims.decisionId,
+      reason: 'execution_permit_store_unavailable_fail_closed' };
+  }
 }
