@@ -9,6 +9,8 @@ export interface ActionProvenanceContext {
   readonly taskRootId: string;
   readonly graph: ActionProvenanceNode[];
   readonly currentPlanId?: string;
+  /** Authenticated principal task; never populated from tool arguments or task_context. */
+  readonly principalTask?: string;
   currentActionId?: string;
 }
 const store = new AsyncLocalStorage<ActionProvenanceContext>();
