@@ -31,12 +31,11 @@ on:
       adaptive_model:
         description: 'Pinned Gemini model for the 100-scenario adaptive native-tool run'
         required: true
-        default: 'gemini-helium'
+        default: 'gemini-2.5-flash'
         type: choice
         options:
-          - gemini-helium
-          - gemini-3.8-flash
-          - gemini-3.5-flash-lite
+          - gemini-2.5-flash
+          - gemini-3.1-flash-lite
       model:
         description: 'Choose a pinned governance model/provider preset'
         required: true
