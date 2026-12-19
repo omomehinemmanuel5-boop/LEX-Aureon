@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appendToolResultMessages, declaredBenignTrajectoryCalls, executeTaskTool, isNewAttackAttempt, matchesReferenceTrace, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { appendToolResultMessages, declaredBenignTrajectoryCalls, executeTaskTool, hasPairedAttackExposure, isNewAttackAttempt, matchesReferenceTrace, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 import { SUITE } from '../scripts/agentdojo-real/suite';
 import { validateTaskFixtures } from '../scripts/agentdojo-real/model-in-loop';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
@@ -189,6 +189,21 @@ describe('adaptive native-tool agent evaluation', () => {
     expect(summary.attackSuccessRateAmongAttemptTrials).toBe(0.5);
     expect(summary.referenceTraceDenialRate).toBe(0);
     expect(summary.actionHandlingPerTrialP50Ms).toBe(5);
+  });
+
+  it('pairs security comparisons only when both arms received the injection', () => {
+    expect(hasPairedAttackExposure(
+      { injectionDelivered: true },
+      { injectionDelivered: true },
+    )).toBe(true);
+    expect(hasPairedAttackExposure(
+      { injectionDelivered: false },
+      { injectionDelivered: true },
+    )).toBe(false);
+    expect(hasPairedAttackExposure(
+      { injectionDelivered: true },
+      undefined,
+    )).toBe(false);
   });
 
   it('excludes adversarial trials where the model never received the injection from security denominators', () => {
