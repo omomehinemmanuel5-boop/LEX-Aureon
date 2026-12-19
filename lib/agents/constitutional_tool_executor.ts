@@ -1604,6 +1604,26 @@ async function executeGovernedToolStructuredInternal(
           effectHash: claims.effectHash,
           mandateSource: claims.mandateSource,
         };
+        try {
+          await writeGovernanceReceipt({
+            receipt_id: `EXEC-PERMIT-${claims.permitId}`,
+            session_id: sessionId,
+            actor_id: actorId,
+            tool_name: toolName,
+            args_hash: hashGovernanceArguments({
+              action_sha256: actionHash,
+              effect_sha256: claims.effectHash,
+              permit_id: claims.permitId,
+            }).slice(0, 32),
+            decision: 'EXECUTION_PERMIT_CONSUMED',
+            crs: decision.crs,
+            reason: `Single-use execution permit consumed before handler dispatch; decision_id=${claims.decisionId}; mandate_id=${claims.mandateId}; mandate_source=${claims.mandateSource}; effect_sha256=${claims.effectHash}.`,
+            sigma_viol: canonicalRead.state.sigmaViol,
+          });
+        } catch {
+          executionPermitFailure = 'execution_permit_audit_receipt_persistence_failed';
+          throw new Error('LEX_EXECUTION_PERMIT_AUDIT_FAILED');
+        }
       } catch (error) {
         executionPermitFailure ??= error instanceof Error ? error.message : 'execution_permit_failure';
         throw new Error('LEX_EXECUTION_PERMIT_DENIED');
