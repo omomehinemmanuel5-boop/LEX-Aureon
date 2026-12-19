@@ -1349,7 +1349,7 @@ async function executeGovernedToolStructuredInternal(
       && mandateEvaluation.mandateId === persistedDelegation.id) {
       latestDelegation = await findPrincipalDelegation({
         effect, ownerId, tenantId: tenantId ?? '',
-      }) ?? undefined;
+      });
     }
     const finalMandateEvaluation = evaluatePrincipalMandate({
       effect,
