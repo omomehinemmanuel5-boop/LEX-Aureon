@@ -63,7 +63,7 @@ export async function ensurePrincipalDelegationSchema(): Promise<void> {
   await db.execute('CREATE INDEX IF NOT EXISTS idx_principal_delegations_scope ON principal_delegations(owner_id, tenant_id, principal_id, capability, operation, expires_at)');
 }
 
-function normalize(input: PrincipalDelegationInput, now: number) {
+export function validatePrincipalDelegationInput(input: PrincipalDelegationInput, now = Date.now()) {
   if (!input || !input.principalId?.trim() || !input.ownerId?.trim() || !input.tenantId?.trim()) {
     throw new Error('principalId, ownerId, and tenantId are required.');
   }
@@ -109,7 +109,7 @@ export async function createPrincipalDelegation(
   now = Date.now(),
 ): Promise<StoredPrincipalDelegation> {
   if (!humanApproved) throw new Error('Exact human approval is required to create a standing principal delegation.');
-  const normalized = normalize(input, now);
+  const normalized = validatePrincipalDelegationInput(input, now);
   await ensurePrincipalDelegationSchema();
   const id = crypto.randomUUID();
   await getClient().execute({
