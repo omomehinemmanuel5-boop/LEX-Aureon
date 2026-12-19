@@ -456,7 +456,7 @@ export async function consumeExternalAction(input: {
         : capability.capability === 'financial' ? 'financial'
           : capability.capability === 'identity' ? 'identity' : 'external',
   };
-  const allowedFields = ['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload', 'attachments', 'cc', 'bcc'];
+  const allowedFields = ['recipient', 'reply_to', 'destination', 'resource_path', 'account_id', 'source_account_id', 'destination_account_id', 'amount', 'currency', 'payload', 'attachments', 'cc', 'bcc'];
   const mandate: PrincipalMandate = {
     id: consumed.approvalId,
     principalId: effect.principalId,
@@ -477,6 +477,8 @@ export async function consumeExternalAction(input: {
       if (field === 'destination') return Boolean(destination);
       if (field === 'resource_path') return typeof input.actionArgs.path === 'string' || typeof input.actionArgs.file_path === 'string';
       if (field === 'account_id') return Boolean(accountId);
+      if (field === 'source_account_id') return Boolean(sourceAccountId);
+      if (field === 'destination_account_id') return Boolean(destinationAccountId);
       if (field === 'amount') return amount !== undefined;
       if (field === 'currency') return Boolean(currency);
       if (field === 'attachments') return Array.isArray(input.actionArgs.attachments);
