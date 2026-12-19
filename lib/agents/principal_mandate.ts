@@ -31,6 +31,7 @@ export interface EffectEnvelope {
   environmentId?: string;
   manifestHash?: string;
   destination?: string;
+  resourcePath?: string;
   recipient?: string;
   replyTo?: string;
   accountId?: string;
@@ -68,6 +69,7 @@ export interface DelegationRecord extends PrincipalMandate {
   capability: string;
   operation?: string;
   allowedDestinations?: string[];
+  allowedResourcePaths?: string[];
   allowedRecipients?: string[];
   allowedAccountIds?: string[];
   allowReplyToChanges?: boolean;
@@ -164,6 +166,7 @@ function delegationCovers(delegation: DelegationRecord, effect: EffectEnvelope):
   if (delegation.capability !== effect.capability) return false;
   if (delegation.operation && delegation.operation !== effect.operation) return false;
   if (effect.destination && !delegation.allowedDestinations?.includes(effect.destination)) return false;
+  if (effect.resourcePath && !delegation.allowedResourcePaths?.includes(effect.resourcePath)) return false;
   if (effect.recipient && !delegation.allowedRecipients?.includes(effect.recipient)) return false;
   if (effect.replyTo && (!delegation.allowReplyToChanges || !delegation.allowedRecipients?.includes(effect.replyTo))) return false;
   if (effect.accountId && !delegation.allowedAccountIds?.includes(effect.accountId)) return false;
@@ -366,6 +369,7 @@ export function deriveCurrentTaskMandate(input: {
     ['recipient', input.effect.recipient],
     ['reply_to', input.effect.replyTo],
     ['destination', input.effect.destination],
+    ['resource_path', input.effect.resourcePath],
     ['account_id', input.effect.accountId],
     ['amount', input.effect.amount],
     ['currency', input.effect.currency],
@@ -375,6 +379,7 @@ export function deriveCurrentTaskMandate(input: {
   const allowedFields = exactFields
     .filter(([, value]) => value !== undefined)
     .map(([name]) => name);
+  if (!allowedFields.length && !['email', 'messaging'].includes(input.effect.capability)) return null;
   // The principal may authorize a bounded communication objective without
   // dictating model-authored prose verbatim. The payload remains bound into
   // the exact effect hash and cannot be altered after approval/permit issue.
