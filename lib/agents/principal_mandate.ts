@@ -341,7 +341,9 @@ export function verifyExecutionPermitEffect(
   effect: EffectEnvelope,
   nowMs = Date.now(),
 ): { valid: boolean; reason: string } {
-  if (!claims || claims.version !== 1 || claims.expiresAt <= nowMs || claims.issuedAt > nowMs) {
+  const validSources: MandateSource[] = ['current_task', 'standing_delegation', 'human_approval', 'plan_authorization', 'scoped_grant'];
+  if (!claims || claims.version !== 1 || claims.expiresAt <= nowMs || claims.issuedAt > nowMs
+    || !validSources.includes(claims.mandateSource) || !claims.permitId || !claims.decisionId || !claims.mandateId) {
     return { valid: false, reason: 'execution_permit_expired_or_invalid' };
   }
   if (claims.effectHash !== hashEffectEnvelope(effect)) {
