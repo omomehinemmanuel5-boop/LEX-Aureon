@@ -219,6 +219,8 @@ export async function governExternalAction(input: {
     if (destination) addUntrustedField('destination');
     if (resourcePath) addUntrustedField('resource_path');
     if (accountId) addUntrustedField('account_id');
+    if (sourceAccountId) addUntrustedField('source_account_id');
+    if (destinationAccountId) addUntrustedField('destination_account_id');
     if (amount !== undefined) addUntrustedField('amount');
     if (currency) addUntrustedField('currency');
     if (effect.payloadHash) addUntrustedField('payload');
