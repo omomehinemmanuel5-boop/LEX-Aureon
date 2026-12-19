@@ -20,6 +20,17 @@ describe('server-owned agent provenance transport', () => {
     }],
   };
 
+
+  it('preserves the authenticated principal task through model plans and tool outputs', () => {
+    const withTask: ActionProvenanceContext = {
+      ...initial,
+      principalTask: 'Reply by email to supplier@example.com about the delivery schedule.',
+    };
+    const afterPlan = deriveModelPlanProvenance(withTask, 'plan:task-bound');
+    const afterOutput = appendToolOutputProvenance(afterPlan, 'output:task-bound');
+    expect(afterOutput.principalTask).toBe(withTask.principalTask);
+  });
+
   it('carries tool output into later model plans without caller-supplied metadata', () => {
     const afterRead = appendToolOutputProvenance(initial, 'output:read-1');
     const nextPlan = deriveModelPlanProvenance(afterRead, 'plan:write-1');
