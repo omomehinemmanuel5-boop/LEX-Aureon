@@ -75,6 +75,7 @@ describe('one-tap approval executor integration', () => {
   }, 15_000);
 
   it('fails closed before the handler when the permit-consumption receipt cannot be persisted', async () => {
+    writeGovernanceReceipt.mockResolvedValueOnce(undefined);
     writeGovernanceReceipt.mockRejectedValueOnce(new Error('receipt store unavailable'));
     const handler = vi.fn(async () => 'SHOULD_NOT_RUN');
     const args = {
