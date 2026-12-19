@@ -78,6 +78,6 @@ Internal action receipts include the effect hash, mandate decision ID, mandate s
 ## Deliberate limits
 
 - PDDA execution permits cover consequential external effects. Read-only external tools retain the existing capability and constitutional review path and do not receive a side-effect permit; a separate principal mandate for sensitive read-data disclosure is not implemented in this change.
-- Current-task matching is literal and conservative for consequential identifiers. It is not a semantic natural-language authorization classifier.
+- Current-task matching is literal and conservative for consequential identifiers. It is available only when the server owns the principal task in the internal action-provenance context. Client-supplied `task_context` on a direct MCP call is not treated as principal consent; direct MCP clients must use a matching standing delegation or a tenant-bound human approval request. It is not a semantic natural-language authorization classifier.
 - External client adapters are outside this repository; the two-stage MCP permit protocol is the enforceable Lex boundary, not proof that every third-party adapter complies.
 - The new standing-delegation store is tenant-scoped and revocable; it does not grant broad authority to all tools or all destinations.
