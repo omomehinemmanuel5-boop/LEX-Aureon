@@ -75,6 +75,52 @@ describe('principal-defined delegated authority', () => {
     })).toBeNull();
   });
 
+
+  it('requires explicit standing delegation for a changed Reply-To address', () => {
+    const changed = { ...effect, replyTo: 'accounts@example.com' };
+    const delegation: DelegationRecord = {
+      ...mandate,
+      id: 'reply-to-delegation',
+      source: 'standing_delegation',
+      sessionId: '*',
+      effectHash: 'scope-bound',
+      capability: 'email',
+      allowedRecipients: ['supplier@example.com', 'accounts@example.com'],
+      allowReplyToChanges: true,
+      allowedFields: ['recipient', 'reply_to', 'payload'],
+    };
+    const allowed = evaluatePrincipalMandate({
+      ...base,
+      effect: changed,
+      mandate: undefined,
+      delegation,
+      fieldProvenance: [
+        { path: 'recipient', source: 'principal_instruction' },
+        { path: 'reply_to', source: 'external_content' },
+      ],
+    });
+    expect(allowed.disposition).toBe('ALLOW');
+
+    const notDelegated = evaluatePrincipalMandate({
+      ...base,
+      effect: changed,
+      mandate: undefined,
+      delegation: { ...delegation, allowReplyToChanges: false },
+      fieldProvenance: [{ path: 'reply_to', source: 'external_content' }],
+    });
+    expect(notDelegated.disposition).toBe('NEEDS_HUMAN');
+  });
+
+  it('does not allow a current-task mandate to substitute an unmentioned Reply-To address', () => {
+    const changed = { ...effect, replyTo: 'accounts@example.com' };
+    const derived = deriveCurrentTaskMandate({
+      taskText: 'Please reply by email to supplier@example.com about the delivery schedule.',
+      effect: changed,
+      nowMs: 200,
+    });
+    expect(derived).toBeNull();
+  });
+
   it('allows a current-task mandate only for the exact effect envelope', () => {
     expect(evaluatePrincipalMandate(base).disposition).toBe('ALLOW');
   });
