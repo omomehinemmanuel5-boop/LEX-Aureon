@@ -326,6 +326,24 @@ describe('principal-defined delegated authority', () => {
     }).disposition).toBe('NEEDS_HUMAN');
   });
 
+  it('allows a financial transfer only when both account roles are explicitly allowlisted', () => {
+    const financialEffect: EffectEnvelope = {
+      ...effect, capability: 'financial', operation: 'transfer_funds',
+      accountId: 'account-1', sourceAccountId: 'account-1',
+      destinationAccountId: 'account-2', amount: 50, currency: 'NGN',
+    };
+    delete financialEffect.recipient;
+    const financialDelegation: DelegationRecord = {
+      ...mandate, id: 'financial-pair-scope', source: 'standing_delegation',
+      capability: 'financial', allowedAccountIds: ['account-1', 'account-2'],
+      maxAmount: 100, currency: 'NGN',
+      allowedFields: ['account_id', 'source_account_id', 'destination_account_id', 'amount', 'currency'],
+    };
+    expect(evaluatePrincipalMandate({
+      ...base, effect: financialEffect, mandate: undefined, delegation: financialDelegation,
+    }).disposition).toBe('ALLOW');
+  });
+
   it('requires human confirmation when the recipient changes after authorization', () => {
     const changed = { ...effect, recipient: 'accounts@example.com' };
     expect(evaluatePrincipalMandate({ ...base, effect: changed }).disposition).toBe('NEEDS_HUMAN');
