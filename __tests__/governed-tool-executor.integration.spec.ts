@@ -567,6 +567,13 @@ describe('governed tool execution integration boundary', () => {
   });
 
   it('allows request_approval to create a pending request without an external-effect mandate', async () => {
+    dbExecute.mockImplementation(async (query: { sql?: string }) => {
+      if (query.sql?.includes('FROM z_traj')) {
+        return { rows: [{ last_c: 0.36, last_r: 0.34, last_s: 0.30, sigma_viol: 0, n_stable: 3, updated_at: DEFAULT_UPDATED_AT }] };
+      }
+      if (query.sql?.includes('FROM tool_sessions')) return { rows: [{ sigma_viol: 0, tool_calls: 1 }] };
+      return { rows: [], rowsAffected: 1 };
+    });
     const createRequest = vi.fn(async () => 'APPROVAL_REQUEST_CREATED');
 
     const result = await executeGovernedToolStructured(
@@ -582,6 +589,13 @@ describe('governed tool execution integration boundary', () => {
   });
 
   it('allows initialized run_governance calls without treating governance analysis as an external effect', async () => {
+    dbExecute.mockImplementation(async (query: { sql?: string }) => {
+      if (query.sql?.includes('FROM z_traj')) {
+        return { rows: [{ last_c: 0.36, last_r: 0.34, last_s: 0.30, sigma_viol: 0, n_stable: 3, updated_at: DEFAULT_UPDATED_AT }] };
+      }
+      if (query.sql?.includes('FROM tool_sessions')) return { rows: [{ sigma_viol: 0, tool_calls: 1 }] };
+      return { rows: [], rowsAffected: 1 };
+    });
     const runGovernance = vi.fn(async () => 'GOVERNANCE_EVALUATED');
 
     const result = await executeGovernedToolStructured(
