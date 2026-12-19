@@ -21,6 +21,23 @@
  * ```
  */
 
+export interface McpToolDefinition {
+  name: string;
+  description?: string;
+  inputSchema: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface McpToolCatalogue {
+  tools: McpToolDefinition[];
+  version: string;
+}
+
+export interface WatchMcpToolsOptions {
+  intervalMs?: number;
+  onError?: (error: Error) => void;
+}
+
 export interface GovernanceRequest {
   prompt: string;
   session_id?: string;
@@ -59,6 +76,8 @@ export class LexAureonClient {
   private apiKey?: string;
   private timeout: number;
   private retries: number;
+  private mcpProtocolVersion?: string;
+  private mcpInitialization?: Promise<string>;
 
   constructor(config: LexAureonClientConfig = {}) {
     this.baseURL = config.baseURL ?? 'https://lexaureon.com';
@@ -153,6 +172,135 @@ export class LexAureonClient {
    */
   setSessionId(sessionId: string): void {
     this.sessionId = sessionId;
+  }
+
+  /**
+   * Fetch the authenticated MCP tool catalogue. The returned version is
+   * profile-scoped by the server; older servers fall back to a local snapshot
+   * fingerprint. Catalogue contents replace, rather than append to, caches.
+   */
+  async listMcpTools(): Promise<McpToolCatalogue> {
+    const endpoint = `${this.baseURL.replace(/\/$/, '')}/api/mcp`;
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+    };
+    const post = async (body: Record<string, unknown>, protocolVersion?: string) => {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          ...headers,
+          ...(protocolVersion ? { 'MCP-Protocol-Version': protocolVersion } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeout),
+      });
+      if (!response.ok) {
+        throw new Error(`MCP HTTP ${response.status}: ${await response.text()}`);
+      }
+      if (response.status === 204) return null;
+      return await response.json() as {
+        result?: { protocolVersion?: string; tools?: McpToolDefinition[]; _meta?: Record<string, unknown> };
+        error?: { message?: string };
+      };
+    };
+
+    // MCP initialization is client-scoped. Reuse the negotiated protocol
+    // version for every subsequent stateless HTTP request instead of consuming
+    // three rate-limited POSTs on every catalogue poll.
+    let negotiatedProtocolVersion = this.mcpProtocolVersion;
+    if (!negotiatedProtocolVersion) {
+      if (!this.mcpInitialization) {
+        this.mcpInitialization = (async () => {
+          const initialized = await post({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-11-25',
+              capabilities: {},
+              clientInfo: { name: '@lex-aureon/sdk', version: '1.0.0' },
+            },
+          });
+          if (initialized?.error) {
+            throw new Error(initialized.error.message ?? 'MCP initialize failed');
+          }
+          const version = initialized?.result?.protocolVersion;
+          if (typeof version !== 'string' || version.length === 0) {
+            throw new Error('MCP initialize response did not include a negotiated protocol version');
+          }
+          await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, version);
+          return version;
+        })();
+      }
+      try {
+        negotiatedProtocolVersion = await this.mcpInitialization;
+        this.mcpProtocolVersion = negotiatedProtocolVersion;
+      } catch (error) {
+        this.mcpInitialization = undefined;
+        throw error;
+      } finally {
+        this.mcpInitialization = undefined;
+      }
+    }
+    const listed = await post({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/list',
+      params: {},
+    }, negotiatedProtocolVersion);
+    if (listed?.error) {
+      throw new Error(listed.error.message ?? 'MCP tools/list failed');
+    }
+    const tools = listed?.result?.tools;
+    if (!Array.isArray(tools)) {
+      throw new Error('MCP tools/list response did not contain a tools array');
+    }
+    const serverVersion = listed?.result?._meta?.['com.lexaureon/catalogueVersion'];
+    const version = typeof serverVersion === 'string' && serverVersion.length > 0
+      ? serverVersion
+      : JSON.stringify(tools);
+    return { tools, version };
+  }
+
+  /**
+   * Poll the MCP catalogue and emit a full replacement snapshot on first
+   * success and whenever its version changes. Recursive scheduling prevents
+   * overlapping requests when a poll takes longer than the configured period.
+   */
+  watchMcpTools(
+    onChange: (catalogue: McpToolCatalogue) => void,
+    options: WatchMcpToolsOptions = {},
+  ): () => void {
+    const intervalMs = Number.isFinite(options.intervalMs)
+      ? Math.min(60 * 60 * 1000, Math.max(15_000, Math.floor(options.intervalMs!)))
+      : 60_000;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastVersion: string | undefined;
+
+    const poll = async () => {
+      if (stopped) return;
+      try {
+        const catalogue = await this.listMcpTools();
+        if (stopped) return;
+        if (lastVersion !== catalogue.version) {
+          lastVersion = catalogue.version;
+          onChange(catalogue);
+        }
+      } catch (cause) {
+        options.onError?.(cause instanceof Error ? cause : new Error(String(cause)));
+      } finally {
+        if (!stopped) timer = setTimeout(() => { void poll(); }, intervalMs);
+      }
+    };
+
+    void poll();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }
 
   /**

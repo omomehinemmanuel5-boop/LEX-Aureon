@@ -42,6 +42,7 @@ import { CONSTITUTION } from '@/lib/constitution';
 import { readBoundedBody } from '@/lib/http/bounded_body';
 import { canonicalMcpSessionId, credentialPathFor, defaultMcpSessionId, extractApiKey, extractSessionToken, ipHash, isOperatorRequest, mcpSessionError, mcpToolResult, oauthToolChallenge, unauthorized, type McpCredentialPath } from '@/lib/mcp_http';
 import { quarantineHint } from '@/lib/agents/quarantine_hint';
+import { getMcpToolCatalogueVersion } from '@/lib/mcp_tool_catalogue';
 
 
 // fix (2026-09-01): reuses the exact header convention already documented
@@ -493,9 +494,14 @@ async function handlePost(req: Request) {
     }
     if (!authenticated) return unauthorized(id);
     const allTools = servedTools();
+    const tools = allTools.filter(t => toolsForProfile(profile, [t.name]).length > 0);
+    const catalogueVersion = getMcpToolCatalogueVersion(profile, tools);
     return NextResponse.json({
       jsonrpc: '2.0',
-      result: { tools: allTools.filter(t => toolsForProfile(profile, [t.name]).length > 0) },
+      result: {
+        tools,
+        _meta: { 'com.lexaureon/catalogueVersion': catalogueVersion },
+      },
       id,
     });
   }

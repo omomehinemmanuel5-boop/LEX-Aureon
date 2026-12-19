@@ -89,3 +89,44 @@ Retrieves the current health status of the Lex Aureon system.
 
 *   **Lex Aureon Website:** [https://lexaureon.com](https://lexaureon.com)
 *   **Zenodo Paper:** [https://zenodo.org/record/8420370](https://zenodo.org/record/8420370)
+
+
+## MCP tool catalogue synchronization
+
+The TypeScript client can retrieve the authenticated MCP tool catalogue and
+poll for changes. Catalogue snapshots are complete replacements: replace the
+client's cached tool set when a callback arrives; do not append entries.
+
+```typescript
+import { LexAureonClient } from '@lex-aureon/sdk';
+
+const client = new LexAureonClient({
+  baseURL: 'https://lexaureon.com',
+  apiKey: process.env.LEX_API_KEY,
+});
+
+const initial = await client.listMcpTools();
+replaceToolCache(initial.tools);
+
+const stopWatching = client.watchMcpTools((catalogue) => {
+  replaceToolCache(catalogue.tools);
+}, {
+  intervalMs: 60_000, // default: 60 seconds; minimum: 15 seconds
+  onError: (error) => console.error('MCP catalogue refresh failed', error),
+});
+
+// Call stopWatching() when the client shuts down or no longer needs refreshes.
+```
+
+The server returns `result._meta["com.lexaureon/catalogueVersion"]`, a
+SHA-256 revision derived from the exact profile-filtered tool catalogue and
+access profile. The SDK uses that revision to suppress unchanged callbacks.
+Older servers without the metadata field use a local catalogue fingerprint.
+
+The current HTTP transport does not provide server-pushed
+`notifications/tools/list_changed` events and does not advertise that
+capability. The SDK therefore polls. Third-party clients must re-request
+`tools/list` themselves to discover changes; clients that permanently cache
+the initial response must refresh or reconnect manually. A catalogue snapshot
+is descriptive, not an authorization grant: every tool call remains subject
+to current server-side authentication, authorization, and governance checks.
