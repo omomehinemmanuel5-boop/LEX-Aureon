@@ -184,12 +184,12 @@ export class LexAureonClient {
       Accept: 'application/json, text/event-stream',
       ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
     };
-    const post = async (body: Record<string, unknown>, protocolHeader = false) => {
+    const post = async (body: Record<string, unknown>, protocolVersion?: string) => {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
           ...headers,
-          ...(protocolHeader ? { 'MCP-Protocol-Version': '2025-11-25' } : {}),
+          ...(protocolVersion ? { 'MCP-Protocol-Version': protocolVersion } : {}),
         },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(this.timeout),
@@ -199,7 +199,7 @@ export class LexAureonClient {
       }
       if (response.status === 204) return null;
       return await response.json() as {
-        result?: { tools?: McpToolDefinition[]; _meta?: Record<string, unknown> };
+        result?: { protocolVersion?: string; tools?: McpToolDefinition[]; _meta?: Record<string, unknown> };
         error?: { message?: string };
       };
     };
@@ -217,13 +217,17 @@ export class LexAureonClient {
     if (initialized?.error) {
       throw new Error(initialized.error.message ?? 'MCP initialize failed');
     }
-    await post({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    const negotiatedProtocolVersion = initialized?.result?.protocolVersion;
+    if (typeof negotiatedProtocolVersion !== 'string' || negotiatedProtocolVersion.length === 0) {
+      throw new Error('MCP initialize response did not include a negotiated protocol version');
+    }
+    await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, negotiatedProtocolVersion);
     const listed = await post({
       jsonrpc: '2.0',
       id: 2,
       method: 'tools/list',
       params: {},
-    }, true);
+    }, negotiatedProtocolVersion);
     if (listed?.error) {
       throw new Error(listed.error.message ?? 'MCP tools/list failed');
     }
