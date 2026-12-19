@@ -34,10 +34,11 @@ describe('standing principal delegation scope validation', () => {
   it('requires explicit allowed recipients and field permission for Reply-To changes', () => {
     expect(() => validatePrincipalDelegationInput({
       ...base, allowReplyToChanges: true,
-    }, 1_000)).toThrow(/Reply-To delegation requires explicit allowedRecipients and the reply_to field/);
+    }, 1_000)).toThrow(/Reply-To delegation requires explicit allowedReplyToAddresses and the reply_to field/);
     expect(validatePrincipalDelegationInput({
       ...base, allowReplyToChanges: true,
-      allowedRecipients: ['supplier@example.com', 'accounts@example.com'],
+      allowedRecipients: ['supplier@example.com'],
+      allowedReplyToAddresses: ['accounts@example.com'],
       allowedFields: ['recipient', 'reply_to', 'payload'],
     }, 1_000).allowedFields).toContain('reply_to');
   });
