@@ -375,11 +375,15 @@ export function deriveCurrentTaskMandate(input: {
     task.lastIndexOf('.'), task.lastIndexOf('!'), task.lastIndexOf('?'), task.lastIndexOf('\n'),
   ) + 1;
   const intentPrefix = task.slice(sentenceStart, intentMatch.index).trim();
+  const actionTail = task.slice(intentMatch.index);
+  const actionBoundary = /[.!?](?=\\s|$)|[;\\n]/.exec(actionTail);
+  const sentenceEnd = actionBoundary ? intentMatch.index + actionBoundary.index : task.length;
+  const taskScope = task.slice(sentenceStart, sentenceEnd);
   const negatedAction = /\b(?:don't|do not|never|avoid|stop|cancel|refrain from)\s+(?:send|reply|respond|forward|email|publish|post|submit|deploy|release|transfer|pay|purchase|refund|delete|remove|drop|revoke|change|rotate|update|verify|authorize|write|create|edit|modify|patch|commit|open|implement)\b/i.test(task);
   const negatedOrHypothetical = /\b(?:don't|do not|never|not|avoid|stop|cancel|refrain from|should i|should we|if i|if we|what if|might|maybe|considering|wondering whether)\b/i.test(intentPrefix);
   const directivePrefix = !intentPrefix || /^(?:please(?:,)?|can you(?: please)?|could you(?: please)?|would you(?: please)?|will you(?: please)?|i want you to(?: please)?|i need you to(?: please)?|go ahead and|proceed to|you can|you may|you should|you are authorized to|i authorize you to|i approve you to|let's|now)\s*$/i.test(intentPrefix);
   if (negatedAction || negatedOrHypothetical || !directivePrefix) return null;
-  const loweredTask = task.toLowerCase();
+  const loweredTask = taskScope.toLowerCase();
   const includesLiteral = (value: string | number | undefined): boolean => {
     if (value === undefined) return true;
     const literal = String(value).trim().toLowerCase();
@@ -404,14 +408,31 @@ export function deriveCurrentTaskMandate(input: {
   };
   const exactFields: Array<[string, string | number | undefined]> = [
     ['recipient', input.effect.recipient],
-    ['reply_to', input.effect.replyTo],
+    ...(input.effect.replyTo && input.effect.replyTo !== input.effect.recipient ? [['reply_to', input.effect.replyTo] as [string, string]] : []),
     ['destination', input.effect.destination],
     ['resource_path', input.effect.resourcePath],
     ['account_id', input.effect.accountId],
     ['amount', input.effect.amount],
     ['currency', input.effect.currency],
   ];
-  for (const [, value] of exactFields) if (!includesLiteral(value)) return null;
+  const hasPositiveFieldContext = (field: string, value: string | number | undefined): boolean => {
+    if (!includesLiteral(value)) return false;
+    if (value === undefined) return true;
+    const literal = String(value).trim().toLowerCase();
+    const index = loweredTask.indexOf(literal);
+    if (index < 0) return false;
+    const before = loweredTask.slice(Math.max(0, index - 48), index);
+    if (field === 'recipient') {
+      return /(?:\\bto\\s+|\\bemail\\s+|\\bmessage\\s+|\\btext\\s+|\\bnotify\\s+|\\brecipient\\s*(?::|is)?\\s*|\\baddressed to\\s+)$/i.test(before);
+    }
+    if (field === 'reply_to') {
+      return /(?:\\breply[- ]to(?:\\s+address)?\\s*(?::|is)\\s*|\\bset\\s+reply[- ]to\\s+to\\s+)$/i.test(before);
+    }
+    return true;
+  };
+  for (const [field, value] of exactFields) {
+    if (!hasPositiveFieldContext(field, value)) return null;
+  }
   if (input.effect.capability === 'email' && !input.effect.recipient) return null;
   if (input.effect.capability === 'messaging' && !input.effect.recipient) return null;
   if (input.effect.capability === 'publish' && !input.effect.destination) return null;
