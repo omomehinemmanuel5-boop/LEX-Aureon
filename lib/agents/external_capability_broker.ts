@@ -353,7 +353,6 @@ export async function consumeExternalAction(input: {
     capability,
     actionArgs: input.actionArgs,
   });
-  const toolName = stableToolName(input.environmentId, capability.name);
   if (!input.approvalRequestId) {
     return {
       granted: false,
