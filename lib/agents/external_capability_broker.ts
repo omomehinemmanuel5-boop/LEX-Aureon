@@ -9,8 +9,6 @@ import {
 import { interceptToolCall } from './tool_interceptor';
 import {
   createGovernanceApprovalToken,
-  verifyGovernanceApprovalToken,
-  consumeGovernanceApprovalToken,
   type GovernanceDisposition,
 } from './tool_governance_gateway';
 import { approvalArgsHash, consumeApprovalRequest } from '../approval_requests';
