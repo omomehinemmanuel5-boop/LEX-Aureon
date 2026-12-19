@@ -954,8 +954,11 @@ async function handlePost(req: Request) {
         return mcpToolResult(id, {
           ...result,
           execution_may_begin: result.granted,
+          execution_permit: result.executionPermit ?? null,
+          effect_sha256: result.effectHash ?? null,
+          mandate_decision_id: result.mandateDecisionId ?? null,
           warning: result.granted
-            ? 'Lex has granted this exact single-use action. The client adapter must execute only the exact governed action and emit its own result/audit event.'
+            ? 'Lex consumed the exact approval and issued a signed effect-bound permit. The client adapter must verify the permit, compare the actual effect to the bound envelope, execute only those exact arguments, and emit its result/audit event. Any changed recipient, destination, account, amount, payload, or attachment invalidates the permit.'
             : undefined,
         });
       } catch (error) {
