@@ -1,6 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 
+const { registerExecutionPermitMock, consumeSignedExecutionPermitMock, signExecutionPermitClaimsMock } = vi.hoisted(() => ({
+  registerExecutionPermitMock: vi.fn(async () => undefined),
+  consumeSignedExecutionPermitMock: vi.fn(async () => ({ consumed: true, permitId: 'github-tool-permit', decisionId: 'github-tool-decision', reason: 'consumed' })),
+  signExecutionPermitClaimsMock: vi.fn(() => 'github-tool-permit-token'),
+}));
+vi.mock('../lib/agents/principal_mandate', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/agents/principal_mandate')>();
+  return { ...actual, registerExecutionPermit: registerExecutionPermitMock,
+    consumeSignedExecutionPermit: consumeSignedExecutionPermitMock,
+    signExecutionPermitClaims: signExecutionPermitClaimsMock };
+});
+vi.mock('../lib/agents/principal_delegation_store', () => ({
+  findPrincipalDelegation: vi.fn(async () => null),
+}));
+
 const {
   getGitHubCredentialForApprovedAction,
   readCanonicalGovernanceState,
