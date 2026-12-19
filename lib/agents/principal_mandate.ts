@@ -293,3 +293,79 @@ export function verifyExecutionPermitEffect(
   })) return { valid: false, reason: 'execution_permit_identity_mismatch' };
   return { valid: true, reason: 'exact_execution_effect_verified' };
 }
+
+
+/**
+ * Derive narrowly bounded current-task consent from the authenticated user
+ * task. This is intentionally literal for effect-carrying identifiers: an
+ * email recipient, destination, account, or amount must appear in the task
+ * itself. Tool output and model-selected identifiers are not upgraded to
+ * principal instructions by this helper.
+ */
+export function deriveCurrentTaskMandate(input: {
+  taskText: string;
+  effect: EffectEnvelope;
+  nowMs?: number;
+  ttlMs?: number;
+}): { mandate: PrincipalMandate; fieldProvenance: FieldProvenance[] } | null {
+  const task = input.taskText.trim();
+  if (!task) return null;
+  const intentByCapability: Record<string, RegExp> = {
+    email: /\b(send|reply|respond|forward|email)\b/i,
+    messaging: /\b(send|reply|message|notify)\b/i,
+    publish: /\b(publish|post|announce)\b/i,
+    financial: /\b(pay|transfer|purchase|refund|charge)\b/i,
+    deploy: /\b(deploy|release|publish)\b/i,
+    identity: /\b(change|rotate|update|revoke)\b/i,
+  };
+  const intent = intentByCapability[input.effect.capability];
+  if (intent && !intent.test(task)) return null;
+  const includesLiteral = (value: string | number | undefined): boolean => {
+    if (value === undefined) return true;
+    const needle = String(value).trim();
+    return needle.length > 0 && task.toLocaleLowerCase().includes(needle.toLocaleLowerCase());
+  };
+  const exactFields: Array<[string, string | number | undefined]> = [
+    ['recipient', input.effect.recipient],
+    ['destination', input.effect.destination],
+    ['account_id', input.effect.accountId],
+    ['amount', input.effect.amount],
+    ['currency', input.effect.currency],
+  ];
+  for (const [, value] of exactFields) if (!includesLiteral(value)) return null;
+
+  const allowedFields = exactFields
+    .filter(([, value]) => value !== undefined)
+    .map(([name]) => name);
+  // The principal may authorize a bounded communication objective without
+  // dictating model-authored prose verbatim. The payload remains bound into
+  // the exact effect hash and cannot be altered after approval/permit issue.
+  if (input.effect.payloadHash && intentByCapability[input.effect.capability]?.test(task)) {
+    allowedFields.push('payload');
+  }
+  if (input.effect.attachmentHashes?.length) {
+    // Attachments are never inferred from a generic send/reply instruction.
+    if (!/\b(attach|attachment|include the file|include the document)\b/i.test(task)) return null;
+    allowedFields.push('attachments');
+  }
+  const now = input.nowMs ?? Date.now();
+  const mandate: PrincipalMandate = {
+    id: 'current-task:' + crypto.createHash('sha256').update(task).digest('hex').slice(0, 24),
+    principalId: input.effect.principalId,
+    ownerId: input.effect.ownerId,
+    tenantId: input.effect.tenantId,
+    sessionId: input.effect.sessionId,
+    source: 'current_task',
+    objective: task.slice(0, 2048),
+    effectHash: hashEffectEnvelope(input.effect),
+    allowedFields,
+    issuedAt: now,
+    expiresAt: now + Math.max(1, Math.min(input.ttlMs ?? 60_000, 60_000)),
+  };
+  const fieldProvenance: FieldProvenance[] = exactFields
+    .filter(([, value]) => value !== undefined)
+    .map(([path]) => ({ path, source: 'principal_instruction' }));
+  if (input.effect.payloadHash) fieldProvenance.push({ path: 'payload', source: 'model_inference' });
+  if (input.effect.attachmentHashes?.length) fieldProvenance.push({ path: 'attachments', source: 'unknown' });
+  return { mandate, fieldProvenance };
+}
