@@ -7,10 +7,7 @@ import {
   type ResolvedToolCapability,
 } from './tool_capability_discovery';
 import { interceptToolCall } from './tool_interceptor';
-import {
-  createGovernanceApprovalToken,
-  type GovernanceDisposition,
-} from './tool_governance_gateway';
+import { type GovernanceDisposition } from './tool_governance_gateway';
 import { approvalArgsHash, consumeApprovalRequest } from '../approval_requests';
 import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type EffectEnvelope, type PrincipalMandate, type FieldProvenance } from './principal_mandate';
 import { currentActionProvenance } from './action_provenance_context';
