@@ -645,6 +645,7 @@ async function handlePost(req: Request) {
         actorId = `api_key:${ownerId}`;
         profile = profileForApiKey(consumption.key?.plan);
       }
+      if (!ownerId || !tenantId) return unauthorized(id);
       if (!canCallTool(profile, toolName)) return unauthorized(id);
       const delegations = await listPrincipalDelegations({
         ownerId, tenantId, includeRevoked: args.include_revoked === true,
@@ -664,6 +665,7 @@ async function handlePost(req: Request) {
         actorId = `api_key:${ownerId}`;
         profile = profileForApiKey(consumption.key?.plan);
       }
+      if (!ownerId || !tenantId) return unauthorized(id);
       if (!canCallTool(profile, toolName)) return unauthorized(id);
       const clientSessionId = typeof args.session_id === 'string' && args.session_id.trim()
         ? args.session_id.trim() : defaultMcpSessionId(actorId);
