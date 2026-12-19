@@ -812,6 +812,9 @@ async function executeGovernedToolStructuredInternal(
     ? deriveCurrentTaskMandate({ taskText: lineage.principalTask, effect })
     : null;
   const fieldProvenance: FieldProvenance[] = [...(taskMandate?.fieldProvenance ?? [])];
+  if (actionDataDerived) {
+    for (const field of fieldProvenance) if (field.path === 'payload') field.source = 'tool_output';
+  }
   if (args.cc !== undefined) fieldProvenance.push({ path: 'cc', source: actionDataDerived ? 'tool_output' : 'model_inference' });
   if (args.bcc !== undefined) fieldProvenance.push({ path: 'bcc', source: actionDataDerived ? 'tool_output' : 'model_inference' });
 
@@ -941,8 +944,7 @@ async function executeGovernedToolStructuredInternal(
   }
   const actionCRSRequiresHuman = requiresActionCRSRatification(actionCRSDecision);
   const requestApprovalCanReplaceToken = Boolean(
-    approvalRequestId
-      && args.approval_token === undefined
+    (approvalRequestId || typeof args.approval_token === 'string')
       && policy.requiresApproval
       && policy.decision === 'approval_required',
   );
@@ -1079,7 +1081,7 @@ async function executeGovernedToolStructuredInternal(
     }
   }
 
-  if (policy.requiresApproval && !hasScopedGrantMatch && !planAuthorizationValid) {
+  if (policy.requiresApproval && mandateEvaluation.disposition !== 'ALLOW') {
     const consumed = approvalRequestId
       ? await consumeApprovalRequest({
         requestId: approvalRequestId,
