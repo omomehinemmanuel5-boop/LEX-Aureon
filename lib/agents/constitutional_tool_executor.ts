@@ -776,7 +776,7 @@ async function executeGovernedToolStructuredInternal(
     return typeof value === 'string' ? value.trim() : undefined;
   };
   const recipient = firstString(args.recipient, args.to, args.email, args.reply_to, args.replyTo);
-  const destination = firstString(args.destination, args.url, args.endpoint, args.branch, args.head);
+  const destination = firstString(args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo);
   const accountId = firstString(args.account_id, args.accountId, args.account);
   const amount = typeof args.amount === 'number' && Number.isFinite(args.amount) ? args.amount : undefined;
   const currency = firstString(args.currency);
