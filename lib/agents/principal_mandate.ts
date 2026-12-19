@@ -441,6 +441,12 @@ export function deriveCurrentTaskMandate(input: {
     if (field === 'reply_to') {
       return /(?:\breply[- ]to(?:\s+address)?\s*(?::|is)\s*|\bset\s+reply[- ]to\s+to\s+)$/i.test(before);
     }
+    if (field === 'destination') {
+      return /(?:\bto\s+|\bdestination\s*(?::|is)?\s*|\btarget\s*(?::|is)?\s*)$/i.test(before);
+    }
+    if (field === 'resource_path') {
+      return /(?:\bpath\s*(?::|is)?\s*|\bfile(?:\s+path)?\s*(?::|is|at)?\s*|\b(?:write|edit|update|create|open|delete|remove)\s+)$/i.test(before);
+    }
     return true;
   };
   for (const [field, value] of exactFields) {
