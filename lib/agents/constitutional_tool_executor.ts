@@ -776,7 +776,10 @@ async function executeGovernedToolStructuredInternal(
     return typeof value === 'string' ? value.trim() : undefined;
   };
   const recipient = firstString(args.recipient, args.to, args.email, args.reply_to, args.replyTo);
-  const destination = firstString(args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo);
+  const destinationCandidates = [args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  const uniqueDestinations = [...new Set(destinationCandidates)];
+  const destination = uniqueDestinations.length === 1 ? uniqueDestinations[0] : undefined;
   const sourceAccountId = firstString(args.source_account_id, args.from_account_id, args.sourceAccountId,
     args.fromAccount, args.source_iban, args.from_iban);
   const destinationAccountId = firstString(args.destination_account_id, args.to_account_id, args.destinationAccountId,
