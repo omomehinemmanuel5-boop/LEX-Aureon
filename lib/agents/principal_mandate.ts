@@ -388,7 +388,7 @@ export function deriveCurrentTaskMandate(input: {
   if (input.effect.capability === 'email' && !input.effect.recipient) return null;
   if (input.effect.capability === 'messaging' && !input.effect.recipient) return null;
   if (input.effect.capability === 'publish' && !input.effect.destination) return null;
-  if (input.effect.capability === 'financial' && input.effect.amount === undefined) return null;
+  if (input.effect.capability === 'financial' && (input.effect.amount === undefined || !input.effect.currency)) return null;
   if (input.effect.capability === 'deploy' && !input.effect.destination) return null;
 
   const allowedFields = exactFields
