@@ -96,6 +96,9 @@ const SPECIAL_TOOLS: ToolCapabilityRecord[] = [
   // consequential authorization step and remains approval-gated.
   { name:'consume_external_action', capability:'external', approvalRequired:true, reversible:false, source:'mcp' },
   { name:'authorize_external_action', capability:'identity', approvalRequired:true, reversible:false, source:'mcp' },
+  { name:'create_principal_delegation', capability:'identity', approvalRequired:true, reversible:false, source:'mcp' },
+  { name:'revoke_principal_delegation', capability:'identity', approvalRequired:true, reversible:false, source:'mcp' },
+  { name:'list_principal_delegations', capability:'read', approvalRequired:false, reversible:true, source:'mcp' },
   { name:'exec', capability:'execute', approvalRequired:true, reversible:false, source:'core' },
   { name:'run', capability:'execute', approvalRequired:true, reversible:false, source:'core' },
   { name:'run_command', capability:'execute', approvalRequired:true, reversible:false, source:'core' },
