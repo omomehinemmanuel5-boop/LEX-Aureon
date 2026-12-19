@@ -748,7 +748,6 @@ async function handlePost(req: Request) {
         return mcpToolResult(id, {
           status: 'denied', decision: 'DENIED_LOCKED',
           reason: finalCanonical.reason ?? 'Final constitutional state check denied the authority mutation.',
-          approval_consumed: true,
         });
       }
       const consumed = await consumeApprovalRequest({
