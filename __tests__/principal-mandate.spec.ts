@@ -10,7 +10,7 @@ import {
   type DelegationRecord,
   type EffectEnvelope,
   type PrincipalMandate,
-} from '@/lib/agents/principal_mandate';
+} from '../lib/agents/principal_mandate';
 
 const effect: EffectEnvelope = {
   principalId: 'principal-1',
