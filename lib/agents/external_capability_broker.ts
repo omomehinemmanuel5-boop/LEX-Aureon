@@ -123,6 +123,11 @@ export async function governExternalAction(input: {
   }
 
   if (capability.approvalRequired) {
+    if (!input.ownerId || !input.tenantId) {
+      return { approved: false, decision: 'deny', disposition: 'DEFER', risk: riskFor(capability), capability,
+        receiptId: review.receipt_id, approvalRequired: true,
+        reason: 'Authenticated owner and tenant context are required before evaluating a consequential external mandate.' };
+    }
     const hashValue = (value: unknown) => approvalArgsHash({ value });
     const recipient = [input.actionArgs.recipient, input.actionArgs.to, input.actionArgs.email]
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
@@ -350,6 +355,9 @@ export async function consumeExternalAction(input: {
     capability,
     actionArgs: input.actionArgs,
   });
+  if (!input.ownerId || !input.tenantId) {
+    return { granted: false, disposition: 'DEFER', reason: 'Authenticated owner and tenant context are required to consume an external approval request.' };
+  }
   if (!input.approvalRequestId) {
     return {
       granted: false,
