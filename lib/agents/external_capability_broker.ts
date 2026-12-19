@@ -48,6 +48,25 @@ function tokenArgs(envelope: ExternalActionEnvelope): Record<string, unknown> {
   };
 }
 
+function accountEnvelope(args: Record<string, unknown>): {
+  accountId?: string;
+  sourceAccountId?: string;
+  destinationAccountId?: string;
+} {
+  const pick = (values: unknown[]) => values.find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const sourceAccountId = pick([
+    args.source_account_id, args.from_account_id, args.sourceAccountId, args.fromAccount,
+    args.source_iban, args.from_iban,
+  ]);
+  const destinationAccountId = pick([
+    args.destination_account_id, args.to_account_id, args.destinationAccountId, args.toAccount,
+    args.destination_iban, args.to_iban,
+  ]);
+  const accountId = sourceAccountId || destinationAccountId ? undefined
+    : pick([args.account_id, args.accountId, args.iban]);
+  return { accountId, sourceAccountId, destinationAccountId };
+}
+
 function mandateCapabilityFor(capability: ResolvedToolCapability): string {
   return /email|mail/i.test(capability.name) ? 'email'
     : /message|sms|slack/i.test(capability.name) ? 'messaging'
@@ -145,8 +164,7 @@ export async function governExternalAction(input: {
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
     const resourcePath = [input.actionArgs.path, input.actionArgs.file_path]
       .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-    const accountId = [input.actionArgs.account_id, input.actionArgs.accountId]
-      .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+    const { accountId, sourceAccountId, destinationAccountId } = accountEnvelope(input.actionArgs);
     const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
       ? input.actionArgs.amount : undefined;
     const currency = typeof input.actionArgs.currency === 'string' ? input.actionArgs.currency : undefined;
@@ -165,6 +183,10 @@ export async function governExternalAction(input: {
       ...(destination ? { destination } : {}),
       ...(resourcePath ? { resourcePath } : {}),
       ...(accountId ? { accountId } : {}),
+    ...(sourceAccountId ? { sourceAccountId } : {}),
+    ...(destinationAccountId ? { destinationAccountId } : {}),
+      ...(sourceAccountId ? { sourceAccountId } : {}),
+      ...(destinationAccountId ? { destinationAccountId } : {}),
       ...(amount !== undefined ? { amount } : {}),
       ...(currency ? { currency } : {}),
       payloadHash: approvalArgsHash(input.actionArgs),
@@ -401,8 +423,7 @@ export async function consumeExternalAction(input: {
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint, input.actionArgs.branch, input.actionArgs.head, input.actionArgs.repository, input.actionArgs.repo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-  const accountId = [input.actionArgs.account_id, input.actionArgs.accountId]
-    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const { accountId, sourceAccountId, destinationAccountId } = accountEnvelope(input.actionArgs);
   const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
     ? input.actionArgs.amount : undefined;
   const currency = typeof input.actionArgs.currency === 'string' ? input.actionArgs.currency : undefined;
@@ -536,8 +557,7 @@ export async function consumeExternalExecutionPermit(input: {
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const destination = [input.actionArgs.destination, input.actionArgs.url, input.actionArgs.endpoint, input.actionArgs.branch, input.actionArgs.head, input.actionArgs.repository, input.actionArgs.repo]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
-  const accountId = [input.actionArgs.account_id, input.actionArgs.accountId]
-    .find(value => typeof value === 'string' && value.trim()) as string | undefined;
+  const { accountId, sourceAccountId, destinationAccountId } = accountEnvelope(input.actionArgs);
   const amount = typeof input.actionArgs.amount === 'number' && Number.isFinite(input.actionArgs.amount)
     ? input.actionArgs.amount : undefined;
   const currency = typeof input.actionArgs.currency === 'string' ? input.actionArgs.currency : undefined;
