@@ -17,7 +17,7 @@ describe('ChatGPT MCP tool safety annotations', () => {
     for (const name of [
       'run_governance', 'request_approval', 'request_recovery_pulse',
       'declare_trajectory_plan', 'clear_trajectory_plan',
-      'discover_external_tool', 'govern_external_action', 'consume_external_action',
+      'discover_external_tool', 'govern_external_action', 'consume_external_action', 'consume_execution_permit',
     ]) {
       expect(toolAnnotations(name).readOnlyHint, name).toBe(false);
     }

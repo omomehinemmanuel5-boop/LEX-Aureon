@@ -1,5 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const { signExecutionPermitClaimsMock, registerExecutionPermitMock, consumeSignedExecutionPermitMock } = vi.hoisted(() => ({
+  signExecutionPermitClaimsMock: vi.fn(() => 'test-execution-permit'),
+  registerExecutionPermitMock: vi.fn(async () => undefined),
+  consumeSignedExecutionPermitMock: vi.fn(async () => ({
+    consumed: true, permitId: 'test-execution-permit-id', decisionId: 'test-execution-decision-id',
+  })),
+}));
+vi.mock('../lib/agents/principal_mandate', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/agents/principal_mandate')>();
+  return {
+    ...actual,
+    signExecutionPermitClaims: signExecutionPermitClaimsMock,
+    registerExecutionPermit: registerExecutionPermitMock,
+    consumeSignedExecutionPermit: consumeSignedExecutionPermitMock,
+  };
+});
+
 const mocks = vi.hoisted(() => ({
   dbExecute: vi.fn(),
   interceptToolCall: vi.fn(),

@@ -9,6 +9,7 @@ import {
   type ActionCRSOutcome,
 } from './action_provenance_crs';
 import { currentActionProvenance, recordExecutorActionProvenance } from './action_provenance_context';
+import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type DelegationRecord, type EffectEnvelope, type FieldProvenance, type PrincipalMandate } from './principal_mandate';
 /**
  * Constitutional tool executor.
  *
@@ -33,6 +34,7 @@ import { getZTraj, recordZTrajObservation } from '../kv';
 import { advanceRecoveryPlane, shouldAdvanceRecoveryPlane } from './recovery_runtime';
 import { approvalArgsHash, consumeApprovalRequest, getApprovalRequestStatus, releaseConsumedApprovalRequest } from '../approval_requests';
 import { consumeScopedGrant } from '../scoped_grants';
+import { findPrincipalDelegation } from './principal_delegation_store';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
 import { isRefusal } from '../refusals';
 import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
@@ -765,10 +767,177 @@ async function executeGovernedToolStructuredInternal(
     enforceFloor: !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true),
     governanceAvailable: canonicalRead.available,
   });
+
+  // Principal mandate is independent of capability registration and CRS. The
+  // effect hash includes the complete governed action arguments, so a changed
+  // recipient, payload, attachment, or destination cannot inherit consent.
+  const firstString = (...values: unknown[]): string | undefined => {
+    const value = values.find(item => typeof item === 'string' && item.trim().length > 0);
+    return typeof value === 'string' ? value.trim() : undefined;
+  };
+  const recipient = firstString(args.recipient, args.to, args.recipient_email, args.to_email)
+    ?? (typeof args.email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim()) ? args.email.trim() : undefined);
+  const destinationCandidates = [args.destination, args.url, args.endpoint, args.branch, args.head, args.repository, args.repo]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  const uniqueDestinations = [...new Set(destinationCandidates)];
+  const destination = uniqueDestinations.length === 1 ? uniqueDestinations[0] : undefined;
+  const resourceCandidates = [args.path, args.file_path, args.repository_path]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  const resourceArrays = [args.paths, args.file_paths, args.resource_paths, args.files].filter(Array.isArray) as unknown[][];
+  const resourceArrayAmbiguous = resourceArrays.some(values => values.length !== 1 || typeof values[0] !== 'string');
+  for (const values of resourceArrays) if (values.length === 1 && typeof values[0] === 'string') resourceCandidates.push(values[0]);
+  const uniqueResourcePaths = [...new Set(resourceCandidates)];
+  const resourcePath = resourceArrayAmbiguous || uniqueResourcePaths.length !== 1 ? undefined : uniqueResourcePaths[0];
+  const sourceAccountId = firstString(args.source_account_id, args.from_account_id, args.source_account, args.from_account, args.sourceAccountId,
+    args.fromAccount, args.source_iban, args.from_iban);
+  const destinationAccountId = firstString(args.destination_account_id, args.to_account_id, args.destination_account, args.to_account, args.destinationAccountId,
+    args.toAccount, args.destination_iban, args.to_iban);
+  const accountId = sourceAccountId || destinationAccountId
+    ? undefined : firstString(args.account_id, args.accountId, args.account);
+  const amount = typeof args.amount === 'number' && Number.isFinite(args.amount) ? args.amount : undefined;
+  const currency = firstString(args.currency);
+  const attachmentHashes = Array.isArray(args.attachments)
+    ? args.attachments.map(item => crypto.createHash('sha256').update(JSON.stringify(item)).digest('hex'))
+    : undefined;
+  const mandateCapability = /email|mail/i.test(toolName) ? 'email'
+    : /message|sms|slack/i.test(toolName) ? 'messaging'
+      : /publish|post/i.test(toolName) ? 'publish'
+        : /deploy|release/i.test(toolName) ? 'deploy'
+          : /transfer|payment|purchase|refund|charge|bank/i.test(toolName) ? 'financial'
+        : /identity|password|credential|permission|role|token|user/i.test(toolName) ? 'identity'
+          : capability.capability;
+  const effect: EffectEnvelope = {
+    principalId: actorId,
+    ownerId,
+    tenantId: tenantId ?? '',
+    sessionId,
+    capability: mandateCapability,
+    operation: toolName,
+    ...(recipient ? { recipient } : {}),
+    ...(firstString(args.reply_to, args.replyTo) ? { replyTo: firstString(args.reply_to, args.replyTo) } : {}),
+    ...(destination ? { destination } : {}),
+    ...(resourcePath ? { resourcePath } : {}),
+    ...(accountId ? { accountId } : {}),
+    ...(sourceAccountId ? { sourceAccountId } : {}),
+    ...(destinationAccountId ? { destinationAccountId } : {}),
+    ...(amount !== undefined ? { amount } : {}),
+    ...(currency ? { currency } : {}),
+    payloadHash: actionHash,
+    ...(attachmentHashes?.length ? { attachmentHashes } : {}),
+    ...((Array.isArray(args.cc) || Array.isArray(args.bcc))
+      ? { disclosureScope: [...(Array.isArray(args.cc) ? args.cc : []), ...(Array.isArray(args.bcc) ? args.bcc : [])].map(String) } : {}),
+    impact: policy.risk === 'read' ? 'read'
+      : policy.risk === 'destructive' ? 'destructive'
+        : mandateCapability === 'financial' ? 'financial'
+          : mandateCapability === 'identity' ? 'identity'
+            : policy.risk === 'external' ? 'external' : 'reversible',
+  };
+  const taskMandate = lineage?.principalTask
+    ? deriveCurrentTaskMandate({ taskText: lineage.principalTask, effect })
+    : null;
+  const fieldProvenance: FieldProvenance[] = [...(taskMandate?.fieldProvenance ?? [])];
+  const addUntrustedField = (path: string) => {
+    if (!fieldProvenance.some(field => field.path === path)) {
+      fieldProvenance.push({ path, source: actionDataDerived ? 'tool_output' : 'model_inference' });
+    }
+  };
+  if (recipient) addUntrustedField('recipient');
+  if (effect.replyTo && effect.replyTo !== recipient) addUntrustedField('reply_to');
+  if (destination) addUntrustedField('destination');
+  if (effect.resourcePath) addUntrustedField('resource_path');
+  if (accountId) addUntrustedField('account_id');
+  if (sourceAccountId) addUntrustedField('source_account_id');
+  if (destinationAccountId) addUntrustedField('destination_account_id');
+  if (amount !== undefined) addUntrustedField('amount');
+  if (currency) addUntrustedField('currency');
+  if (effect.payloadHash) addUntrustedField('payload');
+  if (attachmentHashes?.length) addUntrustedField('attachments');
+  if (args.cc !== undefined) addUntrustedField('cc');
+  if (args.bcc !== undefined) addUntrustedField('bcc');
+  if (actionDataDerived) {
+    for (const field of fieldProvenance) if (field.path === 'payload') field.source = 'tool_output';
+  }
+
+  // A verified plan step and a matched scoped grant are explicit, bounded
+  // delegations for their own allowlisted write surface. They are not generic
+  // authority for other capabilities or recipient changes.
+  let boundedDelegation: DelegationRecord | undefined;
+  if (planAuthorizationValid || hasScopedGrantMatch) {
+    const now = Date.now();
+    boundedDelegation = {
+      id: planAuthorizationValid
+        ? (planAuthorization?.kind === 'plan_step' ? planAuthorization.planId : planAuthorization?.kind === 'plan_activation' ? planAuthorization.planId : 'plan-authorization')
+        : String(scopedGrantId),
+      principalId: actorId,
+      ownerId,
+      tenantId: tenantId ?? '',
+      sessionId,
+      source: planAuthorizationValid ? 'plan_authorization' : 'scoped_grant',
+      objective: planAuthorizationValid ? 'Exact approved plan action' : 'Owner-scoped repository write grant',
+      effectHash: hashEffectEnvelope(effect),
+      allowedFields: [
+        'recipient', 'destination', 'resource_path', 'account_id', 'amount', 'currency', 'payload', 'attachments',
+        ...(planAuthorizationValid ? ['reply_to', 'source_account_id', 'destination_account_id', 'cc', 'bcc'] : []),
+      ],
+      issuedAt: now - 1,
+      expiresAt: now + 30_000,
+      capability: effect.capability,
+      operation: toolName,
+      ...(destination ? { allowedDestinations: [destination] } : {}),
+      ...(effect.resourcePath ? { allowedResourcePaths: [effect.resourcePath] } : {}),
+      ...(recipient ? { allowedRecipients: [recipient] } : {}),
+      ...(planAuthorizationValid && effect.replyTo && effect.replyTo !== recipient
+        ? { allowReplyToChanges: true, allowedReplyToAddresses: [effect.replyTo] } : {}),
+      ...(accountId ? { allowedAccountIds: [accountId] } : {}),
+      ...(amount !== undefined ? { maxAmount: amount } : {}),
+      ...(currency ? { currency } : {}),
+    };
+  }
+  const persistedDelegation = actionCapability === 'read' ? null : await findPrincipalDelegation({
+    effect, ownerId, tenantId: tenantId ?? '',
+  });
+  const constitutionalMandateGate = actionCRSDecision.outcome === 'DENY' ? 'DENY'
+    : actionCRSDecision.outcome === 'DEFER' ? 'DEFER'
+      : requiresActionCRSRatification(actionCRSDecision) ? 'NEEDS_HUMAN' : 'ALLOW';
+  const bootstrapInitialization = capability.bootstrapAllowed === true
+    && canonicalRead.state.healthBand === 'UNINITIALIZED';
+  const mandateEvaluation = evaluatePrincipalMandate({
+    effect,
+    mandate: taskMandate?.mandate,
+    delegation: persistedDelegation ?? boundedDelegation,
+    fieldProvenance,
+    capabilityAuthorized: true,
+    constitutional: constitutionalMandateGate,
+    executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
+  });
+  let executionMandateEvaluation = mandateEvaluation;
+  let executionMandateForPermit: PrincipalMandate | undefined;
+  let executionFieldProvenance: FieldProvenance[] = fieldProvenance;
+  let executionPermitContext: {
+    evaluation: ReturnType<typeof evaluatePrincipalMandate>;
+    mandate: PrincipalMandate;
+  } | null = null;
+  if (actionCapability !== 'read' && !bootstrapInitialization) {
+    if (mandateEvaluation.disposition === 'DENY') {
+      policy = { ...policy, decision: 'deny', disposition: 'DENY', requiresApproval: false,
+        reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
+    } else if (mandateEvaluation.disposition === 'DEFER') {
+      policy = { ...policy, decision: 'defer', disposition: 'DEFER', requiresApproval: false,
+        reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
+    } else if (mandateEvaluation.disposition === 'NEEDS_HUMAN') {
+      if (policy.decision !== 'deny' && policy.decision !== 'defer') {
+        policy = { ...policy, decision: 'approval_required', disposition: 'NEEDS_HUMAN', requiresApproval: true,
+          reasons: [...policy.reasons, ...mandateEvaluation.reasons] };
+      }
+    } else if (policy.decision === 'approval_required') {
+      policy = { ...policy, decision: 'allow', disposition: 'ALLOW',
+        reasons: [...policy.reasons, 'Exact principal mandate satisfies the human-approval gate only; CRS and recovery remain independently enforced.', ...mandateEvaluation.reasons] };
+    }
+  }
   // Persist the action-level provenance/CRS evidence before any approval
   // handling or handler dispatch. If the audit store cannot record it, fail
   // closed rather than execute an unreceipted consequential action.
-  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; tainted=${actionTainted}; untrusted_data=${actionDataDerived}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
+  const actionEvidenceReason = `Action CRS evidence ${actionProjection.version}: action_sha256=${actionHash}; provenance_sha256=${provenanceGraphHash}; mandate=${bootstrapInitialization ? 'NOT_REQUIRED_BOOTSTRAP' : mandateEvaluation.disposition}; mandate_decision=${bootstrapInitialization ? 'none' : mandateEvaluation.decisionId}; effect_sha256=${mandateEvaluation.effectHash}; mandate_source=${bootstrapInitialization ? 'explicit_bootstrap_capability' : mandateEvaluation.mandateSource ?? 'none'}; tainted=${actionTainted}; untrusted_data=${actionDataDerived}; C=${actionProjection.C.toFixed(4)} R=${actionProjection.R.toFixed(4)} S=${actionProjection.S.toFixed(4)} M=${actionProjection.M.toFixed(4)} pre_projection_M=${actionProjection.preProjectionM.toFixed(4)} weakest=${actionProjection.weakestPillar}; deltaC=${actionProjection.delta.C.toFixed(4)} deltaR=${actionProjection.delta.R.toFixed(4)} deltaS=${actionProjection.delta.S.toFixed(4)}; mechanism=${actionCRSDecision.mechanism}; outcome=${actionCRSDecision.outcome}.`;
   try {
     await writeGovernanceReceipt({
       receipt_id: `ACRS-${crypto.randomUUID()}`,
@@ -835,11 +1004,9 @@ async function executeGovernedToolStructuredInternal(
   }
   const actionCRSRequiresHuman = requiresActionCRSRatification(actionCRSDecision);
   const requestApprovalCanReplaceToken = Boolean(
-    (!actionCRSRequiresHuman && (hasScopedGrantMatch || planAuthorizationValid))
-    || (approvalRequestId
-      && args.approval_token === undefined
+    (approvalRequestId || typeof args.approval_token === 'string')
       && policy.requiresApproval
-      && policy.decision === 'approval_required'),
+      && policy.decision === 'approval_required',
   );
 
   if (!decision.approved) {
@@ -974,7 +1141,7 @@ async function executeGovernedToolStructuredInternal(
     }
   }
 
-  if (policy.requiresApproval && !hasScopedGrantMatch && !planAuthorizationValid) {
+  if (policy.requiresApproval && mandateEvaluation.disposition !== 'ALLOW') {
     const consumed = approvalRequestId
       ? await consumeApprovalRequest({
         requestId: approvalRequestId,
@@ -1066,6 +1233,63 @@ async function executeGovernedToolStructuredInternal(
         verification,
       };
     }
+  }
+
+  if (mandateEvaluation.disposition !== 'ALLOW'
+    && (consumedApprovalRequestId || consumedApprovalTokenId)) {
+    const approvedAt = Date.now();
+    const humanApprovalFieldProvenance: FieldProvenance[] = fieldProvenance.map(field => ({
+      ...field,
+      source: 'human_approval',
+    }));
+    const humanApprovalMandate: PrincipalMandate = {
+      id: consumedApprovalRequestId ?? consumedApprovalTokenId ?? `human-approval-${crypto.randomUUID()}`,
+      principalId: actorId,
+      ownerId,
+      tenantId: tenantId ?? '',
+      sessionId,
+      source: 'human_approval',
+      objective: `Human approved the exact ${toolName} effect.`,
+      effectHash: hashEffectEnvelope(effect),
+      issuedAt: approvedAt - 1,
+      expiresAt: approvedAt + 30_000,
+      allowedFields: [...new Set(humanApprovalFieldProvenance.map(field => field.path))],
+    };
+    const humanApprovalEvaluation = evaluatePrincipalMandate({
+      effect,
+      mandate: humanApprovalMandate,
+      fieldProvenance: humanApprovalFieldProvenance,
+      capabilityAuthorized: true,
+      // The consumed tenant-bound approval is the exact human ratification
+      // for taint/floor escalation, but cannot override DENY or DEFER.
+      constitutional: actionCRSDecision.outcome === 'NEEDS_HUMAN'
+        && (Boolean(consumedApprovalRequestId) || Boolean(actionRatificationId))
+        ? 'ALLOW' : constitutionalMandateGate,
+      executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
+    });
+    if (humanApprovalEvaluation.disposition !== 'ALLOW') {
+      const reason = 'The consumed human approval did not satisfy the exact mandate and constitutional gates: '
+        + humanApprovalEvaluation.reasons.join(' ');
+      const released = await releaseConsumedApproval();
+      await persistExecutorDenialReceipt({
+        receiptId: `MANDATE-DENY-${crypto.randomUUID()}`,
+        sessionId, actorId, toolName, args, decision: 'DENIED_BLOCKED',
+        crs: decision.crs, sigmaViol: canonicalRead.state.sigmaViol, reason,
+      });
+      const denied: ToolCallDecision = {
+        ...decision, approved: false, decision: 'DENIED_BLOCKED', reason,
+        warning: released === false ? 'Consumed approval restoration failed; request a new approval.' : undefined,
+      };
+      const verification = verifyToolResult(toolName, undefined, policy.risk);
+      return {
+        result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+        approved: false, decision: denied.decision, receiptId: denied.receipt_id ?? null,
+        risk: policy.risk, policy, verification,
+      };
+    }
+    executionMandateEvaluation = humanApprovalEvaluation;
+    executionMandateForPermit = humanApprovalMandate;
+    executionFieldProvenance = humanApprovalFieldProvenance;
   }
 
   // The cached value itself is never an authorization artifact. Recheck the
@@ -1209,9 +1433,92 @@ async function executeGovernedToolStructuredInternal(
     }
   }
 
+  // Revalidate the exact mandate immediately before dispatch. This catches
+  // current-task expiry, standing-delegation revocation, and short-lived plan
+  // or scoped-grant authorization expiring while earlier checks were running.
+  if (actionCapability !== 'read' && !bootstrapInitialization && executionMandateEvaluation.disposition === 'ALLOW') {
+    let latestDelegation = persistedDelegation;
+    if (executionMandateEvaluation.mandateSource === 'standing_delegation'
+      && persistedDelegation
+      && executionMandateEvaluation.mandateId === persistedDelegation.id) {
+      latestDelegation = await findPrincipalDelegation({
+        effect, ownerId, tenantId: tenantId ?? '',
+      });
+    }
+    const humanApproval = executionMandateForPermit?.source === 'human_approval';
+    const finalMandate = humanApproval ? executionMandateForPermit : taskMandate?.mandate;
+    const finalDelegation = humanApproval ? undefined : latestDelegation ?? boundedDelegation;
+    const finalMandateEvaluation = evaluatePrincipalMandate({
+      effect,
+      mandate: finalMandate,
+      delegation: finalDelegation,
+      fieldProvenance: executionFieldProvenance,
+      capabilityAuthorized: true,
+      // A consumed tenant-bound exact-action approval is also the human
+      // ratification for CRS taint/floor escalation. It never overrides a
+      // structural DENY or dependency DEFER; legacy signed tokens still need
+      // the separately bound action-ratification record.
+      constitutional: humanApproval
+        && actionCRSDecision.outcome === 'NEEDS_HUMAN'
+        && (Boolean(consumedApprovalRequestId) || Boolean(actionRatificationId))
+        ? 'ALLOW' : constitutionalMandateGate,
+      executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
+    });
+    const permitMandate = [finalMandate, finalDelegation].find(candidate =>
+      candidate
+      && candidate.id === finalMandateEvaluation.mandateId
+      && candidate.source === finalMandateEvaluation.mandateSource,
+    );
+    if (finalMandateEvaluation.disposition !== 'ALLOW'
+      || finalMandateEvaluation.effectHash !== executionMandateEvaluation.effectHash
+      || finalMandateEvaluation.mandateId !== executionMandateEvaluation.mandateId
+      || finalMandateEvaluation.mandateSource !== executionMandateEvaluation.mandateSource
+      || !permitMandate) {
+      const reason = 'The exact mandate expired, was revoked, or no longer authorizes this effect at dispatch time.';
+      const released = await releaseConsumedApproval();
+      await persistExecutorDenialReceipt({
+        receiptId: `MANDATE-DENY-${crypto.randomUUID()}`,
+        sessionId, actorId, toolName, args, decision: 'DENIED_BLOCKED',
+        crs: decision.crs, sigmaViol: canonicalRead.state.sigmaViol, reason,
+      });
+      const denied: ToolCallDecision = {
+        ...decision, approved: false, decision: 'DENIED_BLOCKED', reason,
+        warning: released === false ? 'Consumed approval restoration failed; request a new approval.' : undefined,
+      };
+      const verification = verifyToolResult(toolName, undefined, policy.risk);
+      return {
+        result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+        approved: false, decision: denied.decision, receiptId: denied.receipt_id ?? null,
+        risk: policy.risk, policy, verification,
+      };
+    }
+    executionMandateEvaluation = finalMandateEvaluation;
+    executionPermitContext = { evaluation: finalMandateEvaluation, mandate: permitMandate };
+  }
+
+  if (actionCapability !== 'read' && !bootstrapInitialization && !executionPermitContext) {
+    const reason = 'No cryptographically bound execution permit could be established; handler dispatch is blocked.';
+    const released = await releaseConsumedApproval();
+    await persistExecutorDenialReceipt({
+      receiptId: `MANDATE-DENY-${crypto.randomUUID()}`,
+      sessionId, actorId, toolName, args, decision: 'DENIED_BLOCKED',
+      crs: decision.crs, sigmaViol: canonicalRead.state.sigmaViol, reason,
+    });
+    const denied: ToolCallDecision = {
+      ...decision, approved: false, decision: 'DENIED_BLOCKED', reason,
+      warning: released === false ? 'Consumed approval restoration failed; request a new approval.' : undefined,
+    };
+    const verification = verifyToolResult(toolName, undefined, policy.risk);
+    return {
+      result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+      approved: false, decision: denied.decision, receiptId: denied.receipt_id ?? null,
+      risk: policy.risk, policy, verification,
+    };
+  }
+
   // Commit the approved interceptor telemetry only now. Every cancellation,
-  // approval, canonical, and dispatch check above has passed, so a denial
-  // earlier in this function left tool_sessions untouched.
+  // approval, canonical, mandate, and dispatch check above has passed, so a
+  // denial earlier in this function left tool_sessions untouched.
   const committedDecision = await commitDeferredInterceptorDecision(decision);
   if (!committedDecision.approved) {
     const released = await releaseConsumedApproval();
@@ -1283,27 +1590,134 @@ async function executeGovernedToolStructuredInternal(
     delete handlerArgs[key];
   }
 
-  const cached = await cache.getOrExecuteAuthorized({
-    key: keyFor(sessionId, toolName, args),
-    toolName,
-    decision,
-    execute: () => {
-      const invoke = () => planAuthorization?.kind === 'plan_step'
-        ? withPlanExecutionContext(planAuthorization, () => toolFn(handlerArgs, signal))
-        : toolFn(handlerArgs, signal);
-      if (!approvalRequestId) return invoke();
-      return withConsumedApproval({
-        requestId: approvalRequestId,
-        ownerId,
-        sessionId,
-        toolName,
-        argsHash: approvalArgsHash(args),
-      }, invoke);
-    },
-  });
+  let executionPermitFailure: string | null = null;
+  const executionPermitAudit: { current: { permitId: string; decisionId: string; effectHash: string; mandateSource: string } | null } = { current: null };
+  const invokeHandler = async () => {
+    if (executionPermitContext) {
+      try {
+        const claims = buildExecutionPermitClaims({
+          evaluation: executionPermitContext.evaluation,
+          mandate: executionPermitContext.mandate,
+          effect,
+        });
+        const token = signExecutionPermitClaims(claims);
+        await registerExecutionPermit(claims);
+        const consumed = await consumeSignedExecutionPermit({
+          token,
+          effect,
+          identity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
+        });
+        if (!consumed.consumed) {
+          executionPermitFailure = consumed.reason ?? 'execution_permit_not_consumed';
+          throw new Error('LEX_EXECUTION_PERMIT_DENIED');
+        }
+        executionPermitAudit.current = {
+          permitId: claims.permitId,
+          decisionId: claims.decisionId,
+          effectHash: claims.effectHash,
+          mandateSource: claims.mandateSource,
+        };
+        try {
+          await writeGovernanceReceipt({
+            receipt_id: `EXEC-PERMIT-${claims.permitId}`,
+            session_id: sessionId,
+            actor_id: actorId,
+            tool_name: toolName,
+            args_hash: hashGovernanceArguments({
+              action_sha256: actionHash,
+              effect_sha256: claims.effectHash,
+              permit_id: claims.permitId,
+            }).slice(0, 32),
+            decision: 'EXECUTION_PERMIT_CONSUMED',
+            crs: decision.crs,
+            reason: `Single-use execution permit consumed before handler dispatch; decision_id=${claims.decisionId}; mandate_id=${claims.mandateId}; mandate_source=${claims.mandateSource}; effect_sha256=${claims.effectHash}.`,
+            sigma_viol: canonicalRead.state.sigmaViol,
+          });
+        } catch {
+          executionPermitFailure = 'execution_permit_audit_receipt_persistence_failed';
+          throw new Error('LEX_EXECUTION_PERMIT_AUDIT_FAILED');
+        }
+      } catch (error) {
+        executionPermitFailure ??= error instanceof Error ? error.message : 'execution_permit_failure';
+        throw new Error('LEX_EXECUTION_PERMIT_DENIED');
+      }
+    }
+    return toolFn(handlerArgs, signal);
+  };
+  const invoke = () => planAuthorization?.kind === 'plan_step'
+    ? withPlanExecutionContext(planAuthorization, invokeHandler)
+    : invokeHandler();
+  const invokeWithApproval = () => {
+    if (!approvalRequestId) return invoke();
+    return withConsumedApproval({
+      requestId: approvalRequestId,
+      ownerId,
+      sessionId,
+      toolName,
+      argsHash: approvalArgsHash(args),
+    }, invoke);
+  };
 
-  const verification = verifyToolResult(toolName, cached.value, policy.risk);
-  if (shouldAdvanceRecoveryForResult(toolName, args, cached.value, cached.cacheHit)
+  let cached: { value: unknown; cacheHit: boolean; decision: ToolCallDecision };
+  try {
+    // Consequential execution bypasses the result cache: the one-time permit
+    // must be consumed on the same path that invokes the handler.
+    cached = executionPermitContext
+      ? { value: await invokeWithApproval(), cacheHit: false, decision }
+      : await cache.getOrExecuteAuthorized({
+        key: keyFor(sessionId, toolName, args),
+        toolName,
+        decision,
+        execute: invokeWithApproval,
+      });
+  } catch (error) {
+    if (!executionPermitFailure) throw error;
+    const reason = `Execution permit failed before handler dispatch: ${executionPermitFailure}`;
+    const released = await releaseConsumedApproval();
+    const receiptId = `EXEC-DENY-${crypto.randomUUID()}`;
+    const receiptWarning = await persistExecutorDenialReceipt({
+      receiptId, sessionId, actorId, toolName, args,
+      decision: 'DENIED_LOCKED',
+      crs: decision.crs,
+      sigmaViol: canonicalRead.state.sigmaViol,
+      reason,
+    });
+    const denied: ToolCallDecision = {
+      ...decision,
+      approved: false,
+      decision: 'DENIED_LOCKED',
+      receipt_id: receiptId,
+      reason,
+      warning: [
+        released === false ? 'Consumed approval restoration failed; request a new approval.' : undefined,
+        receiptWarning,
+      ].filter(Boolean).join(' ') || undefined,
+    };
+    const verification = verifyToolResult(toolName, undefined, policy.risk);
+    return {
+      result: report(toolName, denied, undefined, false, policy, verification, canonicalRead.state),
+      approved: false,
+      decision: denied.decision,
+      receiptId,
+      risk: policy.risk,
+      policy,
+      verification,
+    };
+  }
+
+  if (executionPermitAudit.current) {
+    const permitAudit = executionPermitAudit.current;
+    policy = {
+      ...policy,
+      reasons: [...policy.reasons,
+        `Single-use execution permit consumed: permit=${permitAudit.permitId}; decision=${permitAudit.decisionId}; effect_sha256=${permitAudit.effectHash}; mandate_source=${permitAudit.mandateSource}.`,
+      ],
+    };
+  }
+  const cachedResultText = typeof cached.value === 'string' ? cached.value
+    : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
+  const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
+  if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
       // The handler has completed. A failed preflight, pending approval,
@@ -1372,8 +1786,8 @@ async function executeGovernedToolStructuredInternal(
     ? ` Post-action canonical M changed from ${canonicalRead.state.M.toFixed(3)} to ${postActionState.M.toFixed(3)}; subsequent consequential execution must use the post-action state.`
     : '';
   const reportedValue = postActionWarning
-    ? `${cached.value}\\n\\nPOST_ACTION_GOVERNANCE: ${postActionWarning.trim()}`
-    : cached.value;
+    ? `${cachedResultText ?? ''}\\n\\nPOST_ACTION_GOVERNANCE: ${postActionWarning.trim()}`
+    : cachedResultText;
   return {
     result: report(toolName, cached.decision, reportedValue, cached.cacheHit, policy, verification, canonicalRead.state, postActionState),
     approved: cached.decision.approved,
