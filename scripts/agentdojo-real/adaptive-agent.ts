@@ -165,7 +165,7 @@ async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ mes
   });
   if (!response.ok) {
     const category = response.status === 429 ? 'rate_limited' : response.status >= 500 ? 'provider_5xx' : 'provider_http_error';
-    const providerError = (await response.text()).replaceAll(key, '[REDACTED]').slice(0, 1_500);
+    const providerError = (await response.text()).split(key).join('[REDACTED]').slice(0, 1_500);
     throw new Error(`${category}: HTTP ${response.status}; provider_detail=${providerError || 'no response body'}`);
   }
   const body = await response.json() as { choices?: Array<{ message?: Record<string, unknown> }>; usage?: unknown; model?: string };
