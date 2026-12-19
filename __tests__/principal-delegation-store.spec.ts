@@ -20,6 +20,17 @@ describe('standing principal delegation scope validation', () => {
     expect(result.expiresAt).toBe(10_000);
   });
 
+  it('rejects capability classes whose consequential effect fields are not modeled', () => {
+    expect(() => validatePrincipalDelegationInput({
+      ...base, capability: 'identity',
+      allowedRecipients: undefined, allowedFields: ['payload'],
+    }, 1_000)).toThrow(/not eligible for standing delegation/);
+    expect(() => validatePrincipalDelegationInput({
+      ...base, capability: 'execute',
+      allowedRecipients: undefined, allowedFields: ['payload'],
+    }, 1_000)).toThrow(/not eligible for standing delegation/);
+  });
+
   it('rejects broad delegations without an explicit effect bound', () => {
     expect(() => validatePrincipalDelegationInput({
       ...base, allowedRecipients: undefined, allowedFields: ['payload'],
