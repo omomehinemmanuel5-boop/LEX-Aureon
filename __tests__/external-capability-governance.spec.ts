@@ -55,10 +55,19 @@ vi.mock('../lib/agents/principal_delegation_store', () => ({
   findPrincipalDelegation: mocks.findPrincipalDelegation,
 }));
 
-import { authorizeExternalAction, consumeExternalAction, consumeExternalExecutionPermit, governExternalAction } from '../lib/agents/external_capability_broker';
+import { authorizeExternalAction, consumeExternalAction, consumeExternalExecutionPermit, governExternalAction, hashExternalActionArgs } from '../lib/agents/external_capability_broker';
 import { resolveToolManifest } from '../lib/agents/tool_capability_discovery';
 
 describe('external capability governance boundary', () => {
+  it('binds reserved approval-named adapter arguments into the exact external-effect hash', () => {
+    const approved = hashExternalActionArgs({ approval_id: 'target-A', payload: { value: 1 } });
+    const changed = hashExternalActionArgs({ approval_id: 'target-B', payload: { value: 1 } });
+    const reordered = hashExternalActionArgs({ payload: { value: 1 }, approval_id: 'target-A' });
+
+    expect(approved).not.toBe(changed);
+    expect(approved).toBe(reordered);
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.interceptToolCall.mockResolvedValue({
