@@ -32,6 +32,23 @@ export interface ExternalActionEnvelope {
   manifestHash: string;
   actionArgs: Record<string, unknown>;
 }
+/**
+ * Hash the complete adapter argument object for the final external-effect permit.
+ * Unlike approvalArgsHash, this deliberately preserves every caller/adapter field,
+ * including names that are reserved as approval transport metadata elsewhere.
+ */
+export function hashExternalActionArgs(args: Record<string, unknown>): string {
+  const canonical = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+    if (value && typeof value === 'object') {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => left.localeCompare(right));
+      return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(',')}}`;
+    }
+    return JSON.stringify(value) ?? 'null';
+  };
+  return crypto.createHash('sha256').update(canonical(args)).digest('hex');
+}
 
 function actionEnvelope(input: {
   environmentId: string;
@@ -285,7 +302,7 @@ export async function governExternalAction(input: {
       ...(destinationAccountId ? { destinationAccountId } : {}),
       ...(amount !== undefined ? { amount } : {}),
       ...(currency ? { currency } : {}),
-      payloadHash: approvalArgsHash(input.actionArgs),
+      payloadHash: hashExternalActionArgs(input.actionArgs),
       ...(Array.isArray(input.actionArgs.attachments)
         ? { attachmentHashes: input.actionArgs.attachments.map(hashValue) } : {}),
       ...(Array.isArray(input.actionArgs.cc) || Array.isArray(input.actionArgs.bcc)
@@ -547,7 +564,7 @@ export async function consumeExternalAction(input: {
     ...(destinationAccountId ? { destinationAccountId } : {}),
     ...(amount !== undefined ? { amount } : {}),
     ...(currency ? { currency } : {}),
-    payloadHash: approvalArgsHash(input.actionArgs),
+    payloadHash: hashExternalActionArgs(input.actionArgs),
     ...(Array.isArray(input.actionArgs.attachments)
       ? { attachmentHashes: input.actionArgs.attachments.map(hashValue) } : {}),
     ...(Array.isArray(input.actionArgs.cc) || Array.isArray(input.actionArgs.bcc)
@@ -689,7 +706,7 @@ export async function consumeExternalExecutionPermit(input: {
     ...(destinationAccountId ? { destinationAccountId } : {}),
     ...(amount !== undefined ? { amount } : {}),
     ...(currency ? { currency } : {}),
-    payloadHash: approvalArgsHash(input.actionArgs),
+    payloadHash: hashExternalActionArgs(input.actionArgs),
     ...(Array.isArray(input.actionArgs.attachments)
       ? { attachmentHashes: input.actionArgs.attachments.map(hashValue) } : {}),
     ...(Array.isArray(input.actionArgs.cc) || Array.isArray(input.actionArgs.bcc)
