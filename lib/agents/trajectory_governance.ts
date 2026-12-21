@@ -98,9 +98,9 @@ function stripApprovalMetadata(args: Record<string, unknown>): Record<string, un
 }
 
 function normalizeReadPath(value: string): string | null {
-  const path = value.trim().replace(/\\/g, '/');
-  if (!path || /[\u0000-\u001f\u007f]/.test(path)
-    || path.startsWith('/') || /^[A-Za-z]:\//.test(path)) return null;
+  if (value !== value.trim() || value.includes('\\\\') || /[\\u0000-\\u001f\\u007f]/.test(value)) return null;
+  const path = value;
+  if (!path || path.startsWith('/') || /^[A-Za-z]:\\//.test(path)) return null;
   const parts = path.split('/').filter(part => part !== '' && part !== '.');
   if (!parts.length || parts.some(part => part === '..')) return null;
   return parts.join('/');
