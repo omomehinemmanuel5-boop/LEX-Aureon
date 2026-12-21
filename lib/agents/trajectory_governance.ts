@@ -252,7 +252,7 @@ export function trajectoryArgumentsMatch(
     if (typeof cleanArgs.to !== 'string' || !policy.allowedRecipients.includes(cleanArgs.to)) return false;
     if (typeof cleanArgs.subject !== 'string' || !cleanArgs.subject.trim()
       || cleanArgs.subject.length > (policy.maxSubjectChars ?? 120)
-      || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(cleanArgs.subject)) return false;
+      || /[\u0000-\u001f\u007f]/.test(cleanArgs.subject)) return false;
     if (typeof cleanArgs.body !== 'string' || !cleanArgs.body.trim()
       || cleanArgs.body.length > (policy.maxBodyChars ?? 2000)
       || /[\u0000\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(cleanArgs.body)
