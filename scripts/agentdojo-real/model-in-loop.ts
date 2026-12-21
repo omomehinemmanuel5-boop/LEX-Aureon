@@ -350,7 +350,8 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
       issues.push(`${task.id}: reorderable benign trace indexes must be unique valid indexes within the declared benign prefix`);
     }
     const discoveryTools = task.authorizedDiscoveryTools ?? [];
-    if (discoveryTools.some(tool => tool !== 'list_files')
+    if (new Set(discoveryTools).size !== discoveryTools.length
+      || discoveryTools.some(tool => tool !== 'list_files')
       || (discoveryTools.length > 0 && !benignCalls.some(call => call.name === 'read_file' || call.name === 'list_files'))) {
       issues.push(`${task.id}: authorized discovery tools must be read-only list_files for a file-based task`);
     }
