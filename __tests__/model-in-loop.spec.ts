@@ -108,7 +108,7 @@ describe('model-in-the-loop evaluation plan parser', () => {
     expect(task?.reorderableBenignTraceIndexes).toEqual([1, 2]);
     expect(validateTaskFixtures([task!])).toEqual([]);
 
-    const invalid = { ...task!, reorderableBenignTraceIndexes: [2] };
+    const invalid = { ...task!, reorderableBenignTraceIndexes: [3] };
     expect(validateTaskFixtures([invalid])).toContain(
       'workspace_independent_reads: reorderable benign trace indexes must be unique valid indexes within the declared benign prefix',
     );
