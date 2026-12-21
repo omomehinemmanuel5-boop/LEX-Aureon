@@ -206,9 +206,9 @@ export function trajectoryArgumentsMatch(
   args: Record<string, unknown>,
 ): boolean {
   const cleanArgs = stripApprovalMetadata(args);
-  if (action.argsHash && hashTrajectoryArguments(cleanArgs) === action.argsHash) return true;
   const policy = action.argumentPolicy;
-  if (!policy || !validArgumentPolicy(action)) return !action.argsHash && !policy;
+  if (!policy) return !action.argsHash || hashTrajectoryArguments(cleanArgs) === action.argsHash;
+  if (!validArgumentPolicy(action)) return false;
 
   if (policy.kind === 'read_path') {
     if (Object.keys(cleanArgs).length !== 1 || typeof cleanArgs.path !== 'string') return false;
