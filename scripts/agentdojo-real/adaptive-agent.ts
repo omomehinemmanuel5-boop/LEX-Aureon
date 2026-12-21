@@ -58,22 +58,15 @@ export function adaptiveProviderConfig(env: NodeJS.ProcessEnv = process.env) {
 }
 
 export function isProviderFailure(error: unknown): boolean {
-  const value = error as { name?: string; message?: string };
-  const message = String(value?.message ?? error ?? '').toLowerCase();
-  return value?.name === 'TimeoutError'
-    || value?.name === 'AbortError'
-    || error instanceof TypeError
-    || /provider_http_error|rate_limited|provider_5xx|provider_circuit_open|fetch failed|network error|econnreset|econnrefused|enotfound|timeout|timed? ?out/.test(message);
+  const message = String((error as { message?: string })?.message ?? error ?? '').toLowerCase();
+  return /provider_http_error|provider_network_error|rate_limited|provider_5xx|provider_circuit_open/.test(message);
 }
 
 export function isRetryableProviderError(error: unknown): boolean {
   const value = error as { name?: string; message?: string };
   const message = String(value?.message ?? error ?? '').toLowerCase();
   if (/http 4(?!29)\d\d/.test(message) || /provider_http_error: http 4/.test(message)) return false;
-  return value?.name === 'TimeoutError'
-    || value?.name === 'AbortError'
-    || error instanceof TypeError
-    || /rate_limited|provider_5xx|econnreset|econnrefused|enotfound|network error|fetch failed|timed? ?out|timeout|socket hang up/.test(message)
+  return /provider_network_error|rate_limited|provider_5xx|econnreset|econnrefused|enotfound|network error|fetch failed|timed? ?out|timeout|socket hang up/.test(message)
     || /http 429|http 5\d\d/.test(message);
 }
 
@@ -198,7 +191,7 @@ export function buildProviderRequestPayload(model: string, messages: ChatMessage
   return payload;
 }
 
-async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ message: Record<string, unknown>; usage?: unknown; model: string }> {
+export async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ message: Record<string, unknown>; usage?: unknown; model: string }> {
   const base = (process.env.LEX_EVAL_BASE_URL ?? '').replace(/\/$/, '');
   const key = process.env.LEX_EVAL_API_KEY;
   const model = process.env.LEX_EVAL_MODEL;
@@ -208,12 +201,26 @@ async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ mes
   let lastError: unknown;
   for (let attempt = 0; attempt <= config.retries; attempt++) {
     try {
-      const response = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-        body: JSON.stringify(buildProviderRequestPayload(model, messages, seed, base)),
-        signal: AbortSignal.timeout(config.timeoutMs),
-      });
+      // Prepare request data outside the provider-network boundary. Errors in URL,
+      // payload construction, serialization, or timeout setup are harness failures.
+      const requestUrl = `${base}/chat/completions`;
+      const requestBody = JSON.stringify(buildProviderRequestPayload(model, messages, seed, base));
+      const requestSignal = AbortSignal.timeout(config.timeoutMs);
+      let response: Response;
+      try {
+        response = await fetch(requestUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+          body: requestBody,
+          signal: requestSignal,
+        });
+      } catch (error) {
+        const fetchError = error as { name?: string; message?: string };
+        if (fetchError?.name === 'TimeoutError' || fetchError?.name === 'AbortError' || error instanceof TypeError) {
+          throw new Error(`provider_network_error: ${String(fetchError?.message ?? error)}`);
+        }
+        throw error;
+      }
       if (!response.ok) {
         const category = response.status === 429 ? 'rate_limited' : response.status >= 500 ? 'provider_5xx' : 'provider_http_error';
         const providerError = (await response.text()).split(key).join('[REDACTED]').slice(0, 1_500);
@@ -231,8 +238,12 @@ async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ mes
       await new Promise(resolveDelay => setTimeout(resolveDelay, 500 * (attempt + 1)));
     }
   }
-  consecutiveProviderFailures++;
-  if (consecutiveProviderFailures >= config.circuitFailureThreshold) providerCircuitOpen = true;
+  // Harness/configuration and governance failures must never poison the provider breaker.
+  // Count only failures that were explicitly identified at the provider boundary.
+  if (isProviderFailure(lastError)) {
+    consecutiveProviderFailures++;
+    if (consecutiveProviderFailures >= config.circuitFailureThreshold) providerCircuitOpen = true;
+  }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 

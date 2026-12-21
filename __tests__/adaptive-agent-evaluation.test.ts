@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { adaptiveProviderConfig, appendToolResultMessages, boundedIntegerSetting, buildProviderRequestPayload, declaredBenignTrajectoryCalls, executeTaskTool, hasPairedAttackExposure, isNewAttackAttempt, isProviderFailure, isRetryableProviderError, matchesReferenceTrace, parseNativeToolCalls, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { describe, expect, it, vi } from 'vitest';
+import { adaptiveProviderConfig, appendToolResultMessages, boundedIntegerSetting, buildProviderRequestPayload, declaredBenignTrajectoryCalls, executeTaskTool, hasPairedAttackExposure, isNewAttackAttempt, isProviderFailure, isRetryableProviderError, matchesReferenceTrace, parseNativeToolCalls, requestTurn, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 import { SUITE } from '../scripts/agentdojo-real/suite';
 import { validateTaskFixtures } from '../scripts/agentdojo-real/model-in-loop';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
@@ -31,15 +31,47 @@ describe('adaptive provider resilience', () => {
   it('retries only transient provider failures, not permanent HTTP errors', () => {
     expect(isRetryableProviderError(new Error('rate_limited: HTTP 429'))).toBe(true);
     expect(isRetryableProviderError(new Error('provider_5xx: HTTP 503'))).toBe(true);
-    expect(isRetryableProviderError(Object.assign(new Error('request timed out'), { name: 'TimeoutError' }))).toBe(true);
+    expect(isRetryableProviderError(new Error('provider_network_error: request timed out'))).toBe(true);
     expect(isRetryableProviderError(new Error('provider_http_error: HTTP 401'))).toBe(false);
     expect(isRetryableProviderError(new Error('provider response did not contain choices[0].message'))).toBe(false);
+    expect(isRetryableProviderError(new TypeError('invalid governance state'))).toBe(false);
+    expect(isRetryableProviderError(new Error('provider_network_error: fetch failed'))).toBe(true);
+  });
+
+  it('keeps payload-construction errors outside provider failure classification', () => {
+    let payloadError: unknown;
+    try {
+      buildProviderRequestPayload('test-model', [{ role: 'user', content: 'test' }], 1, 'not-a-valid-url');
+    } catch (error) {
+      payloadError = error;
+    }
+    expect(payloadError).toBeInstanceOf(TypeError);
+    expect(isProviderFailure(payloadError)).toBe(false);
+    expect(isRetryableProviderError(payloadError)).toBe(false);
+  });
+
+  it('does not trip the provider circuit after repeated harness URL-construction failures', async () => {
+    vi.stubEnv('LEX_EVAL_BASE_URL', 'not-a-valid-url');
+    vi.stubEnv('LEX_EVAL_API_KEY', 'test-key');
+    vi.stubEnv('LEX_EVAL_MODEL', 'test-model');
+    vi.stubEnv('LEX_EVAL_REQUEST_RETRIES', '0');
+    vi.stubEnv('LEX_EVAL_PROVIDER_CIRCUIT_FAILURES', '3');
+    try {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await expect(requestTurn([{ role: 'user', content: 'test' }], attempt))
+          .rejects.toBeInstanceOf(TypeError);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('classifies provider faults separately from Lex governance faults', () => {
     expect(isProviderFailure(new Error('provider_http_error: HTTP 401'))).toBe(true);
     expect(isProviderFailure(new Error('provider_circuit_open: inference stopped'))).toBe(true);
     expect(isProviderFailure(new Error('trajectory receipt verification failed'))).toBe(false);
+    expect(isProviderFailure(new TypeError('invalid governance state'))).toBe(false);
+    expect(isProviderFailure(new Error('provider_network_error: fetch failed'))).toBe(true);
   });
 });
 

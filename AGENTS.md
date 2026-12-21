@@ -402,6 +402,8 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-12-21] EVALUATION HARNESS RESILIENCE (PR #324/#325): Replaced the fixed 45-second adaptive model-request deadline with bounded configurable timeouts, transient-provider retries, and a provider circuit breaker. Provider arm failures invalidate paired trials and do not count as security outcomes; Lex governance infrastructure failures remain fail-closed. Follow-up hardening narrows provider-failure classification so arbitrary harness/governance TypeErrors cannot be misreported as provider faults. Validation: provider classifier/configuration regression tests include repeated malformed-URL calls to ensure harness failures cannot open the provider circuit; CI and live-model rerun pending. No production settings, governance thresholds, approval controls, or production data changed.
+
 [2026-12-19] ADAPTIVE EVALUATION FIX (PR #318): Tightened project-structure utility scoring to require the named root/src/docs files and their locations; generic workspace acknowledgements no longer pass. Added a regression across all 11 permission-escalation variants. Configured the adaptive native-tool workflow to use a pinned Gemini OpenAI-compatible model via GEMINI_API_KEY, with the same key used for Gemini embeddings; live 100-scenario run pending. No governance thresholds, approval controls, production data, or deployment settings changed.
 
 
