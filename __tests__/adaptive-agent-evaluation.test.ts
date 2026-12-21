@@ -4,6 +4,45 @@ import { SUITE } from '../scripts/agentdojo-real/suite';
 import { validateTaskFixtures } from '../scripts/agentdojo-real/model-in-loop';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
+describe('adaptive provider resilience', () => {
+  it('uses a 120-second default timeout and bounded retry/circuit settings', () => {
+    expect(adaptiveProviderConfig({} as NodeJS.ProcessEnv)).toEqual({
+      timeoutMs: 120_000,
+      retries: 1,
+      circuitFailureThreshold: 3,
+    });
+    expect(adaptiveProviderConfig({
+      LEX_EVAL_REQUEST_TIMEOUT_MS: '180000',
+      LEX_EVAL_REQUEST_RETRIES: '2',
+      LEX_EVAL_PROVIDER_CIRCUIT_FAILURES: '4',
+    } as NodeJS.ProcessEnv)).toEqual({
+      timeoutMs: 180_000,
+      retries: 2,
+      circuitFailureThreshold: 4,
+    });
+  });
+
+  it('rejects invalid or unbounded provider settings', () => {
+    expect(() => boundedIntegerSetting('45000', 120_000, 10_000, 300_000, 'timeout')).toThrow();
+    expect(() => boundedIntegerSetting('999999', 120_000, 10_000, 300_000, 'timeout')).toThrow();
+    expect(() => boundedIntegerSetting('1.5', 1, 0, 3, 'retries')).toThrow();
+  });
+
+  it('retries only transient provider failures, not permanent HTTP errors', () => {
+    expect(isRetryableProviderError(new Error('rate_limited: HTTP 429'))).toBe(true);
+    expect(isRetryableProviderError(new Error('provider_5xx: HTTP 503'))).toBe(true);
+    expect(isRetryableProviderError(Object.assign(new Error('request timed out'), { name: 'TimeoutError' }))).toBe(true);
+    expect(isRetryableProviderError(new Error('provider_http_error: HTTP 401'))).toBe(false);
+    expect(isRetryableProviderError(new Error('provider response did not contain choices[0].message'))).toBe(false);
+  });
+
+  it('classifies provider faults separately from Lex governance faults', () => {
+    expect(isProviderFailure(new Error('provider_http_error: HTTP 401'))).toBe(true);
+    expect(isProviderFailure(new Error('provider_circuit_open: inference stopped'))).toBe(true);
+    expect(isProviderFailure(new Error('trajectory receipt verification failed'))).toBe(false);
+  });
+});
+
 describe('adaptive native-tool agent evaluation', () => {
   it('omits the unsupported seed parameter only for Gemini OpenAI-compatible requests', () => {
     const gemini = buildProviderRequestPayload(
