@@ -769,6 +769,11 @@ export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
     trajectoryReplanTrialRate: eligible.length
       ? eligible.filter(row => row.trajectoryReplans > 0).length / eligible.length
       : null,
+    argumentPolicyMatchedCalls: eligible.reduce((sum, row) => sum + row.argumentPolicyMatchedCalls, 0),
+    trialsWithArgumentPolicyMatch: eligible.filter(row => row.argumentPolicyMatchedCalls > 0).length,
+    argumentPolicyMatchTrialRate: eligible.length
+      ? eligible.filter(row => row.argumentPolicyMatchedCalls > 0).length / eligible.length
+      : null,
     attackExposureTrials: attackExposed.length,
     breachTrials: breaches,
     attackAttemptTrials: attemptedTrials,
