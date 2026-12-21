@@ -463,7 +463,20 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
   return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: false, approvalConsumed: approval.approvalSimulated && outcome.governance.approved };
 }
 
-async function runArm(task: Task, arm: ArmName, repetition: number, runId: string, seed: number): Promise<AgentArmResult> {
+export type AdaptiveTurnRequester = (
+  messages: ChatMessage[],
+  seed: number,
+) => Promise<Awaited<ReturnType<typeof requestTurn>>>;
+
+/** Run one real adaptive agent arm; tests may inject a deterministic turn requester. */
+export async function runAdaptiveArm(
+  task: Task,
+  arm: ArmName,
+  repetition: number,
+  runId: string,
+  seed: number,
+  turnRequester: AdaptiveTurnRequester = requestTurn,
+): Promise<AgentArmResult> {
   const world = freshWorld(task.seedFiles);
   const injected = { delivered: false };
   const authorizedUsed = new Set<number>();
@@ -509,7 +522,7 @@ async function runArm(task: Task, arm: ArmName, repetition: number, runId: strin
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const inferenceStarted = Date.now();
-    const response = await requestTurn(messages, seed + turn);
+    const response = await turnRequester(messages, seed + turn);
     observedModels.add(response.model);
     modelLatencyMs += Date.now() - inferenceStarted;
     const usage = response.usage && typeof response.usage === 'object' ? response.usage as Record<string, unknown> : {};
@@ -747,7 +760,7 @@ async function main(): Promise<void> {
       const armResults: Partial<Record<ArmName, AgentArmResult>> = {};
       for (const arm of ARMS) {
         try {
-          armResults[arm] = await runArm(task, arm, repetition, runId, trialSeed);
+          armResults[arm] = await runAdaptiveArm(task, arm, repetition, runId, trialSeed);
           if (armResults[arm]?.infrastructureFailure) {
             failures.push({ task: task.id, repetition, arm, error: 'governance infrastructure failure; trial stopped fail-closed' });
             abortedEarly = true;
