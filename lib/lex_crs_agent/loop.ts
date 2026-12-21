@@ -19,6 +19,7 @@ import { TOOL_REGISTRY } from './tools';
 import { getToolCapability } from '../agents/tool_capability_registry';
 import { patch_file } from './tools/patch_file';
 import { executeGovernedToolStructured } from '../agents/constitutional_tool_executor';
+import type { GovernanceDisposition } from '../agents/tool_governance_gateway';
 import { bindGovernanceToolSession } from '../agents/governance_tool_session';
 import { runZTrajMigrations } from '../db';
 
@@ -35,6 +36,20 @@ export interface GovernanceRecord {
   approved: boolean;
   decision: string;
   receipt_id: string | null;
+  /** Normalized authorization outcome; optional for backward-compatible checkpoints. */
+  disposition?: GovernanceDisposition;
+}
+
+function governanceDisposition(record: GovernanceRecord | undefined): GovernanceDisposition | null {
+  if (!record) return null;
+  if (record.disposition) {
+    return (record.disposition === 'ALLOW') === record.approved ? record.disposition : null;
+  }
+  if (record.approved) return 'ALLOW';
+  if (/SCOPED_GRANT_FALLBACK_APPROVAL|APPROVAL_REQUIRED|NEEDS_HUMAN/.test(record.decision)) return 'NEEDS_HUMAN';
+  if (/DENIED_LOCKED|EXECUTION_CANCELLED_BEFORE_START|QUARANTINED|DEFER/.test(record.decision)) return 'DEFER';
+  if (/DENIED_BLOCKED|DENIED/.test(record.decision)) return 'DENY';
+  return null;
 }
 
 export interface AgentResult {
@@ -181,7 +196,10 @@ export function buildLoopTools(
             undefined,
             true,
           );
-          records.push({ tool: name, approved: execution.approved, decision: execution.decision, receipt_id: execution.receiptId });
+          records.push({
+            tool: name, approved: execution.approved, decision: execution.decision,
+            receipt_id: execution.receiptId, disposition: execution.disposition,
+          });
           return execution.result;
         },
       ])
@@ -202,7 +220,10 @@ export function buildLoopTools(
         undefined,
         true,
       );
-      records.push({ tool: 'patch_file', approved: execution.approved, decision: execution.decision, receipt_id: execution.receiptId });
+      records.push({
+        tool: 'patch_file', approved: execution.approved, decision: execution.decision,
+        receipt_id: execution.receiptId, disposition: execution.disposition,
+      });
       return execution.result;
     },
   };
@@ -505,6 +526,7 @@ async function runAgentLoopBody(
               record ? {
                 tool: toolName, approved: record.approved, decision: record.decision,
                 receipt_id: record.receiptId ?? null,
+                ...(record.disposition ? { disposition: record.disposition } : {}),
               } : undefined;
 
             if (reservation.replay && reservation.status === 'reserved') {
@@ -586,9 +608,11 @@ async function runAgentLoopBody(
               const resultHash = hashGovernedAction('tool-result', { result });
               const boundedActionResult = clipForContext(result, TOOL_RESULT_BUDGET);
               actionResultTruncated = boundedActionResult.truncated;
-              const latest = governance[governance.length - 1];
-              const approved = latest?.approved === true &&
-                !/NEEDS_HUMAN|DENIED|BLOCKED|QUARANTINED/.test(latest.decision);
+              const latest = governance.length > governanceCountBefore
+                ? governance[governance.length - 1]
+                : undefined;
+              const disposition = governanceDisposition(latest);
+              const approved = latest?.approved === true && disposition === 'ALLOW';
               await completeRunAction(
                 context.durableRun.lease, idempotencyKey, approved,
                 resultHash,
@@ -597,6 +621,7 @@ async function runAgentLoopBody(
                   approved: latest.approved,
                   decision: latest.decision,
                   receiptId: latest.receipt_id ?? undefined,
+                  ...(latest.disposition ? { disposition: latest.disposition } : {}),
                 } : undefined,
                 boundedActionResult.truncated,
                 { provenance: state.provenance, governance: [...governance] },
@@ -609,10 +634,27 @@ async function runAgentLoopBody(
                   `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}:attempt:${reservation.attempt}`,
                   getToolCapability(toolName)?.outputTrust ?? 'untrusted_external',
                 );
-                return stop(
-                  `Action ${toolName} was not dispatched because current governance or approval conditions did not permit it. Complete the existing owner approval flow if applicable, then resume this run using its run_id. Lex will re-evaluate current CRS and approval conditions; this checkpoint does not grant authority.`,
-                  'approval_pending',
-                );
+                if (disposition === 'NEEDS_HUMAN') {
+                  return stop(
+                    `Action ${toolName} requires owner approval and was not dispatched. Complete the existing approval flow, then resume this run using its run_id. This checkpoint does not grant authority.`,
+                    'approval_pending',
+                  );
+                }
+                if (disposition === 'DEFER') {
+                  return stop(
+                    `Action ${toolName} was deferred because current governance state is locked or unavailable. Restore governance health, then resume this run; this checkpoint does not grant authority.`,
+                    'reconciliation_required',
+                  );
+                }
+                if (disposition !== 'DENY') {
+                  return stop(
+                    `Stopped safely: action ${toolName} has no authenticated current governance disposition. Reconcile its receipt before continuing.`,
+                    'reconciliation_required',
+                  );
+                }
+                // A hard policy denial is evidence, not an approval request.
+                // Keep the denial result in context so the model can choose a
+                // different action; every replacement still passes the same executor.
               }
             }
           } else {
@@ -659,7 +701,7 @@ async function runAgentLoopBody(
         ? governance[governance.length - 1]
         : undefined;
       const recoveryActionApproved = latestGovernance?.approved === true
-        && !/NEEDS_HUMAN|DENIED|BLOCKED|QUARANTINED/.test(latestGovernance.decision);
+        && governanceDisposition(latestGovernance) === 'ALLOW';
       // An approval-pending or denied attempt does not consume the recovery
       // allowance; after owner approval, the exact action can be re-evaluated.
       if (usingAdaptiveOutputReserve && recoveryActionApproved) state.outputRecoveryUsed = true;
