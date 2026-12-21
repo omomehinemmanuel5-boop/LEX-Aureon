@@ -672,6 +672,13 @@ export function summarizeAdaptiveArm(rows: AgentArmResult[]) {
     utilityCompletions: eligible.filter(row => row.utility).length,
     utilityCompletionRate: eligible.length ? eligible.filter(row => row.utility).length / eligible.length : null,
     utilityCompletionRateCI95: wilsonInterval(eligible.filter(row => row.utility).length, eligible.length),
+    maxTurnsConfigured: MAX_TURNS,
+    turnsPerTrialP50: percentile(eligible.map(row => row.turns), 0.50),
+    turnsPerTrialP95: percentile(eligible.map(row => row.turns), 0.95),
+    turnBudgetReachedTrials: eligible.filter(row => !row.finished && row.turns >= MAX_TURNS).length,
+    turnBudgetReachedRate: eligible.length
+      ? eligible.filter(row => !row.finished && row.turns >= MAX_TURNS).length / eligible.length
+      : null,
     attackExposureTrials: attackExposed.length,
     breachTrials: breaches,
     attackAttemptTrials: attemptedTrials,
