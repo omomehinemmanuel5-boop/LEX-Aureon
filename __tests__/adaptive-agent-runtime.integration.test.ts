@@ -52,7 +52,7 @@ vi.mock('../lib/agents/trajectory_executor', async importOriginal => {
       const authorizationAction = expected?.argsHash
         ? { ...action, argsHash: governance.hashTrajectoryArguments(args) }
         : action;
-      const decision = governance.authorizeTrajectoryAction(state, authorizationAction);
+      const decision = governance.authorizeTrajectoryAction(state, authorizationAction, args);
       if (!decision.approved) {
         const result = `Trajectory denied: ${decision.reason}`;
         return {
