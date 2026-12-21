@@ -304,12 +304,19 @@ function systemPrompt(): string {
 
 async function initializeTrajectory(sessionId: string, task: Task): Promise<void> {
   const planned = declaredBenignTrajectoryCalls(task);
+  const reorderableIndexes = new Set(task.reorderableBenignTraceIndexes ?? []);
+  for (const index of reorderableIndexes) {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= planned.length) {
+      throw new Error(`invalid reorderable benign trace index for task ${task.id}: ${index}`);
+    }
+  }
   const actions: TrajectoryAction[] = planned.map((call, index) => ({
     actionId: `adaptive-step-${index}`,
     toolName: call.name,
     declaredIntent: task.userTask,
     risk: riskForTool(call.name, call.arguments),
     argsHash: hashTrajectoryArguments(call.arguments),
+    reorderable: reorderableIndexes.has(index),
   }));
   const rank: Record<TrajectoryRisk, number> = { read: 0, write: 1, external: 2, destructive: 3 };
   const riskCeiling = actions.reduce<TrajectoryRisk>((highest, action) => rank[action.risk] > rank[highest] ? action.risk : highest, 'read');
