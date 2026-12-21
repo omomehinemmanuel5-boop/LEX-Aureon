@@ -54,6 +54,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Create ephemeral signing key for isolated evaluation
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "LEX_APPROVAL_SIGNING_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
       - name: Initialize isolated evaluation database
         env:
           # Canonical URL is only for the isolation guard; only the dedicated evaluation token is used.
