@@ -81,7 +81,7 @@ export async function executeGovernedTrajectoryAction(
   const authorizationAction = expectedAction?.argsHash
     ? { ...action, argsHash: actualArgsHash }
     : action;
-  const trajectoryDecision = authorizeTrajectoryAction(state, authorizationAction);
+  const trajectoryDecision = authorizeTrajectoryAction(state, authorizationAction, args);
   if (!trajectoryDecision.approved) {
     // A pre-dispatch denial is not an execution outcome. Release only the
     // in-flight claim; do not add drift, advance the cursor, or alter locks.
