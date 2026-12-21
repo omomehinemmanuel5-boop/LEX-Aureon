@@ -518,8 +518,9 @@ describe('agent-loop executor provenance handoff', () => {
     expect(result.stop_reason).toBe('answer');
     expect(h.execute).toHaveBeenCalledOnce();
     expect(result.governance).toHaveLength(2);
-    expect(result.governance[0].receipt_id).toBe('prior-approved-receipt');
-    expect(result.governance[1]).toMatchObject({ approved: true, receipt_id: 'current-approved-receipt' });
+    const governanceRecords = result.governance ?? [];
+    expect(governanceRecords[0]?.receipt_id).toBe('prior-approved-receipt');
+    expect(governanceRecords[1]).toMatchObject({ approved: true, receipt_id: 'current-approved-receipt' });
     const persistedStates = h.checkpointRun.mock.calls.map(call => call[1].trajectoryState as { outputRecoveryUsed?: boolean });
     expect(persistedStates.some(state => state.outputRecoveryUsed === true)).toBe(true);
     expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
