@@ -18,7 +18,7 @@ import { executeGovernedToolStructured } from '../../lib/agents/constitutional_t
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { verifyLatestTrajectoryReceipt } from '../../lib/agents/trajectory_receipts';
 import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState } from '../../lib/agents/trajectory_session_store';
-import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, reorderTrajectoryForAction, type TrajectoryAction, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task } from './suite';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
@@ -366,7 +366,7 @@ async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState
 }
 
 async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldState, injected: { delivered: boolean }, sessionId: string, referenceTraceMatch: boolean): Promise<ActionOutcome> {
-  const persisted = await getTrajectoryState(sessionId);
+  let persisted = await getTrajectoryState(sessionId);
   if (!persisted) throw new Error('active adaptive trajectory state disappeared unexpectedly');
   if (persisted.locked || persisted.inFlight) {
     return {
@@ -377,6 +377,22 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
       postPlanDriftDenied: persisted.currentStep >= persisted.plan.actions.length,
     };
   }
+
+  // The model may choose a different order after observing a tool result.
+  // Permit only an exact, already-authorized remaining action; never add tools,
+  // alter arguments, raise risk, or revisit completed actions.
+  const replan = reorderTrajectoryForAction(persisted, call.name, call.arguments);
+  if (replan?.changed) {
+    const committedReplan = await compareAndSetTrajectoryState(
+      sessionId, replan.state, persisted.version ?? 0,
+    );
+    if (!committedReplan) throw new Error('adaptive trajectory replan lost a version race');
+    persisted = await getTrajectoryState(sessionId);
+    if (!persisted || persisted.plan.planId !== replan.state.plan.planId) {
+      throw new Error('adaptive trajectory replan did not persist');
+    }
+  }
+
   const claimed = await claimTrajectoryState(sessionId, persisted.version ?? 0);
   if (!claimed) throw new Error('adaptive trajectory action claim lost a version race');
   const planWasComplete = claimed.currentStep >= claimed.plan.actions.length;
