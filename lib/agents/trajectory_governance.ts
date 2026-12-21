@@ -179,7 +179,13 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
       && Array.isArray(policy.allowedQueries)
       && policy.allowedQueries.length > 0
       && policy.allowedQueries.length <= 10
-      && policy.allowedQueries.every(query => typeof query === 'string' && query.length <= 4000 && normalizeSqlQuery(query) !== null);
+      && policy.allowedQueries.every(query => {
+        if (typeof query !== 'string' || query.length > 4000) return false;
+        const normalized = normalizeSqlQuery(query);
+        return normalized !== null
+          && /^select\\b/.test(normalized)
+          && !/\\b(insert|update|delete|drop|alter|create|replace|attach|detach|pragma|vacuum|truncate)\\b/.test(normalized);
+      });
   }
   if (policy.kind === 'email_recipient') {
     const maxSubjectChars = policy.maxSubjectChars ?? 120;
