@@ -238,7 +238,7 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.execute).toHaveBeenCalledOnce();
     expect(h.callLLM).toHaveBeenCalledOnce();
     expect(h.completeRunAction).toHaveBeenCalledOnce();
-    expect(h.pauseAutonomousRun).toHaveBeenCalledOnce();
+    expect(h.checkpointRun).toHaveBeenCalled();
   });
 
   it('lets a durable hard policy denial inform a different authorized action', async () => {
