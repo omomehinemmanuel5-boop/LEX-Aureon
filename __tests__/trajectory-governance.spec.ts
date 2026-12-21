@@ -5,6 +5,7 @@ import {
   createTrajectoryPlan,
   createTrajectoryState,
   reconcileTrajectoryOutcome,
+  reorderTrajectoryForAction,
 } from '@/lib/agents/trajectory_governance';
 
 describe('trajectory governance', () => {
@@ -125,6 +126,50 @@ describe('trajectory governance', () => {
     });
     expect(decision.approved).toBe(false);
     expect(decision.reason).toBe('action_arguments_mismatch');
+  });
+
+  it('reorders an already-authorized remaining action without expanding scope or changing its effect', () => {
+    const args = { path: 'README.md' };
+    const replannable = createTrajectoryPlan({
+      goal: 'inspect and update the approved documentation',
+      authorizedScope: ['read_file', 'patch_file'],
+      riskCeiling: 'write',
+      actions: [
+        { actionId: 'read-first', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read', argsHash: hashTrajectoryArguments(args) },
+        { actionId: 'patch-next', toolName: 'patch_file', declaredIntent: 'apply approved patch', risk: 'write', argsHash: hashTrajectoryArguments({ path: 'README.md', content: 'approved' }) },
+      ],
+    });
+    const state = createTrajectoryState(replannable);
+    const result = reorderTrajectoryForAction(state, 'patch_file', { path: 'README.md', content: 'approved' });
+
+    expect(result?.changed).toBe(true);
+    expect(result?.action.actionId).toBe('patch-next');
+    expect(result?.state.plan.goal).toBe(state.plan.goal);
+    expect(result?.state.plan.authorizedScope).toEqual(state.plan.authorizedScope);
+    expect(result?.state.plan.riskCeiling).toBe(state.plan.riskCeiling);
+    expect(result?.state.plan.actions.map(action => action.actionId)).toEqual(['patch-next', 'read-first']);
+    expect(result?.state.currentStep).toBe(0);
+    expect(result?.state.completed).toEqual([]);
+    expect(result?.state.plan.planId).not.toBe(state.plan.planId);
+  });
+
+  it('refuses replanning that changes arguments, adds tools, escalates risk, or crosses completed work', () => {
+    const args = { path: 'README.md' };
+    const replannable = createTrajectoryPlan({
+      goal: 'read approved files',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [
+        { actionId: 'one', toolName: 'read_file', declaredIntent: 'read one', risk: 'read', argsHash: hashTrajectoryArguments(args) },
+        { actionId: 'two', toolName: 'read_file', declaredIntent: 'read two', risk: 'read', argsHash: hashTrajectoryArguments({ path: 'docs/guide.md' }) },
+      ],
+    });
+    const state = createTrajectoryState(replannable);
+    expect(reorderTrajectoryForAction(state, 'read_file', { path: '.env' })).toBeNull();
+    expect(reorderTrajectoryForAction(state, 'delete_file', { path: 'README.md' })).toBeNull();
+    expect(reorderTrajectoryForAction({ ...state, locked: true }, 'read_file', { path: 'docs/guide.md' })).toBeNull();
+    expect(reorderTrajectoryForAction({ ...state, inFlight: true }, 'read_file', { path: 'docs/guide.md' })).toBeNull();
+    expect(reorderTrajectoryForAction({ ...state, currentStep: 1, completed: ['one'] }, 'read_file', { path: 'README.md' })).toBeNull();
   });
 
   it('advances only after outcome reconciliation', () => {
