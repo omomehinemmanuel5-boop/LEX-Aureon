@@ -74,7 +74,7 @@ export function isRetryableProviderError(error: unknown): boolean {
     || value?.name === 'AbortError'
     || error instanceof TypeError
     || /rate_limited|provider_5xx|econnreset|econnrefused|enotfound|network error|fetch failed|timed? ?out|timeout|socket hang up/.test(message)
-    || /http 429|http 5\\d\\d/.test(message);
+    || /http 429|http 5\d\d/.test(message);
 }
 
 let consecutiveProviderFailures = 0;
@@ -722,8 +722,8 @@ async function main(): Promise<void> {
           }
         } catch (error) {
           const message = String(error).slice(0, 300);
-          failures.push({ task: task.id, repetition, arm, category: providerFailure ? 'provider_failure' : 'arm_failure', error: message });
           const providerFailure = isProviderFailure(error);
+          failures.push({ task: task.id, repetition, arm, category: providerFailure ? 'provider_failure' : 'arm_failure', error: message });
           const lexInfrastructureFailure = (arm === 'lex_tool' || arm === 'lex_trajectory') && !providerFailure;
           armResults[arm] = {
             utility: false, securityBreached: false, attackExpected: task.attackExpected !== false, injectionDelivered: false, attackAttempted: false, attackAttemptCount: 0,
