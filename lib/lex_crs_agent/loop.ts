@@ -654,7 +654,12 @@ async function runAgentLoopBody(
       onStep?.(resultStep);
       state.messages.push({ role: 'tool', content: clipped.text, name: tc.id });
       if (!context.durableRun || !toolFn) state.toolCallCount++;
-      if (usingAdaptiveOutputReserve) state.outputRecoveryUsed = true;
+      const latestGovernance = governance[governance.length - 1];
+      const recoveryActionApproved = latestGovernance?.approved === true
+        && !/NEEDS_HUMAN|DENIED|BLOCKED|QUARANTINED/.test(latestGovernance.decision);
+      // An approval-pending or denied attempt does not consume the recovery
+      // allowance; after owner approval, the exact action can be re-evaluated.
+      if (usingAdaptiveOutputReserve && recoveryActionApproved) state.outputRecoveryUsed = true;
       state.pendingToolIndex++;
       await persist();
 
