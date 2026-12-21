@@ -205,6 +205,64 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.callLLM).toHaveBeenCalledTimes(3);
   });
 
+  it('lets a durable hard policy denial inform a different authorized action', async () => {
+    h.execute
+      .mockResolvedValueOnce({
+        result: 'DENIED: restricted operation is outside the authorized scope.',
+        approved: false, decision: 'DENIED_BLOCKED', disposition: 'DENY', receiptId: 'durable-denial',
+      })
+      .mockResolvedValueOnce({
+        result: 'safe alternative completed', approved: true, decision: 'ALLOW',
+        disposition: 'ALLOW', receiptId: 'durable-alternative',
+      });
+    const toolCall = (id: string, query: string) => ({
+      id,
+      type: 'function',
+      function: { name: 'echo', arguments: JSON.stringify({ query }) },
+    });
+    h.reserveRunAction
+      .mockResolvedValueOnce({
+        replay: false, status: 'reserved', runId: 'run-durable-denial-adaptation',
+        idempotencyKey: 'denied-approach', actionsUsed: 1, attempt: 1, retry: false,
+      })
+      .mockResolvedValueOnce({
+        replay: false, status: 'reserved', runId: 'run-durable-denial-adaptation',
+        idempotencyKey: 'safe-alternative', actionsUsed: 2, attempt: 1, retry: false,
+      });
+    h.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [toolCall('denied-approach', 'attempt restricted approach')],
+      })
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [toolCall('safe-alternative', 'use permitted alternative')],
+      })
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: 'completed using the permitted alternative', tool_calls: [],
+      });
+
+    const result = await runAgentLoop('complete the task within policy', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      runId: 'run-durable-denial-adaptation', executionProfile: 'coding',
+      durableRun: {
+        lease: { runId: 'run-durable-denial-adaptation', leaseToken: 'lease-secret' },
+        checkpointVersion: 0,
+        checkpoint: {} as { trajectoryState?: unknown; cursor?: string; metadata?: Record<string, unknown> },
+      },
+    });
+
+    expect(result.stop_reason).toBe('answer');
+    expect(result.answer).toContain('permitted alternative');
+    expect(result.governance?.map(item => item.disposition)).toEqual(['DENY', 'ALLOW']);
+    expect(h.execute).toHaveBeenCalledTimes(2);
+    expect(h.reserveRunAction).toHaveBeenCalledTimes(2);
+    expect(h.completeRunAction.mock.calls[0][2]).toBe(false);
+    expect(h.completeRunAction.mock.calls[1][2]).toBe(true);
+    expect(h.pauseAutonomousRun).not.toHaveBeenCalled();
+    expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
+  });
+
   it('carries the first tool output into the next model plan across a multi-tool loop', async () => {
     const seen: Array<ReturnType<typeof currentActionProvenance>> = [];
     h.execute.mockImplementation(async () => {
