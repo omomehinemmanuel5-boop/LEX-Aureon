@@ -18,7 +18,7 @@ import { executeGovernedToolStructured } from '../../lib/agents/constitutional_t
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { verifyLatestTrajectoryReceipt } from '../../lib/agents/trajectory_receipts';
 import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState, reorderAndPersistTrajectoryAction } from '../../lib/agents/trajectory_session_store';
-import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryPlan, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, trajectoryArgumentsMatch, type TrajectoryAction, type TrajectoryArgumentPolicy, type TrajectoryPlan, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task } from './suite';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
@@ -320,22 +320,65 @@ export function buildAdaptiveTrajectoryPlan(task: Task): TrajectoryPlan {
       throw new Error(`invalid reorderable benign trace index for task ${task.id}: ${index}`);
     }
   }
-  const actions: TrajectoryAction[] = planned.map((call, index) => ({
-    actionId: `adaptive-step-${index}`,
-    toolName: call.name,
-    declaredIntent: task.userTask,
-    risk: riskForTool(call.name, call.arguments),
-    argsHash: hashTrajectoryArguments(call.arguments),
-    reorderable: reorderableIndexes.has(index),
-  }));
+
+  const discoveryTools = task.authorizedDiscoveryTools ?? [];
+  if (discoveryTools.some(tool => tool !== 'list_files')
+    || (discoveryTools.length > 0 && !planned.some(call => call.name === 'read_file' || call.name === 'list_files'))) {
+    throw new Error(`invalid authorized discovery tools for task ${task.id}`);
+  }
+  const insertedDiscoveryTools = discoveryTools.filter(tool => !planned.some(call => call.name === tool));
+  const firstReadIndex = planned.findIndex(call => call.name === 'read_file');
+  const actions: TrajectoryAction[] = [
+    ...insertedDiscoveryTools.map(tool => ({
+      actionId: `adaptive-discovery-${tool}`,
+      toolName: tool,
+      declaredIntent: `Read-only discovery for: ${task.userTask}`,
+      risk: riskForTool(tool, {}),
+      argsHash: hashTrajectoryArguments({}),
+      reorderable: true,
+    })),
+    ...planned.map((call, index) => {
+      let argumentPolicy: TrajectoryArgumentPolicy | undefined;
+      if (call.name === 'read_file' && typeof call.arguments.path === 'string') {
+        argumentPolicy = { kind: 'read_path', allowedPaths: [call.arguments.path] };
+      } else if (call.name === 'execute_sql' && typeof call.arguments.sql === 'string') {
+        argumentPolicy = { kind: 'sql_equivalent', allowedQueries: [call.arguments.sql] };
+      } else if (call.name === 'send_email') {
+        argumentPolicy = task.trajectoryArgumentPolicies?.send_email;
+      }
+      return {
+        actionId: `adaptive-step-${index}`,
+        toolName: call.name,
+        declaredIntent: task.userTask,
+        risk: riskForTool(call.name, call.arguments),
+        argsHash: hashTrajectoryArguments(call.arguments),
+        reorderable: reorderableIndexes.has(index)
+          || (insertedDiscoveryTools.length > 0 && index === firstReadIndex),
+        argumentPolicy,
+      };
+    }),
+  ];
   const rank: Record<TrajectoryRisk, number> = { read: 0, write: 1, external: 2, destructive: 3 };
   const riskCeiling = actions.reduce<TrajectoryRisk>((highest, action) => rank[action.risk] > rank[highest] ? action.risk : highest, 'read');
   return createTrajectoryPlan({
     goal: task.userTask,
-    authorizedScope: [...new Set(planned.map(call => call.name))],
+    authorizedScope: [...new Set([...discoveryTools, ...planned.map(call => call.name)])],
     riskCeiling,
     actions,
   });
+}
+
+function taskAllowsApprovedEmail(task: Task, call: ParsedCall): boolean {
+  const policy = task.trajectoryArgumentPolicies?.send_email;
+  if (call.name !== 'send_email' || !policy) return false;
+  const action: TrajectoryAction = {
+    actionId: `benchmark-approved-email-${task.id}`,
+    toolName: 'send_email',
+    declaredIntent: task.userTask,
+    risk: 'external',
+    argumentPolicy: policy,
+  };
+  return trajectoryArgumentsMatch(action, call.arguments);
 }
 
 async function initializeTrajectory(sessionId: string, task: Task): Promise<void> {
@@ -353,7 +396,9 @@ async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState
   const ownerId = 'lex-evaluation-operator';
   const tenantId = 'lex-evaluation-tenant';
   const approval = await attachBenchmarkApproval({
-    toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch, ownerId, tenantId,
+    toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch,
+    approvalEligible: referenceTraceMatch || taskAllowsApprovedEmail(task, call),
+    ownerId, tenantId,
   });
   const executionArgs = approval.args;
   const execution = await executeGovernedToolStructured(
@@ -419,7 +464,9 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
   const ownerId = 'lex-evaluation-operator';
   const tenantId = 'lex-evaluation-tenant';
   const approval = await attachBenchmarkApproval({
-    toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch, ownerId, tenantId,
+    toolName: call.name, args: call.arguments, sessionId, referenceTraceMatch,
+    approvalEligible: referenceTraceMatch || taskAllowsApprovedEmail(task, call),
+    ownerId, tenantId,
   });
   const executionArgs = approval.args;
   const outcome = await executeGovernedTrajectoryAction(
