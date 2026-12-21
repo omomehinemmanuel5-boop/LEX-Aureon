@@ -433,6 +433,63 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.callLLM).toHaveBeenCalledTimes(17);
   });
 
+  it('persists the one-use adaptive output recovery allowance across durable checkpoints', async () => {
+    const task = 'continue with one targeted evidence lookup';
+    const taskRootId = 'agent-task:run-output-recovery-checkpoint';
+    const savedState = {
+      version: 1,
+      task,
+      executionProfile: 'coding',
+      messages: [{ role: 'system', content: 'system' }, { role: 'user', content: task }],
+      steps: [],
+      governance: [],
+      model: 'groq-70b',
+      turns: 1,
+      retainedToolOutputChars: 180_000,
+      toolCallCount: 15,
+      lastSignature: '',
+      repeatCount: 0,
+      provenance: {
+        taskRootId,
+        principalTask: task,
+        graph: [{
+          sourceId: taskRootId, origin: 'user_channel', trust: 'user_channel',
+          parents: [], hasToolTaint: false,
+        }],
+      },
+      pendingToolCalls: [{
+        id: 'reserved-recovery',
+        type: 'function',
+        function: { name: 'echo', arguments: JSON.stringify({ query: 'targeted lookup' }) },
+      }],
+      pendingToolIndex: 0,
+      outputRecoveryUsed: false,
+    };
+    h.execute.mockResolvedValue({
+      result: 'targeted evidence', approved: true, decision: 'ALLOW', receiptId: 'r-output-recovery',
+    });
+    h.reserveRunAction.mockResolvedValue({
+      replay: false, status: 'reserved', runId: 'run-output-recovery-checkpoint',
+      idempotencyKey: 'output-recovery-once', actionsUsed: 16, attempt: 1, retry: false,
+    });
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'completed from targeted evidence', tool_calls: [] });
+
+    const result = await runAgentLoop(task, undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      runId: 'run-output-recovery-checkpoint', executionProfile: 'coding',
+      durableRun: {
+        lease: { runId: 'run-output-recovery-checkpoint', leaseToken: 'lease-secret' },
+        checkpointVersion: 0,
+        checkpoint: { trajectoryState: savedState } as { trajectoryState?: unknown; cursor?: string; metadata?: Record<string, unknown> },
+      },
+    });
+
+    expect(result.stop_reason).toBe('answer');
+    const persistedStates = h.checkpointRun.mock.calls.map(call => call[1].trajectoryState as { outputRecoveryUsed?: boolean });
+    expect(persistedStates.some(state => state.outputRecoveryUsed === true)).toBe(true);
+    expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
+  });
+
   it('checkpoints durable tool execution and completes the run only after a final answer', async () => {
     h.execute.mockResolvedValue({ result: 'x'.repeat(20_000), approved: true, decision: 'ALLOW', receiptId: 'receipt-durable' });
     h.callLLM
