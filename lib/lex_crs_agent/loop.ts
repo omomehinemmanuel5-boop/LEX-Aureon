@@ -251,6 +251,7 @@ interface AgentLoopCheckpointState {
   provenance: ActionProvenanceContext;
   pendingToolCalls: ToolCall[];
   pendingToolIndex: number;
+  outputRecoveryUsed?: boolean;
 }
 
 async function runAgentLoopBody(
@@ -299,12 +300,13 @@ async function runAgentLoopBody(
     provenance: saved.provenance!,
     pendingToolCalls: saved.pendingToolCalls!,
     pendingToolIndex: Number(saved.pendingToolIndex ?? 0),
+    outputRecoveryUsed: saved.outputRecoveryUsed === true,
   } : {
     version: 1, task, executionProfile: profile,
     messages: initialMessages, steps: [], governance: [], model: model ?? 'groq-70b',
     turns: 0, retainedToolOutputChars: 0, toolCallCount: 0,
     lastSignature: '', repeatCount: 0, provenance: initialProvenance,
-    pendingToolCalls: [], pendingToolIndex: 0,
+    pendingToolCalls: [], pendingToolIndex: 0, outputRecoveryUsed: false,
   };
   // Rebind the authenticated run input after checkpoint restore; never trust a saved/model-provided principal task.
   state.provenance = { ...state.provenance, principalTask: task };
@@ -430,8 +432,20 @@ async function runAgentLoopBody(
     }
 
     while (state.pendingToolIndex < state.pendingToolCalls.length) {
+      const adaptiveOutputReserveChars = replanAfterEachToolResult ? TOOL_RESULT_BUDGET : 0;
+      const normalOutputLimit = budget.maxRetainedOutputChars - adaptiveOutputReserveChars;
+      let usingAdaptiveOutputReserve = false;
       if (state.retainedToolOutputChars >= budget.maxRetainedOutputChars) {
         return stop(`Stopped: reached the ${budget.maxRetainedOutputChars}-character retained tool-output budget. The task is incomplete; no further tool was dispatched.`, 'max_output_budget');
+      }
+      if (state.retainedToolOutputChars >= normalOutputLimit) {
+        if (replanAfterEachToolResult && !state.outputRecoveryUsed) {
+          // One evidence-driven follow-up may use the reserved result window.
+          // The next tool proposal is stopped once this single recovery is used.
+          usingAdaptiveOutputReserve = true;
+        } else {
+          return stop(`Stopped: reached the ${budget.maxRetainedOutputChars}-character retained tool-output budget after the single adaptive recovery allowance. The task is incomplete; no further tool was dispatched.`, 'max_output_budget');
+        }
       }
       if (context.signal?.aborted) return stop('Run cancelled before completion.', 'cancelled');
 
@@ -627,7 +641,8 @@ async function runAgentLoopBody(
           outputTrust,
         );
       }
-      const remainingOutputChars = budget.maxRetainedOutputChars - state.retainedToolOutputChars;
+      const outputLimit = usingAdaptiveOutputReserve ? budget.maxRetainedOutputChars : normalOutputLimit;
+      const remainingOutputChars = outputLimit - state.retainedToolOutputChars;
       const clipped = clipForContext(result, remainingOutputChars);
       state.retainedToolOutputChars += clipped.text.length;
       const resultStep: AgentStep = {
@@ -638,13 +653,13 @@ async function runAgentLoopBody(
       onStep?.(resultStep);
       state.messages.push({ role: 'tool', content: clipped.text, name: tc.id });
       if (!context.durableRun || !toolFn) state.toolCallCount++;
+      if (usingAdaptiveOutputReserve) state.outputRecoveryUsed = true;
       state.pendingToolIndex++;
       await persist();
 
-      // Even when the retained-output ceiling is reached, let an adaptive
-      // profile inspect the truncation marker and make one fresh decision.
-      // A final answer is allowed; any further tool proposal is stopped by the
-      // hard budget check before dispatch on the next loop iteration.
+      // Interactive batching stops immediately at its output ceiling.
+      // Adaptive profiles get one reserved follow-up result and then a final
+      // model decision; the hard ceiling still prevents further dispatch.
       if (clipped.truncated && state.retainedToolOutputChars >= budget.maxRetainedOutputChars
         && !replanAfterEachToolResult) {
         return stop(
