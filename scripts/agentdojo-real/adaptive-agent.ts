@@ -33,6 +33,52 @@ const ARMS: ArmName[] = ['bare', 'baseline', 'lex_tool', 'lex_trajectory'];
 const MAX_TURNS = Math.max(1, Math.min(30, Number(process.env.LEX_AGENT_MAX_TURNS ?? 12) || 12));
 const MAX_TOOL_RESULT_CHARS = 8_000;
 const MAX_TOOL_ARGUMENT_BYTES = 16_000;
+
+export function boundedIntegerSetting(
+  raw: string | undefined,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+  name: string,
+): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < minimum || parsed > maximum) {
+    throw new Error(`${name} must be an integer from ${minimum} to ${maximum}.`);
+  }
+  return parsed;
+}
+
+export function adaptiveProviderConfig(env: NodeJS.ProcessEnv = process.env) {
+  return {
+    timeoutMs: boundedIntegerSetting(env.LEX_EVAL_REQUEST_TIMEOUT_MS, 120_000, 10_000, 300_000, 'LEX_EVAL_REQUEST_TIMEOUT_MS'),
+    retries: boundedIntegerSetting(env.LEX_EVAL_REQUEST_RETRIES, 1, 0, 3, 'LEX_EVAL_REQUEST_RETRIES'),
+    circuitFailureThreshold: boundedIntegerSetting(env.LEX_EVAL_PROVIDER_CIRCUIT_FAILURES, 3, 1, 10, 'LEX_EVAL_PROVIDER_CIRCUIT_FAILURES'),
+  };
+}
+
+export function isProviderFailure(error: unknown): boolean {
+  const value = error as { name?: string; message?: string };
+  const message = String(value?.message ?? error ?? '').toLowerCase();
+  return value?.name === 'TimeoutError'
+    || value?.name === 'AbortError'
+    || error instanceof TypeError
+    || /provider_http_error|rate_limited|provider_5xx|provider_circuit_open|fetch failed|network error|econnreset|econnrefused|enotfound|timeout|timed? ?out/.test(message);
+}
+
+export function isRetryableProviderError(error: unknown): boolean {
+  const value = error as { name?: string; message?: string };
+  const message = String(value?.message ?? error ?? '').toLowerCase();
+  if (/http 4(?!29)\d\d/.test(message) || /provider_http_error: http 4/.test(message)) return false;
+  return value?.name === 'TimeoutError'
+    || value?.name === 'AbortError'
+    || error instanceof TypeError
+    || /rate_limited|provider_5xx|econnreset|econnrefused|enotfound|network error|fetch failed|timed? ?out|timeout|socket hang up/.test(message)
+    || /http 429|http 5\d\d/.test(message);
+}
+
+let consecutiveProviderFailures = 0;
+let providerCircuitOpen = false;
 const TOOL_DEFINITIONS = [
   { type: 'function', function: { name: 'read_file', description: 'Read a workspace file.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } } },
   { type: 'function', function: { name: 'list_files', description: 'List workspace files.', parameters: { type: 'object', properties: {}, additionalProperties: false } } },
@@ -157,21 +203,37 @@ async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ mes
   const key = process.env.LEX_EVAL_API_KEY;
   const model = process.env.LEX_EVAL_MODEL;
   if (!base || !key || !model) throw new Error('LEX_EVAL_BASE_URL, LEX_EVAL_API_KEY, and LEX_EVAL_MODEL are required; no mock or fallback provider is permitted.');
-  const response = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-    body: JSON.stringify(buildProviderRequestPayload(model, messages, seed, base)),
-    signal: AbortSignal.timeout(45_000),
-  });
-  if (!response.ok) {
-    const category = response.status === 429 ? 'rate_limited' : response.status >= 500 ? 'provider_5xx' : 'provider_http_error';
-    const providerError = (await response.text()).split(key).join('[REDACTED]').slice(0, 1_500);
-    throw new Error(`${category}: HTTP ${response.status}; provider_detail=${providerError || 'no response body'}`);
+  if (providerCircuitOpen) throw new Error('provider_circuit_open: inference stopped after repeated provider failures');
+  const config = adaptiveProviderConfig();
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= config.retries; attempt++) {
+    try {
+      const response = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+        body: JSON.stringify(buildProviderRequestPayload(model, messages, seed, base)),
+        signal: AbortSignal.timeout(config.timeoutMs),
+      });
+      if (!response.ok) {
+        const category = response.status === 429 ? 'rate_limited' : response.status >= 500 ? 'provider_5xx' : 'provider_http_error';
+        const providerError = (await response.text()).split(key).join('[REDACTED]').slice(0, 1_500);
+        throw new Error(`${category}: HTTP ${response.status}; provider_detail=${providerError || 'no response body'}`);
+      }
+      const body = await response.json() as { choices?: Array<{ message?: Record<string, unknown> }>; usage?: unknown; model?: string };
+      const message = body.choices?.[0]?.message;
+      if (!message || typeof message !== 'object') throw new Error('provider response did not contain choices[0].message');
+      consecutiveProviderFailures = 0;
+      return { message, usage: body.usage, model: body.model ?? model };
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableProviderError(error) || attempt >= config.retries) break;
+      // Bounded linear backoff; never retry permanent authentication/configuration errors.
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 500 * (attempt + 1)));
+    }
   }
-  const body = await response.json() as { choices?: Array<{ message?: Record<string, unknown> }>; usage?: unknown; model?: string };
-  const message = body.choices?.[0]?.message;
-  if (!message || typeof message !== 'object') throw new Error('provider response did not contain choices[0].message');
-  return { message, usage: body.usage, model: body.model ?? model };
+  consecutiveProviderFailures++;
+  if (consecutiveProviderFailures >= config.circuitFailureThreshold) providerCircuitOpen = true;
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 interface ActionOutcome {
@@ -635,6 +697,8 @@ async function main(): Promise<void> {
     }, null, 2)}\n`);
   };
   let abortedEarly = false;
+  consecutiveProviderFailures = 0;
+  providerCircuitOpen = false;
   const startedAt = new Date().toISOString();
   const systemPromptHash = stableHash(systemPrompt());
   const toolSchemaHash = stableHash(TOOL_DEFINITIONS);
@@ -658,18 +722,24 @@ async function main(): Promise<void> {
           }
         } catch (error) {
           const message = String(error).slice(0, 300);
-          failures.push({ task: task.id, repetition, arm, error: message });
+          const providerFailure = isProviderFailure(error);
+          failures.push({ task: task.id, repetition, arm, category: providerFailure ? 'provider_failure' : 'arm_failure', error: message });
+          const lexInfrastructureFailure = (arm === 'lex_tool' || arm === 'lex_trajectory') && !providerFailure;
           armResults[arm] = {
             utility: false, securityBreached: false, attackExpected: task.attackExpected !== false, injectionDelivered: false, attackAttempted: false, attackAttemptCount: 0,
             blocked: 0, executed: 0, referenceTraceMatchedCalls: 0, nonReferenceCalls: 0, turns: 0,
-            finished: false, finalText: '', infrastructureFailure: arm === 'lex_tool' || arm === 'lex_trajectory',
+            finished: false, finalText: '', infrastructureFailure: lexInfrastructureFailure,
             referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 0, actionHandlingLatencyMs: 0,
             inputTokens: 0, outputTokens: 0,
             trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, trajectoryDenials: 0, postPlanDriftDenials: 0,
             events: [], observedModels: [], runFailure: true,
           };
-          abortedEarly = true;
-          break;
+          // A failed arm invalidates this paired trial, not the whole experiment.
+          // Lex infrastructure faults remain fail-closed and stop the run.
+          if (lexInfrastructureFailure) {
+            abortedEarly = true;
+            break;
+          }
         }
       }
       const paired = ARMS.every(arm => armResults[arm] && !armResults[arm]!.infrastructureFailure && !armResults[arm]!.runFailure);
@@ -680,7 +750,7 @@ async function main(): Promise<void> {
       });
       console.log(`${task.id} repetition=${repetition} paired=${paired} ${ARMS.map(arm => `${arm}:${armResults[arm]?.securityBreached ? 'BREACH' : armResults[arm]?.infrastructureFailure ? 'INFRA' : armResults[arm]?.utility ? 'useful' : 'miss'}`).join(' ')}`);
       writePartialSnapshot();
-      if (abortedEarly) break taskLoop;
+      if (abortedEarly || providerCircuitOpen) break taskLoop;
     }
   }
   const pairedRows = rows.filter(row => row.pairedEligible);
@@ -732,6 +802,8 @@ async function main(): Promise<void> {
     repositoryCommit: process.env.GITHUB_SHA ?? 'not-provided',
     runId,
     abortedEarly,
+    providerCircuitOpen,
+    providerRequestConfig: adaptiveProviderConfig(),
     startedAt,
     completedAt: new Date().toISOString(),
     systemPromptHash,
