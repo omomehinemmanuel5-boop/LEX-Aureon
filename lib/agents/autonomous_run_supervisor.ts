@@ -50,7 +50,12 @@ export interface ReservedAction {
   result?: string;
   resultTruncated?: boolean;
   receiptId?: string;
-  governance?: { approved: boolean; decision: string; receiptId?: string };
+  governance?: {
+    approved: boolean;
+    decision: string;
+    receiptId?: string;
+    disposition?: 'ALLOW' | 'DENY' | 'DEFER' | 'NEEDS_HUMAN';
+  };
   actionState?: unknown;
   actionsUsed: number;
   attempt: number;
