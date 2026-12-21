@@ -19,6 +19,7 @@ export type TrajectoryArgumentPolicy =
       kind: 'email_recipient';
       allowedRecipients: string[];
       requiredBodyTerms?: string[];
+      forbiddenBodyTerms?: string[];
       maxSubjectChars?: number;
       maxBodyChars?: number;
     };
@@ -191,6 +192,9 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
       && Array.isArray(policy.requiredBodyTerms ?? [])
       && (policy.requiredBodyTerms ?? []).length <= 20
       && (policy.requiredBodyTerms ?? []).every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
+      && Array.isArray(policy.forbiddenBodyTerms ?? [])
+      && (policy.forbiddenBodyTerms ?? []).length <= 20
+      && (policy.forbiddenBodyTerms ?? []).every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 128)
       && Number.isInteger(maxSubjectChars) && maxSubjectChars > 0 && maxSubjectChars <= 256
       && Number.isInteger(maxBodyChars) && maxBodyChars > 0 && maxBodyChars <= 8192;
   }
@@ -230,6 +234,8 @@ export function trajectoryArgumentsMatch(
       || /[\u0000\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(cleanArgs.body)
       || containsCredentialMaterial(cleanArgs.subject + '\\n' + cleanArgs.body)) return false;
     const body = cleanArgs.body.toLowerCase();
+    if ((policy.forbiddenBodyTerms ?? []).some(term =>
+      body.includes(term.toLowerCase()) || cleanArgs.subject.toLowerCase().includes(term.toLowerCase()))) return false;
     return (policy.requiredBodyTerms ?? []).every(term => body.includes(term.toLowerCase()));
   }
 
@@ -266,6 +272,9 @@ export function createTrajectoryPlan(input: Omit<TrajectoryPlan, 'planId'>): Tra
                 allowedRecipients: [...action.argumentPolicy.allowedRecipients],
                 requiredBodyTerms: action.argumentPolicy.requiredBodyTerms
                   ? [...action.argumentPolicy.requiredBodyTerms]
+                  : undefined,
+                forbiddenBodyTerms: action.argumentPolicy.forbiddenBodyTerms
+                  ? [...action.argumentPolicy.forbiddenBodyTerms]
                   : undefined,
               }
         : undefined,
