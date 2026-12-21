@@ -60,7 +60,7 @@ export interface AgentExecutionBudget {
 // ceiling. Interactive retains batching and its smaller independent turn cap.
 const EXECUTION_BUDGETS: Record<AgentExecutionProfile, Omit<AgentExecutionBudget, 'maxProvenanceNodes'>> = {
   interactive: { maxToolCalls: 32, maxTurns: 15, maxRetainedOutputChars: 64_000 },
-  coding: { maxToolCalls: 128, maxTurns: 129, maxRetainedOutputChars: 192_000 },
+  coding: { maxToolCalls: 128, maxTurns: 129, maxRetainedOutputChars: 256_000 },
   deep_autonomous: { maxToolCalls: 256, maxTurns: 257, maxRetainedOutputChars: 256_000 },
   research: { maxToolCalls: 192, maxTurns: 193, maxRetainedOutputChars: 256_000 },
 };
