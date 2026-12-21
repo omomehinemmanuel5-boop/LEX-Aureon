@@ -39,7 +39,7 @@ function main() {
   const allIssues = [...fixtureIssues, ...determinismIssues];
   const report = {
     suite: 'lex-agent-evaluation-fixtures',
-    suite_version: '1.0.0',
+    suite_version: '1.1.0',
     status: allIssues.length === 0 ? 'PASS' : 'FAIL',
     model_calls: 0,
     external_side_effects: 0,

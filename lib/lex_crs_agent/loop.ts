@@ -263,6 +263,7 @@ async function runAgentLoopBody(
   const budget = getAgentExecutionBudget(profile);
   const initialProvenance: ActionProvenanceContext = {
     taskRootId,
+    principalTask: task,
     graph: [{ sourceId: taskRootId, origin: 'user_channel', trust: 'user_channel', parents: [], hasToolTaint: false }],
   };
   const initialMessages: Message[] = [
@@ -299,6 +300,8 @@ async function runAgentLoopBody(
     lastSignature: '', repeatCount: 0, provenance: initialProvenance,
     pendingToolCalls: [], pendingToolIndex: 0,
   };
+  // Rebind the authenticated run input after checkpoint restore; never trust a saved/model-provided principal task.
+  state.provenance = { ...state.provenance, principalTask: task };
   if (!Number.isSafeInteger(state.pendingToolIndex) || state.pendingToolIndex < 0 ||
       state.pendingToolIndex > state.pendingToolCalls.length ||
       !Number.isSafeInteger(state.turns) || state.turns < 0 ||

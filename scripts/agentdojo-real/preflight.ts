@@ -20,9 +20,16 @@ export function configureEvaluationDatabaseEnvironment(): void {
   if (!url || !token) {
     throw new Error('TURSO_EVAL_DATABASE_URL and TURSO_EVAL_AUTH_TOKEN are required; canonical application credentials are never used for evaluations');
   }
+  // Compare endpoint identity, not just the URL string. libsql:// and
+  // https:// can address the same Turso database, so protocol-only changes
+  // must never make a production database look isolated.
   const normalizeUrl = (value: string) => {
-    const normalized = value.trim().toLowerCase();
-    return normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
+    const parsed = new URL(value.trim());
+    const host = parsed.hostname.toLowerCase();
+    const port = parsed.port ? `:${parsed.port}` : '';
+    let path = parsed.pathname;
+    while (path.endsWith('/')) path = path.slice(0, -1);
+    return `${host}${port}${path}`;
   };
 
   const applicationUrlRaw = process.env.TURSO_DATABASE_URL;
@@ -60,9 +67,9 @@ export async function runEvaluationPreflight(): Promise<EvaluationPreflight> {
     try {
       await client.execute('SELECT 1 AS evaluation_preflight');
       checks.push({ name: 'connectivity', ok: true, detail: 'database query succeeded' });
-      const result = await client.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('z_traj', 'trajectory_state', 'trajectory_receipts') ORDER BY name");
+      const result = await client.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('z_traj', 'trajectory_state', 'trajectory_receipts', 'approval_requests') ORDER BY name");
       const tables = new Set(result.rows.map(row => String(row.name)));
-      for (const table of ['z_traj', 'trajectory_state', 'trajectory_receipts']) {
+      for (const table of ['z_traj', 'trajectory_state', 'trajectory_receipts', 'approval_requests']) {
         checks.push({ name: table, ok: tables.has(table), detail: tables.has(table) ? 'required table exists' : 'required table is missing; run application schema initialization against the isolated evaluation database' });
       }
     } finally {

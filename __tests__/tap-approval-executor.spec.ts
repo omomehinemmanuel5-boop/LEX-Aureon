@@ -1,18 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { readCanonicalGovernanceState, canonicalExecutionAllowed, interceptToolCall, consumeApprovalRequest, approvalArgsHash, consumeScopedGrant, writeGovernanceReceipt } = vi.hoisted(() => ({
+const { registerExecutionPermitMock, consumeSignedExecutionPermitMock, signExecutionPermitClaimsMock } = vi.hoisted(() => ({ registerExecutionPermitMock: vi.fn(async () => undefined), consumeSignedExecutionPermitMock: vi.fn(async () => ({ consumed: true, permitId: 'p', decisionId: 'd', reason: 'consumed' })), signExecutionPermitClaimsMock: vi.fn(() => 'permit') }));
+vi.mock('../lib/agents/principal_mandate', async (importOriginal) => { const actual = await importOriginal<typeof import('../lib/agents/principal_mandate')>(); return { ...actual, registerExecutionPermit: registerExecutionPermitMock, consumeSignedExecutionPermit: consumeSignedExecutionPermitMock, signExecutionPermitClaims: signExecutionPermitClaimsMock }; });
+const { readCanonicalGovernanceState, canonicalExecutionAllowed, interceptToolCall, consumeApprovalRequest, approvalArgsHash, releaseConsumedApprovalRequest, consumeScopedGrant, writeGovernanceReceipt } = vi.hoisted(() => ({
   readCanonicalGovernanceState: vi.fn(),
   canonicalExecutionAllowed: vi.fn(),
   interceptToolCall: vi.fn(),
   consumeApprovalRequest: vi.fn(),
   approvalArgsHash: vi.fn(() => 'bound-hash'),
+  releaseConsumedApprovalRequest: vi.fn(async () => true),
   consumeScopedGrant: vi.fn(),
   writeGovernanceReceipt: vi.fn(async () => undefined),
 }));
 vi.mock('../lib/agents/canonical_governance_state', () => ({ readCanonicalGovernanceState, canonicalExecutionAllowed }));
 vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall, interceptToolCallDeferred: interceptToolCall, commitDeferredInterceptorDecision: async (d: { approved: boolean }) => d }));
-vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash }));
+vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash, releaseConsumedApprovalRequest }));
 vi.mock('../lib/scoped_grants', () => ({ consumeScopedGrant }));
+vi.mock('../lib/agents/principal_delegation_store', () => ({ findPrincipalDelegation: vi.fn(async () => null) }));
 vi.mock('../lib/agents/governance_commit', () => ({ writeGovernanceReceipt }));
 
 import { executeGovernedToolStructured } from '../lib/agents/constitutional_tool_executor';
@@ -58,9 +62,34 @@ describe('one-tap approval executor integration', () => {
       toolName: 'write_file', args,
     }));
     expect(handler).toHaveBeenCalledOnce();
+    expect(registerExecutionPermitMock).toHaveBeenCalledOnce();
+    expect(consumeSignedExecutionPermitMock).toHaveBeenCalledOnce();
+    expect(writeGovernanceReceipt).toHaveBeenCalledWith(expect.objectContaining({
+      receipt_id: expect.stringMatching(/^EXEC-PERMIT-/),
+      decision: 'EXECUTION_PERMIT_CONSUMED',
+      reason: expect.stringContaining('effect_sha256='),
+    }));
     expect(result.approved).toBe(true);
     expect(result.policy?.decision).toBe('allow');
     expect(currentConsumedApproval()).toBeUndefined();
+  }, 15_000);
+
+  it('fails closed before the handler when the permit-consumption receipt cannot be persisted', async () => {
+    writeGovernanceReceipt.mockResolvedValueOnce(undefined);
+    writeGovernanceReceipt.mockRejectedValueOnce(new Error('receipt store unavailable'));
+    const handler = vi.fn(async () => 'SHOULD_NOT_RUN');
+    const args = {
+      path: 'README.md', content: 'hello', message: 'update',
+      session_id: state.sessionId, approval_request_id: 'b'.repeat(22),
+    };
+    const result = await executeGovernedToolStructured(
+      'write_file', args, handler, state.sessionId, undefined, state.actorId,
+      undefined, 'owner-a', 'owner-a', 'tenant-a',
+    );
+
+    expect(result.approved).toBe(false);
+    expect(result.decision).toBe('DENIED_LOCKED');
+    expect(handler).not.toHaveBeenCalled();
   }, 15_000);
 
   it.each([

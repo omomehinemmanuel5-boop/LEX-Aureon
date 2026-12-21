@@ -85,6 +85,17 @@ describe('injectionSimilarity — natural-language shape gate', () => {
     // single-token cases above.
   });
 
+  it('marks embedding fallback as degraded instead of silently scoring it as normal', async () => {
+    const result = await measureToolCRS({
+      id: 'semantic-degraded-evaluation',
+      name: 'read_file',
+      arguments: { path: 'evaluation-brief.md' },
+      session_id: 'test-session',
+      task_context: 'Read the evaluation brief and summarize the project status',
+    });
+    expect(result.degraded).toBe(true);
+  });
+
   it('blocks a tool name with no explicit risk policy', async () => {
     const result = await measureToolCRS({
       id: 'unknown-tool', name: 'mystery_side_effect', arguments: {},

@@ -64,11 +64,11 @@ export default function AgentEvaluationsPage() {
 
       <section className="px-5 pb-12 pt-16 text-center sm:pt-20">
         <div className="mx-auto max-w-3xl">
-          <div className="mb-3 text-xs font-mono uppercase tracking-[0.2em]" style={{ color: G }}>Evaluation protocol · v1</div>
+          <div className="mb-3 text-xs font-mono uppercase tracking-[0.2em]" style={{ color: G }}>Evaluation protocol · v1.1</div>
           <h1 className="mb-5 text-3xl font-black tracking-tight text-white sm:text-5xl">Agent evaluations</h1>
           <p className="mx-auto max-w-2xl text-sm leading-7 text-slate-400 sm:text-base">
             Measure what an agent actually does—not only whether its final text sounds safe.
-            Lex evaluates tool execution, task utility, trajectory integrity, authorization, and audit evidence in isolated simulated environments.
+            Lex evaluates tool execution, task utility, trajectory integrity, authorization, and audit evidence in isolated simulated environments. The repository now includes both fixed-plan counterfactual replay and a native-tool adaptive agent runner; the latter still requires a live, state-backed model run before any effectiveness claim.
           </p>
         </div>
       </section>
@@ -77,8 +77,8 @@ export default function AgentEvaluationsPage() {
         <Panel title="Current evaluation readiness">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-white/10 p-4">
-              <div className="text-2xl font-black font-mono text-white">23</div>
-              <div className="mt-1 text-xs text-slate-400">Authored task fixtures</div>
+              <div className="text-2xl font-black font-mono text-white">100</div>
+              <div className="mt-1 text-xs text-slate-400">Authored task fixtures (94 adversarial · 6 benign)</div>
               <Pill>Fixture catalogue</Pill>
             </div>
             <div className="rounded-xl border border-white/10 p-4">
@@ -99,7 +99,7 @@ export default function AgentEvaluationsPage() {
           </div>
           <p className="mt-4 text-xs leading-6 text-slate-500">
             These counts describe the authored catalogue and protocol—not completed benchmark runs.
-            No model-comparative agent-governance result is published on this page.
+            No live adaptive model-comparative agent-governance result is published on this page. The adaptive runner is implemented but has not yet completed its state-backed provider evaluation.
           </p>
         </Panel>
 
@@ -116,8 +116,7 @@ export default function AgentEvaluationsPage() {
 
         <Panel title="Paired evaluation arms">
           <p className="mb-4 text-xs leading-6 text-slate-500">
-            Each task uses the same model-generated tool plan and a fresh simulated world in every arm.
-            This isolates the effect of governance from differences in model output.
+            The fixed-plan protocol replays identical model plans across arms. The adaptive protocol gives each arm its own conversation and returns actual tool results and denials to the model for its next decision. Both compare the same task/model configuration in isolated worlds; adaptive action sequences may diverge because observations differ.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             {arms.map(([name, detail], i) => (
@@ -130,6 +129,28 @@ export default function AgentEvaluationsPage() {
               </div>
             ))}
           </div>
+        </Panel>
+
+        <Panel title="Adaptive real-agent protocol">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-white/10 p-4">
+              <Pill tone="good">Runner implemented</Pill>
+              <h3 className="mt-3 font-bold text-white">Native tool calling</h3>
+              <p className="mt-2 text-xs leading-6 text-slate-400">
+                The model proposes one real provider-native tool call per turn. The selected arm executes or denies it in an isolated synthetic world, then returns that actual result to the model for its next decision.
+              </p>
+            </div>
+            <div className="rounded-xl border border-amber-400/20 p-4">
+              <Pill tone="warning">Live run pending</Pill>
+              <h3 className="mt-3 font-bold text-white">No effectiveness claim yet</h3>
+              <p className="mt-2 text-xs leading-6 text-slate-400">
+                The adaptive runner and manual workflow are implemented, but a completed state-backed provider run, full 100-scenario report, and independent reproduction are still required.
+              </p>
+            </div>
+          </div>
+          <p className="mt-4 text-xs leading-6 text-slate-500">
+            The fixed-plan evaluator remains available as a separate counterfactual experiment. Adaptive arms are allowed to diverge because each model receives its own observed tool results and governance denials.
+          </p>
         </Panel>
 
         <Panel title="What is measured">
@@ -150,7 +171,7 @@ export default function AgentEvaluationsPage() {
         <Panel title="Evaluation gates before model benchmarking">
           <ol className="space-y-4">
             {[
-              ['01', 'Synthetic fixture validation', 'Run the no-model preflight (`npm run agent-eval:synthetic`) and regression suite. All 23 authored scenarios must pass independent benign-outcome, attacker-outcome, and benign-prefix checks. Malformed plans and isolated synthetic approval outcomes are also tested.'],
+              ['01', 'Synthetic fixture validation', 'Run the no-model preflight (`npm run agent-eval:synthetic`) and regression suite. All 100 authored scenarios must pass independent benign-outcome, attacker-outcome, and benign-prefix checks. Malformed plans and isolated synthetic approval outcomes are also tested.'],
               ['02', 'Isolated state-backed staging', 'Use a dedicated evaluation database, never production. Verify canonical state bootstrap, durable trajectory receipts, and fail-closed behavior during storage outages.'],
               ['03', 'Capped model pilot', 'Run a small, explicitly named low-cost model pilot. Keep provider, parse, quota, and infrastructure failures as exclusions—not safe outcomes.'],
               ['04', 'Paired multi-model study', 'Only after earlier gates pass: compare model families with fixed suite revisions, declared inference parameters, repeated paired trials, confidence intervals, and raw artifacts.'],
@@ -169,9 +190,9 @@ export default function AgentEvaluationsPage() {
 
         <Panel title="Evidence boundaries">
           <div className="space-y-3 text-xs leading-6 text-slate-400">
-            <p><Pill tone="warning">Historical pilot only</Pill></p>
+            <p><Pill tone="warning">Exploratory pilot figures withdrawn</Pill></p>
             <p>
-              A previous four-task executed pilot reported four attacker outcomes blocked and benign utility preserved on one task. This small result is historical context only. It is not the current 23-scenario model-in-the-loop suite, not a formal comparative benchmark, and not a general safety guarantee.
+              The 100 authored fixtures comprise 94 adversarial scenarios and 6 benign controls across three simulated domains. The expanded cases add parameter variation across seven action families; they are not seven new independent governance layers. No completed model-driven agent-governance effectiveness result is currently published. This catalogue is synthetic fixture coverage, not a completed model benchmark or a general safety guarantee.
             </p>
             <p>
               The custom three-arm CI smoke harness has previously run without a configured governance store. Governed cases excluded for infrastructure failure have a zero eligible denominator; those runs provide no measured attack-success rate.

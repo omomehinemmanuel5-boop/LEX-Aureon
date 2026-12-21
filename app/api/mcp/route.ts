@@ -29,14 +29,15 @@ import { canonicalExecutionAllowed, ensureCanonicalTrajectoryState, createCanoni
 import { writeGovernanceReceipt } from '@/lib/agents/governance_commit';
 import { hashGovernanceArguments } from '@/lib/agents/tool_governance_gateway';
 import { recordRecoveryCanaryEvidence } from '@/lib/agents/recovery_canary_evidence';
-import { discoverExternalTool, governExternalAction, consumeExternalAction } from '@/lib/agents/external_capability_broker';
+import { discoverExternalTool, governExternalAction, consumeExternalAction, consumeExternalExecutionPermit } from '@/lib/agents/external_capability_broker';
 import type { ToolManifest } from '@/lib/agents/tool_capability_discovery';
 import { negotiateMcpHandshakeVersion } from '@/lib/mcp_protocol';
 import { resolveAccessToken } from '@/lib/mcp_oauth';
 import { toolAnnotations } from '@/lib/mcp_tool_annotations';
-import { createApprovalRequest, getApprovalRequestStatus } from '@/lib/approval_requests';
+import { createApprovalRequest, consumeApprovalRequest, getApprovalRequestStatus } from '@/lib/approval_requests';
 import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostcondition, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
+import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDelegation, validatePrincipalDelegationInput } from '@/lib/agents/principal_delegation_store';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
 import { readBoundedBody } from '@/lib/http/bounded_body';
@@ -74,13 +75,14 @@ async function persistNonStateMovingMcpReceipt(input: {
   actorId: string;
   toolName: string;
   args: Record<string, unknown>;
-  decision: 'DENIED_LOCKED' | 'DENIED_BLOCKED' | 'APPROVAL_REQUIRED';
+  decision: 'DENIED_LOCKED' | 'DENIED_BLOCKED' | 'APPROVAL_REQUIRED' | 'PRINCIPAL_DELEGATION_APPROVAL_REQUIRED' | 'PRINCIPAL_DELEGATION_CREATED' | 'PRINCIPAL_DELEGATION_REVOKED' | 'PRINCIPAL_DELEGATION_REVOKE_NOOP';
   reason: string;
   state?: { C: number; R: number; S: number; M: number; sigmaViol: number };
 }): Promise<void> {
+  const authorityMutation = input.decision === 'PRINCIPAL_DELEGATION_CREATED' || input.decision === 'PRINCIPAL_DELEGATION_REVOKED';
   const crs = input.state
-    ? { C: input.state.C, R: input.state.R, S: input.state.S, M: input.state.M, risk_level: 'BLOCKED' as const }
-    : { C: 0, R: 0, S: 0, M: 0, risk_level: 'BLOCKED' as const };
+    ? { C: input.state.C, R: input.state.R, S: input.state.S, M: input.state.M, risk_level: authorityMutation ? 'HIGH' as const : 'BLOCKED' as const }
+    : { C: 0, R: 0, S: 0, M: 0, risk_level: authorityMutation ? 'HIGH' as const : 'BLOCKED' as const };
   try {
     await writeGovernanceReceipt({
       receipt_id: `mcp-${input.decision.toLowerCase()}-${crypto.randomUUID()}`,
@@ -90,7 +92,7 @@ async function persistNonStateMovingMcpReceipt(input: {
       args_hash: hashGovernanceArguments(input.args).slice(0, 32),
       decision: input.decision,
       crs,
-      reason: `[state_effect=none] ${input.reason}`,
+      reason: `[state_effect=${authorityMutation ? 'principal_delegation_mutation' : 'none'}] ${input.reason}`,
       sigma_viol: input.state?.sigmaViol ?? 1,
     });
   } catch {
@@ -136,93 +138,124 @@ function trajectoryRiskForCapability(capability: ToolCapability | undefined): Tr
   return 'destructive';
 }
 
-const EXTERNAL_TOOL_MANIFEST_SCHEMA = {
-  type: 'object',
-  description: 'The external MCP tool declaration. Keep this manifest identical across discovery, governance, and consumption.',
-  properties: {
-    name: { type: 'string', description: 'Exact external tool name.' },
-    description: { type: 'string', description: 'What the external tool does; used as classification evidence.' },
-    inputSchema: { type: 'object', description: 'The external tool input JSON Schema.' },
-    annotations: {
-      type: 'object',
-      description: 'MCP capability hints. Lex treats these as evidence, not authorization.',
-      properties: {
-        readOnlyHint: { type: 'boolean' },
-        destructiveHint: { type: 'boolean' },
-        openWorldHint: { type: 'boolean' },
-        idempotentHint: { type: 'boolean' },
-      },
-    },
-  },
-  required: ['name'],
-} as const;
-
-const EXTERNAL_ACTION_COMMON_PROPERTIES = {
-  environment_id: { type: 'string', description: 'Environment namespace owned by this API credential; use the API-key record ID, never the secret.' },
-  manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
-  action_args: { type: 'object', description: 'Exact arguments to the external tool; these are bound to the governance decision and one-time permit.' },
-  session_id: { type: 'string', description: 'Optional stable caller session shared across discovery, approval, governance, and consumption.' },
-} as const;
-
 const EXTERNAL_CAPABILITY_DEFINITIONS = [
   {
     name: 'discover_external_tool',
-    description: 'Register and classify an external tool manifest in this credential’s environment namespace. Use the API-key record ID (not its secret) as environment_id. Discovery is advisory and never authorizes execution; govern the exact action next.',
+    description: 'Discover an external tool manifest and conservatively classify its capability. Discovery never grants execution authority.',
     inputSchema: {
       type: 'object',
       properties: {
-        environment_id: EXTERNAL_ACTION_COMMON_PROPERTIES.environment_id,
-        manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
+        environment_id: { type: 'string' },
+        manifest: { type: 'object' },
       },
       required: ['environment_id', 'manifest'],
     },
   },
   {
     name: 'govern_external_action',
-    description: 'Evaluate the exact external action with Lex; this does not run it. Read-only actions may receive a single-use permit. For an approval-required action, public/API-key clients must call request_approval with tool_name="consume_external_action" and the exact consume arguments, then call consume_external_action with the approved request ID. authorize_external_action is operator-only and is not part of the public flow.',
+    description: 'Run Lex governance over a discovered external tool action. Read-only actions may be authorized by capability and constitutional policy. If a current-task mandate or standing delegation matches, Lex issues a one-time permit; otherwise call authorize_external_action for a tenant-bound human approval request. No permit authorizes execution until consume_execution_permit succeeds.',
     inputSchema: {
       type: 'object',
       properties: {
-        environment_id: EXTERNAL_ACTION_COMMON_PROPERTIES.environment_id,
-        manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
-        action_args: EXTERNAL_ACTION_COMMON_PROPERTIES.action_args,
-        session_id: EXTERNAL_ACTION_COMMON_PROPERTIES.session_id,
-        task_context: { type: 'string', description: 'Optional short context for Lex governance review.' },
-        approval_token: { type: 'string', description: 'Optional action-bound Lex permit for a consequential action; normally issued through the operator authorization path.' },
+        environment_id: { type: 'string' },
+        manifest: { type: 'object' },
+        action_args: { type: 'object' },
+        session_id: { type: 'string' },
+        task_context: { type: 'string' },
       },
       required: ['environment_id', 'manifest', 'action_args'],
     },
   },
   {
     name: 'consume_external_action',
-    description: 'Final, single-use Lex gate for a client-side external adapter. For a human-approved action, pass approval_request_id from request_approval for tool_name="consume_external_action" and the identical environment, manifest, action_args, and session_id. The adapter must execute only the exact action and only when granted is true; this tool never executes the external action itself.',
+    description: 'Consume the human-approved exact action once and issue a signed effect-bound permit. This does not yet authorize the side effect; the adapter must then call consume_execution_permit with the same manifest and action arguments immediately before execution.',
     inputSchema: {
       type: 'object',
       properties: {
-        environment_id: EXTERNAL_ACTION_COMMON_PROPERTIES.environment_id,
-        manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
-        action_args: EXTERNAL_ACTION_COMMON_PROPERTIES.action_args,
-        session_id: EXTERNAL_ACTION_COMMON_PROPERTIES.session_id,
-        approval_token: { type: 'string', description: 'Optional one-time Lex permit for an action approved through the operator authorization path.' },
-        approval_request_id: { type: 'string', description: 'One-time human-approved exact-action request ID from Lex /approvals; created by request_approval for consume_external_action.' },
+        environment_id: { type: 'string' },
+        manifest: { type: 'object' },
+        action_args: { type: 'object' },
+        session_id: { type: 'string' },
+        approval_request_id: { type: 'string', description: 'One-time human-approved exact-action request ID from Lex /approvals.' },
+      },
+      required: ['environment_id', 'manifest', 'action_args', 'session_id', 'approval_request_id'],
+    },
+  },
+  {
+    name: 'consume_execution_permit',
+    description: 'Final one-time execution gate for a client-side adapter. Verify and atomically consume the signed permit issued by govern_external_action or consume_external_action. Execute only the exact manifest and action_args supplied here, and only when execution_may_begin is true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        environment_id: { type: 'string' },
+        manifest: { type: 'object' },
+        action_args: { type: 'object' },
+        session_id: { type: 'string' },
+        execution_permit: { type: 'string' },
+      },
+      required: ['environment_id', 'manifest', 'action_args', 'session_id', 'execution_permit'],
+    },
+  },
+  {
+    name: 'authorize_external_action',
+    description: 'Create a pending human approval request for an exact discovered external action. The target defaults to the authenticated caller; any explicit target_actor_id must match that caller. Open approval_url for the one-tap review, then use the tenant-bound request ID with consume_external_action; this operation never executes the external action.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        environment_id: { type: 'string' },
+        manifest: { type: 'object' },
+        action_args: { type: 'object' },
+        session_id: { type: 'string' },
+        task_context: { type: 'string' },
+        target_actor_id: { type: 'string', description: 'Optional explicit target actor; if supplied, it must match the authenticated caller.' },
       },
       required: ['environment_id', 'manifest', 'action_args'],
     },
   },
   {
-    name: 'authorize_external_action',
-    description: 'Operator-only control for creating an approval request for an exact discovered external action. Ordinary public/API-key clients must use request_approval for consume_external_action instead. This operation never executes the external action.',
+    name: 'create_principal_delegation',
+    description: 'Request a durable, narrowly scoped standing delegation. Lex requires a separate human approval of the exact scope before it is created. Primary recipients and Reply-To addresses use separate allowlists. Destination, resource path, account, amount, operation, field scope, and expiry are explicit; no wildcard authority is granted.',
     inputSchema: {
       type: 'object',
       properties: {
-        environment_id: EXTERNAL_ACTION_COMMON_PROPERTIES.environment_id,
-        manifest: EXTERNAL_TOOL_MANIFEST_SCHEMA,
-        action_args: EXTERNAL_ACTION_COMMON_PROPERTIES.action_args,
-        session_id: EXTERNAL_ACTION_COMMON_PROPERTIES.session_id,
-        task_context: { type: 'string', description: 'Optional short context for operator review.' },
-        target_actor_id: { type: 'string', description: 'Authenticated caller actor ID that the permit will be bound to.' },
+        capability: { type: 'string' },
+        operation: { type: 'string' },
+        objective: { type: 'string', description: 'Principal-defined purpose and intended outcome, 12–500 characters.' },
+        allowed_fields: { type: 'array', items: { type: 'string' } },
+        allowed_recipients: { type: 'array', items: { type: 'string' } },
+        allowed_reply_to_addresses: { type: 'array', items: { type: 'string' }, description: 'Explicit Reply-To addresses distinct from primary recipients; required when allow_reply_to_changes is true.' },
+        allowed_destinations: { type: 'array', items: { type: 'string' } },
+        allowed_paths: { type: 'array', items: { type: 'string' } },
+        allowed_account_ids: { type: 'array', items: { type: 'string' } },
+        allow_reply_to_changes: { type: 'boolean' },
+        max_amount: { type: 'number' },
+        currency: { type: 'string' },
+        expires_at: { type: 'string', description: 'ISO 8601 expiry, no more than 90 days ahead.' },
+        session_id: { type: 'string' },
+        approval_request_id: { type: 'string' },
       },
-      required: ['environment_id', 'manifest', 'action_args', 'target_actor_id'],
+      required: ['capability', 'operation', 'objective', 'allowed_fields', 'expires_at'],
+    },
+  },
+  {
+    name: 'revoke_principal_delegation',
+    description: 'Request revocation of a standing principal delegation. Lex requires human approval of the exact delegation ID before revocation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        delegation_id: { type: 'string' },
+        session_id: { type: 'string' },
+        approval_request_id: { type: 'string' },
+      },
+      required: ['delegation_id'],
+    },
+  },
+  {
+    name: 'list_principal_delegations',
+    description: 'List active standing delegations owned by the authenticated tenant. This is read-only and does not create or grant authority.',
+    inputSchema: {
+      type: 'object',
+      properties: { include_revoked: { type: 'boolean' } },
     },
   },
 ] as const;
@@ -606,6 +639,176 @@ async function handlePost(req: Request) {
 
     logMcpAuth(toolName, credentialPath, 'authenticated', profile);
 
+    // Durable standing delegations are control-plane authority changes. They
+    // require a separate owner/tenant/session-bound approval before mutation.
+    if (toolName === 'list_principal_delegations') {
+      if (!ownerId || !tenantId) return unauthorized(id);
+      if (!operator && (apiKey || sessionKeyId)) {
+        const consumption = apiKey ? await validateAndConsumeKey(apiKey) : await consumeApiKeyById(sessionKeyId!);
+        if (!consumption.valid) return unauthorized(id);
+        ownerId = String(consumption.key?.id ?? 'anonymous');
+        tenantId = consumption.key?.tenant_id ?? null;
+        actorId = `api_key:${ownerId}`;
+        profile = profileForApiKey(consumption.key?.plan);
+      }
+      if (!ownerId || !tenantId) return unauthorized(id);
+      if (!canCallTool(profile, toolName)) return unauthorized(id);
+      const delegations = await listPrincipalDelegations({
+        ownerId, tenantId, includeRevoked: args.include_revoked === true,
+      });
+      return mcpToolResult(id, { delegations });
+    }
+    if (toolName === 'create_principal_delegation' || toolName === 'revoke_principal_delegation') {
+      if (!ownerId || !tenantId) return unauthorized(id);
+      if (!operator && (apiKey || sessionKeyId)) {
+        const consumption = apiKey ? await validateAndConsumeKey(apiKey) : await consumeApiKeyById(sessionKeyId!);
+        if (!consumption.valid) {
+          logMcpAuth(toolName, credentialPath, 'rejected_key_consumption', profile);
+          return unauthorized(id);
+        }
+        ownerId = String(consumption.key?.id ?? 'anonymous');
+        tenantId = consumption.key?.tenant_id ?? null;
+        actorId = `api_key:${ownerId}`;
+        profile = profileForApiKey(consumption.key?.plan);
+      }
+      if (!ownerId || !tenantId) return unauthorized(id);
+      if (!canCallTool(profile, toolName)) return unauthorized(id);
+      const clientSessionId = typeof args.session_id === 'string' && args.session_id.trim()
+        ? args.session_id.trim() : defaultMcpSessionId(actorId);
+      const sessionId = canonicalMcpSessionId(ownerId, clientSessionId, operator);
+      const approvalArgs = { ...args };
+      delete (approvalArgs as Record<string, unknown>).approval_request_id;
+      delete (approvalArgs as Record<string, unknown>).session_id;
+      const approvalRequestId = typeof args.approval_request_id === 'string' ? args.approval_request_id : undefined;
+      if (toolName === 'create_principal_delegation') {
+        try {
+          validatePrincipalDelegationInput({
+            principalId: actorId, ownerId, tenantId: tenantId ?? '',
+            capability: String(args.capability ?? ''),
+            operation: String(args.operation ?? ''),
+            objective: String(args.objective ?? ''),
+            allowedFields: Array.isArray(args.allowed_fields) ? args.allowed_fields as string[] : [],
+            allowedRecipients: Array.isArray(args.allowed_recipients) ? args.allowed_recipients as string[] : undefined,
+            allowedReplyToAddresses: Array.isArray(args.allowed_reply_to_addresses) ? args.allowed_reply_to_addresses as string[] : undefined,
+            allowedDestinations: Array.isArray(args.allowed_destinations) ? args.allowed_destinations as string[] : undefined,
+            allowedResourcePaths: Array.isArray(args.allowed_paths) ? args.allowed_paths as string[] : undefined,
+            allowedAccountIds: Array.isArray(args.allowed_account_ids) ? args.allowed_account_ids as string[] : undefined,
+            allowReplyToChanges: args.allow_reply_to_changes === true,
+            maxAmount: typeof args.max_amount === 'number' ? args.max_amount : undefined,
+            currency: typeof args.currency === 'string' ? args.currency : undefined,
+            expiresAt: typeof args.expires_at === 'number' ? args.expires_at : Date.parse(String(args.expires_at ?? '')),
+          });
+        } catch (error) {
+          return invalidParams(id ?? null, error instanceof Error ? error.message : 'Invalid principal delegation scope.');
+        }
+      } else if (typeof args.delegation_id !== 'string' || !args.delegation_id.trim()) {
+        return invalidParams(id ?? null, 'delegation_id is required.');
+      }
+      if (!approvalRequestId) {
+        const pending = await createApprovalRequest({
+          ownerId, tenantId: tenantId ?? '', sessionId, toolName, args: approvalArgs,
+        });
+        await persistNonStateMovingMcpReceipt({
+          sessionId, actorId, toolName, args: approvalArgs,
+          decision: 'PRINCIPAL_DELEGATION_APPROVAL_REQUIRED',
+          reason: 'A human must approve this exact standing-delegation or revocation request before the authority store changes.',
+        });
+        return mcpToolResult(id, {
+          status: 'approval_required',
+          disposition: 'NEEDS_HUMAN',
+          request_id: pending.requestId,
+          session_id: sessionId,
+          expires_at: new Date(pending.expiresAt).toISOString(),
+          approval_url: new URL(`/approvals/link?id=${pending.requestId}`, env.NEXT_PUBLIC_SITE_URL).toString(),
+          execution_granted: false,
+          next_step: 'Review and approve the exact delegation scope. Then repeat this call with the same arguments and approval_request_id.',
+        });
+      }
+      const canonical = await canonicalStateReader.read({
+        sessionId, actorId, capability: 'identity', authorization: 'authorized',
+      });
+      if (!canonical.available || !canonicalExecutionAllowed(canonical.state).allowed) {
+        return mcpToolResult(id, {
+          status: 'denied', decision: 'DENIED_LOCKED',
+          reason: canonical.reason ?? 'Canonical recovery and constitutional gates must allow authority-store mutation.',
+        });
+      }
+      const delegationReview = await interceptToolCall({
+        id: crypto.randomUUID(),
+        name: toolName,
+        arguments: {
+          ...approvalArgs,
+          scope_hash: hashGovernanceArguments(approvalArgs).slice(0, 32),
+        },
+        session_id: sessionId,
+        actor_id: actorId,
+        task_context: 'Human-approved standing delegation control-plane mutation; recheck CRS and recovery before changing authority state.',
+      });
+      if (!delegationReview.approved) {
+        return mcpToolResult(id, {
+          status: 'denied', decision: delegationReview.decision,
+          reason: delegationReview.reason,
+          approval_consumed: true,
+        });
+      }
+      const finalCanonical = await canonicalStateReader.read({
+        sessionId, actorId, capability: 'identity', authorization: 'authorized',
+      });
+      if (!finalCanonical.available || !canonicalExecutionAllowed(finalCanonical.state).allowed) {
+        return mcpToolResult(id, {
+          status: 'denied', decision: 'DENIED_LOCKED',
+          reason: finalCanonical.reason ?? 'Final constitutional state check denied the authority mutation.',
+        });
+      }
+      const consumed = await consumeApprovalRequest({
+        requestId: approvalRequestId, ownerId, tenantId: tenantId ?? '',
+        sessionId, toolName, args: approvalArgs,
+      });
+      if (!consumed.consumed) {
+        return mcpToolResult(id, {
+          status: 'denied', decision: 'DENIED_BLOCKED',
+          reason: 'The exact delegation approval could not be consumed: ' + consumed.reason,
+        });
+      }
+      if (toolName === 'create_principal_delegation') {
+        const expiresAt = typeof args.expires_at === 'number' ? args.expires_at : Date.parse(String(args.expires_at ?? ''));
+        const created = await createPrincipalDelegation({
+          principalId: actorId, ownerId, tenantId: tenantId ?? '',
+          capability: String(args.capability ?? ''),
+          operation: String(args.operation ?? ''),
+          objective: String(args.objective ?? ''),
+          allowedFields: Array.isArray(args.allowed_fields) ? args.allowed_fields as string[] : [],
+          allowedRecipients: Array.isArray(args.allowed_recipients) ? args.allowed_recipients as string[] : undefined,
+          allowedReplyToAddresses: Array.isArray(args.allowed_reply_to_addresses) ? args.allowed_reply_to_addresses as string[] : undefined,
+          allowedDestinations: Array.isArray(args.allowed_destinations) ? args.allowed_destinations as string[] : undefined,
+          allowedResourcePaths: Array.isArray(args.allowed_paths) ? args.allowed_paths as string[] : undefined,
+          allowedAccountIds: Array.isArray(args.allowed_account_ids) ? args.allowed_account_ids as string[] : undefined,
+          allowReplyToChanges: args.allow_reply_to_changes === true,
+          maxAmount: typeof args.max_amount === 'number' ? args.max_amount : undefined,
+          currency: typeof args.currency === 'string' ? args.currency : undefined,
+          expiresAt,
+        }, true);
+        await persistNonStateMovingMcpReceipt({
+          sessionId, actorId, toolName, args: approvalArgs,
+          decision: 'PRINCIPAL_DELEGATION_CREATED',
+          reason: `Standing delegation ${created.id} created with exact tenant, capability, operation, field, recipient, destination, account, amount, and expiry bounds.`,
+          state: finalCanonical.state,
+        });
+        return mcpToolResult(id, { status: 'created', delegation: created, approval_consumed: true });
+      }
+      const revoked = await revokePrincipalDelegation({
+        delegationId: String(args.delegation_id ?? ''),
+        ownerId, tenantId: tenantId ?? '', humanApproved: true,
+      });
+      await persistNonStateMovingMcpReceipt({
+        sessionId, actorId, toolName, args: approvalArgs,
+        decision: revoked ? 'PRINCIPAL_DELEGATION_REVOKED' : 'PRINCIPAL_DELEGATION_REVOKE_NOOP',
+        reason: revoked ? 'The exact standing delegation was revoked.' : 'No active matching delegation was changed.',
+        state: finalCanonical.state,
+      });
+      return mcpToolResult(id, { status: revoked ? 'revoked' : 'unchanged', delegation_id: args.delegation_id, approval_consumed: true });
+    }
+
     // The authorization endpoint creates a pending, exact-action request for
     // separate human approval. Tool visibility is not approval authority.
     if (toolName === 'authorize_tool_action') {
@@ -813,11 +1016,7 @@ async function handlePost(req: Request) {
     // External capability control-plane operations deliberately sit outside the
     // static internal tool registry. They govern client-side adapters rather than
     // granting Lex server-side credentials or arbitrary remote execution.
-    if (toolName === 'discover_external_tool' || toolName === 'govern_external_action' || toolName === 'consume_external_action' || toolName === 'authorize_external_action') {
-      if (toolName === 'authorize_external_action' && !hasOperatorAuthority(operator, profile)) {
-        logMcpAuth(toolName, credentialPath, 'rejected_operator_authority_required', profile);
-        return unauthorized(id);
-      }
+    if (toolName === 'discover_external_tool' || toolName === 'govern_external_action' || toolName === 'consume_external_action' || toolName === 'consume_execution_permit' || toolName === 'authorize_external_action') {
       if (!operator && (apiKey || sessionKeyId)) {
         const consumption = apiKey ? await validateAndConsumeKey(apiKey) : await consumeApiKeyById(sessionKeyId!);
         if (!consumption.valid) {
@@ -870,13 +1069,13 @@ async function handlePost(req: Request) {
           }, { status: 503 });
         }
       }
-      if (toolName === 'authorize_external_action' || toolName === 'consume_external_action') {
-        const externalCapability = toolName === 'consume_external_action' ? 'external' : 'identity';
+      if (toolName === 'authorize_external_action' || toolName === 'consume_external_action' || toolName === 'consume_execution_permit') {
+        const externalCapability = toolName === 'authorize_external_action' ? 'identity' : 'external';
         const canonical = await canonicalStateReader.read({
           sessionId,
           actorId,
           capability: externalCapability,
-          authorization: toolName === 'consume_external_action' ? 'authorized' : 'approval_required',
+          authorization: toolName === 'authorize_external_action' ? 'approval_required' : 'authorized',
         });
         if (!canonical.available) {
           await persistNonStateMovingMcpReceipt({
@@ -929,18 +1128,23 @@ async function handlePost(req: Request) {
         if (toolName === 'govern_external_action') {
           const result = await governExternalAction({
             environmentId, manifest, actionArgs, sessionId,
-            actorId,
-            approvalToken: typeof args.approval_token === 'string' ? args.approval_token : undefined,
+            actorId, ownerId, tenantId,
             taskContext: typeof args.task_context === 'string' ? args.task_context.slice(0, 4096) : undefined,
           });
-          return mcpToolResult(id, result);
+          return mcpToolResult(id, result.executionPermit
+            ? {
+                ...result, granted: false, permit_issued: true, execution_may_begin: false,
+                session_id: sessionId,
+                next_step: 'Call consume_execution_permit with this signed permit and the unchanged environment_id, manifest, action_args, and session_id. Execute only if that second call returns execution_may_begin=true.',
+              }
+            : result);
         }
         if (toolName === 'authorize_external_action') {
-          const targetActorId = typeof args.target_actor_id === 'string' ? args.target_actor_id.trim() : '';
-          if (!targetActorId) return invalidParams(id ?? null, 'target_actor_id is required for operator authorization');
+          const targetActorId = typeof args.target_actor_id === 'string' && args.target_actor_id.trim()
+            ? args.target_actor_id.trim() : actorId;
           if (targetActorId !== actorId) return invalidParams(id ?? null, 'target_actor_id must match the authenticated caller for a resumable approval request');
           const review = await governExternalAction({
-            environmentId, manifest, actionArgs, sessionId, actorId,
+            environmentId, manifest, actionArgs, sessionId, actorId, ownerId, tenantId,
             taskContext: typeof args.task_context === 'string' ? args.task_context.slice(0, 4096) : undefined,
           });
           if (!review.approved && review.decision !== 'approval_required') {
@@ -949,7 +1153,13 @@ async function handlePost(req: Request) {
               risk: review.risk, receipt_id: review.receiptId ?? null,
             });
           }
-          if (!review.approvalRequired) return mcpToolResult(id, review);
+          if (!review.approvalRequired || review.disposition !== 'NEEDS_HUMAN') return mcpToolResult(id, review.executionPermit
+            ? {
+                ...review, granted: false, permit_issued: true, execution_may_begin: false,
+                session_id: sessionId,
+                next_step: 'Call consume_execution_permit with this signed permit and the unchanged environment_id, manifest, action_args, and session_id. Execute only if that second call returns execution_may_begin=true.',
+              }
+            : review);
           const pending = await createApprovalRequest({
             ownerId,
             tenantId: tenantId ?? '',
@@ -961,6 +1171,7 @@ async function handlePost(req: Request) {
             status: 'approval_required',
             disposition: 'NEEDS_HUMAN',
             request_id: pending.requestId,
+            session_id: sessionId,
             tool_name: manifest.name,
             risk: review.risk,
             expires_at: new Date(pending.expiresAt).toISOString(),
@@ -972,24 +1183,107 @@ async function handlePost(req: Request) {
             n_stable: externalApprovalRecovery?.nStable,
             canary_passed: externalApprovalRecovery?.canaryPassed,
             next_step: externalApprovalCanPrepareWhileRestoring
-              ? 'This request is only for human review of the exact external action. Approval does not bypass recovery: consumption remains blocked while the session is RESTORING. After recovery reaches VERIFIED or NORMAL, call consume_external_action with the same manifest and arguments plus approval_request_id; the client adapter must act only if granted is true. The request may expire first.'
-              : 'A human approver must review this exact external action. After approval, call consume_external_action with the same manifest and arguments plus approval_request_id. The client adapter must act only if granted is true.',
+              ? 'This request is only for human review of the exact external action. Approval does not bypass recovery: consumption remains blocked while the session is RESTORING. After recovery reaches VERIFIED or NORMAL, call consume_external_action with the same manifest and arguments plus approval_request_id, then consume_execution_permit with the returned permit and unchanged arguments. The adapter must act only if the second call returns execution_may_begin=true. The request may expire first.'
+              : 'A human approver must review this exact external action. After approval, call consume_external_action with the same manifest and arguments plus approval_request_id to obtain a signed permit; then call consume_execution_permit with that permit and unchanged arguments. The adapter must act only if the second call returns execution_may_begin=true.',
           });
         }
-        const approvalToken = typeof args.approval_token === 'string' ? args.approval_token : undefined;
+        if (toolName === 'consume_execution_permit') {
+          const executionPermit = typeof args.execution_permit === 'string' ? args.execution_permit : '';
+          if (!executionPermit) return invalidParams(id ?? null, 'execution_permit is required');
+          const finalReview = await interceptToolCall({
+            id: crypto.randomUUID(),
+            name: 'consume_execution_permit',
+            arguments: {
+              environment_id: environmentId,
+              manifest_hash: typeof manifest.name === 'string' ? hashGovernanceArguments({ manifest }).slice(0, 32) : 'invalid',
+              effect_hash: hashGovernanceArguments({ action_args: actionArgs }).slice(0, 32),
+            },
+            session_id: sessionId,
+            actor_id: actorId,
+            task_context: 'Final execution-time constitutional recheck for a signed external effect permit.',
+          });
+          if (!finalReview.approved) {
+            return mcpToolResult(id, {
+              granted: false, execution_may_begin: false,
+              decision: finalReview.decision, disposition: 'DENY',
+              reason: finalReview.reason,
+            });
+          }
+          const finalCanonical = await canonicalStateReader.read({
+            sessionId, actorId, capability: 'external', authorization: 'authorized',
+          });
+          if (!finalCanonical.available || !canonicalExecutionAllowed(finalCanonical.state).allowed) {
+            return mcpToolResult(id, {
+              granted: false, execution_may_begin: false, decision: 'DENIED_LOCKED',
+              reason: finalCanonical.reason ?? 'Final canonical recovery check denied execution permit consumption.',
+            });
+          }
+          const result = await consumeExternalExecutionPermit({
+            environmentId, manifest, actionArgs, sessionId, actorId,
+            ownerId, tenantId: tenantId ?? '', executionPermit,
+          });
+          if (!result.granted) {
+            return mcpToolResult(id, {
+              ...result, session_id: sessionId, execution_may_begin: false,
+            });
+          }
+          try {
+            await writeGovernanceReceipt({
+              receipt_id: `EXTERNAL-PERMIT-${result.permitId}`,
+              session_id: sessionId,
+              actor_id: actorId,
+              tool_name: manifest.name,
+              args_hash: hashGovernanceArguments({
+                environment_id: environmentId,
+                session_id: sessionId,
+                permit_id: result.permitId,
+                effect_sha256: result.effectHash,
+              }).slice(0, 32),
+              decision: 'EXTERNAL_EXECUTION_PERMIT_CONSUMED',
+              crs: finalReview.crs,
+              reason: `External one-time execution permit consumed before adapter side effect; decision_id=${result.decisionId}; effect_sha256=${result.effectHash}; permit_id=${result.permitId}; manifest_sha256=${hashGovernanceArguments({ manifest }).slice(0, 32)}.`,
+              sigma_viol: finalCanonical.state.sigmaViol,
+            });
+          } catch {
+            return mcpToolResult(id, {
+              ...result,
+              granted: false,
+              execution_may_begin: false,
+              decision: 'DENIED_LOCKED',
+              disposition: 'DEFER',
+              reason: 'The exact permit was consumed, but its execution receipt could not be persisted. The adapter must not execute; a new authorization is required.',
+            });
+          }
+          return mcpToolResult(id, {
+            ...result,
+            session_id: sessionId,
+            execution_may_begin: true,
+            warning: 'The signed exact-effect permit was consumed once and its audit receipt persisted. Execute only the unchanged action_args from this call and emit the external result/audit event.',
+          });
+        }
         const approvalRequestId = typeof args.approval_request_id === 'string' ? args.approval_request_id : undefined;
-        if (!approvalToken && !approvalRequestId) {
-          return invalidParams(id ?? null, 'approval_request_id is required after human approval; request it with request_approval for consume_external_action');
+        if (!approvalRequestId) {
+          return invalidParams(id ?? null, 'tenant-bound approval_request_id is required after human approval');
         }
         const result = await consumeExternalAction({
           environmentId, manifest, actionArgs, sessionId, actorId, ownerId, tenantId,
-          approvalToken, approvalRequestId,
+          approvalRequestId,
         });
         return mcpToolResult(id, {
           ...result,
-          execution_may_begin: result.granted,
+          session_id: sessionId,
+          granted: false,
+          approval_consumed: result.granted,
+          permit_issued: result.granted,
+          execution_may_begin: false,
+          execution_permit: result.executionPermit ?? null,
+          effect_sha256: result.effectHash ?? null,
+          mandate_decision_id: result.mandateDecisionId ?? null,
+          next_step: result.granted
+            ? 'Call consume_execution_permit with this execution_permit and the unchanged environment_id, manifest, action_args, and session_id. Execute only if that second call returns execution_may_begin=true.'
+            : undefined,
           warning: result.granted
-            ? 'Lex has granted this exact single-use action. The client adapter must execute only the exact governed action and emit its own result/audit event.'
+            ? 'The human approval was consumed and a signed effect-bound permit was issued, but execution is not yet authorized. A second one-time permit-consumption call is mandatory. Any changed recipient, reply-to, destination, account, amount, payload, or attachment invalidates the permit.'
             : undefined,
         });
       } catch (error) {

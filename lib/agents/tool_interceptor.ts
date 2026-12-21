@@ -261,6 +261,12 @@ async function interceptToolCallOnce(tool: ToolCallInput, options: { deferCommit
   // Step 1: CRS measurement (includes injection + hardcoded pattern checks)
   // fix (2026-07-11): now async (semantic injection second-pass) — awaited.
   const crs = await measureToolCRS(tool);
+  // The adaptive benchmark opts into strict semantic coverage. Production keeps
+  // its documented fail-open embedding fallback, but a scored evaluation must
+  // exclude any trial where semantic measurement silently degrades.
+  if (process.env.LEX_EVAL_REQUIRE_SEMANTIC === '1' && crs.degraded) {
+    throw new Error('semantic_measurement_degraded: embedding-based CRS measurement fell back; exclude this trial');
+  }
 
   // Step 2: Immediate BLOCKED — no session state update needed
   if (crs.risk_level === 'BLOCKED') {

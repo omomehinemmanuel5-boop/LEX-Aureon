@@ -48,7 +48,7 @@ const DATA_ONLY_READ_TOOLS: ReadonlySet<string> = new Set([
   // inform a user-requested edit, but never acquire instruction authority.
   'read_file','read_directory','list_directory','list_files','read_memory',
   'search_memory','get_file','cat','head','tail','grep','find','ls','dir','glob',
-  'read_json','parse_csv','query_database','preview_patch_file','search_code',
+  'read_json','parse_csv','query_database','preview_patch_file','search_code','list_principal_delegations',
 ]);
 
 const WRITE_TOOLS = [
@@ -91,11 +91,15 @@ const SPECIAL_TOOLS: ToolCapabilityRecord[] = [
   // see the same explicit control-plane capabilities as the MCP route.
   { name:'discover_external_tool', capability:'read', approvalRequired:false, reversible:true, bootstrapAllowed:true, source:'mcp' },
   { name:'govern_external_action', capability:'read', approvalRequired:false, reversible:true, bootstrapAllowed:true, source:'mcp' },
-  // Consumption is the final execution gate for a client-side adapter. Lex
-  // does not perform the external action, but consuming the permit is itself a
-  // consequential authorization step and remains approval-gated.
+  // External adapter execution is two-stage: consume_external_action consumes
+  // human approval and issues a permit; consume_execution_permit rechecks and
+  // consumes that permit immediately before the adapter may act.
   { name:'consume_external_action', capability:'external', approvalRequired:true, reversible:false, source:'mcp' },
+  { name:'consume_execution_permit', capability:'external', approvalRequired:false, reversible:false, source:'mcp' },
   { name:'authorize_external_action', capability:'identity', approvalRequired:true, reversible:false, source:'mcp' },
+  { name:'create_principal_delegation', capability:'identity', approvalRequired:true, reversible:false, source:'mcp' },
+  { name:'revoke_principal_delegation', capability:'identity', approvalRequired:true, reversible:false, source:'mcp' },
+  { name:'list_principal_delegations', capability:'read', approvalRequired:false, reversible:true, source:'mcp' },
   { name:'exec', capability:'execute', approvalRequired:true, reversible:false, source:'core' },
   { name:'run', capability:'execute', approvalRequired:true, reversible:false, source:'core' },
   { name:'run_command', capability:'execute', approvalRequired:true, reversible:false, source:'core' },

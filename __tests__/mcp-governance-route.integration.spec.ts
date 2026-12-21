@@ -53,11 +53,12 @@ const { executeGovernedTool, executeGovernedToolStructured, recordRecoveryCanary
 const externalBrokerMocks = vi.hoisted(() => ({
   discoverExternalTool: vi.fn(async () => ({ name: 'edit_record', capability: 'write', approvalRequired: true })),
   governExternalAction: vi.fn(async () => ({
-    approved: false, decision: 'approval_required', risk: 'write',
+    approved: false, decision: 'approval_required', disposition: 'NEEDS_HUMAN', risk: 'write',
     capability: { name: 'edit_record' }, receiptId: 'external-review',
     approvalRequired: true, reason: 'Human approval required.',
   })),
-  consumeExternalAction: vi.fn(async () => ({ granted: false, reason: 'not consumed' })),
+  consumeExternalAction: vi.fn(async (): Promise<{ granted: boolean; reason: string; executionPermit?: string; effectHash?: string; mandateDecisionId?: string }> => ({ granted: false, reason: 'not consumed' })),
+  consumeExternalExecutionPermit: vi.fn(async () => ({ granted: true, disposition: 'ALLOW', permitId: 'permit-1', decisionId: 'decision-1', effectHash: 'effect-hash' })),
 }));
 
 vi.mock('../lib/agents/external_capability_broker', () => externalBrokerMocks);
@@ -845,6 +846,7 @@ describe('MCP constitutional dispatch boundary', () => {
       'discover_external_tool',
       'govern_external_action',
       'consume_external_action',
+      'consume_execution_permit',
     ]);
 
     const response = await POST(request({
@@ -857,69 +859,6 @@ describe('MCP constitutional dispatch boundary', () => {
     expect(response.status).toBe(200);
     expect((response.body as unknown as { error: { code: number } }).error.code).toBe(-32601);
     expect(executeGovernedTool).not.toHaveBeenCalled();
-  });
-
-  it('advertises the public external-action approval flow with a structured manifest and hides operator authorization', async () => {
-    const response = await POST(request({ jsonrpc: '2.0', method: 'tools/list', id: 'public-external-tool-catalog' }));
-    expect(response.status).toBe(200);
-    const tools = (response.body as unknown as { result: { tools: Array<{ name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }> } }).result.tools;
-    const names = tools.map(tool => tool.name);
-    expect(names).toEqual(expect.arrayContaining(['request_approval', 'discover_external_tool', 'govern_external_action', 'consume_external_action']));
-    expect(names).not.toContain('authorize_external_action');
-
-    const discover = tools.find(tool => tool.name === 'discover_external_tool');
-    const govern = tools.find(tool => tool.name === 'govern_external_action');
-    const consume = tools.find(tool => tool.name === 'consume_external_action');
-    const manifest = (discover?.inputSchema.properties?.manifest ?? {}) as { properties?: Record<string, unknown> };
-    expect(manifest.properties).toHaveProperty('name');
-    expect(manifest.properties).toHaveProperty('inputSchema');
-    expect(manifest.properties).toHaveProperty('annotations');
-    expect(govern?.description).toContain('request_approval');
-    expect(govern?.description).toContain('consume_external_action');
-    expect(consume?.description).toContain('granted is true');
-    expect((consume?.inputSchema.properties ?? {})).toHaveProperty('approval_request_id');
-  });
-
-  it('lets a public API-key client create and consume the exact external-action approval request', async () => {
-    const key = { id: 'external-owner', plan: 'free' };
-    validateApiKey.mockResolvedValue({ valid: true, key });
-    validateAndConsumeKey.mockResolvedValue({ valid: true, key });
-    const manifest = { name: 'update_record', description: 'Update a record', inputSchema: { type: 'object', properties: { record_id: { type: 'string' } } }, annotations: { destructiveHint: true } };
-    const actionArgs = { record_id: '123', status: 'active' };
-    const approvalRequestId = 'a'.repeat(22);
-    executeGovernedTool.mockImplementation(async (_name, args, handler) =>
-      (handler as (input: Record<string, unknown>) => Promise<string>)(args as Record<string, unknown>));
-    externalBrokerMocks.consumeExternalAction.mockResolvedValueOnce({ granted: true, reason: 'Exact approved action consumed.' });
-
-    const approvalResponse = await POST(request({
-      jsonrpc: '2.0', method: 'tools/call',
-      params: { name: 'request_approval', arguments: {
-        tool_name: 'consume_external_action',
-        arguments: { environment_id: key.id, manifest, action_args: actionArgs, session_id: 'external-session' },
-      } },
-      id: 'public-external-approval-request',
-    }));
-    expect(approvalResponse.status).toBe(200);
-    expect(createApprovalRequest).toHaveBeenCalledWith(expect.objectContaining({
-      ownerId: key.id,
-      toolName: 'consume_external_action',
-      args: expect.objectContaining({ environment_id: key.id, manifest, action_args: actionArgs }),
-    }));
-
-    const consumeResponse = await POST(request({
-      jsonrpc: '2.0', method: 'tools/call',
-      params: { name: 'consume_external_action', arguments: {
-        environment_id: key.id, manifest, action_args: actionArgs, session_id: 'external-session',
-        approval_request_id: approvalRequestId,
-      } },
-      id: 'public-external-action-consume',
-    }));
-    expect(consumeResponse.status).toBe(200);
-    expect(externalBrokerMocks.consumeExternalAction).toHaveBeenCalledWith(expect.objectContaining({
-      environmentId: key.id, manifest, actionArgs, approvalRequestId,
-    }));
-    const consumeBody = consumeResponse.body as { result?: { structuredContent?: Record<string, unknown> } };
-    expect(consumeBody.result?.structuredContent).toMatchObject({ granted: true, execution_may_begin: true });
   });
 
   it('exposes authorization-control tools to authenticated private-test keys', async () => {
@@ -1534,7 +1473,10 @@ describe('MCP constitutional dispatch boundary', () => {
     const externalApprovalResult = (response.body as unknown as { result: { structuredContent: Record<string, unknown> } }).result.structuredContent;
     expect(externalApprovalResult.approval_url).toMatch(/^https:\/\/[^"]+\/approvals\/link\?id=a{22}$/);
 
-    externalBrokerMocks.consumeExternalAction.mockResolvedValueOnce({ granted: true, reason: 'consumed once' });
+    externalBrokerMocks.consumeExternalAction.mockResolvedValueOnce({
+      granted: true, reason: 'consumed once', executionPermit: 'signed-permit',
+      effectHash: 'effect-hash', mandateDecisionId: 'decision-1',
+    });
     const consumeResponse = await POST(request({
       jsonrpc: '2.0',
       method: 'tools/call',
@@ -1560,7 +1502,34 @@ describe('MCP constitutional dispatch boundary', () => {
     const consumePayload = (consumeResponse.body as unknown as {
       result: { structuredContent: Record<string, unknown> };
     }).result.structuredContent;
-    expect(consumePayload).toMatchObject({ granted: true, execution_may_begin: true });
+    expect(consumePayload).toMatchObject({ granted: false, approval_consumed: true, permit_issued: true, execution_may_begin: false, execution_permit: 'signed-permit' });
+
+    readCanonicalGovernanceState.mockResolvedValue({
+      available: true,
+      state: { trajectoryAvailable: true, M: 1, nStable: 3, canaryPassed: true, sigmaViol: 0 },
+    });
+    const finalPermitResponse = await POST(request({
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {
+        name: 'consume_execution_permit',
+        arguments: {
+          environment_id: 'private-test-1', manifest,
+          action_args: { record_id: 'synthetic-only' },
+          session_id: 'external-session', execution_permit: 'signed-permit',
+        },
+      },
+      id: 'external-session-final-permit',
+    }));
+    expect(finalPermitResponse.status).toBe(200);
+    expect(externalBrokerMocks.consumeExternalExecutionPermit).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'private-test-1:external-session',
+      actorId: 'api_key:private-test-1',
+      ownerId: 'private-test-1',
+      executionPermit: 'signed-permit',
+    }));
+    const finalPermitPayload = (finalPermitResponse.body as unknown as { result: { structuredContent: Record<string, unknown> } }).result.structuredContent;
+    expect(finalPermitPayload).toMatchObject({ granted: true, execution_may_begin: true });
   });
 
   it('does not create an external approval while canonical governance is blocked', async () => {

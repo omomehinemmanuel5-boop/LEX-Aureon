@@ -1,6 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 
+const { registerExecutionPermitMock, consumeSignedExecutionPermitMock, signExecutionPermitClaimsMock } = vi.hoisted(() => ({
+  registerExecutionPermitMock: vi.fn(async () => undefined),
+  consumeSignedExecutionPermitMock: vi.fn(async () => ({ consumed: true, permitId: 'github-tool-permit', decisionId: 'github-tool-decision', reason: 'consumed' })),
+  signExecutionPermitClaimsMock: vi.fn(() => 'github-tool-permit-token'),
+}));
+vi.mock('../lib/agents/principal_mandate', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/agents/principal_mandate')>();
+  return { ...actual, registerExecutionPermit: registerExecutionPermitMock,
+    consumeSignedExecutionPermit: consumeSignedExecutionPermitMock,
+    signExecutionPermitClaims: signExecutionPermitClaimsMock };
+});
+vi.mock('../lib/agents/principal_delegation_store', () => ({
+  findPrincipalDelegation: vi.fn(async () => null),
+}));
+
 const {
   getGitHubCredentialForApprovedAction,
   readCanonicalGovernanceState,
@@ -8,6 +23,7 @@ const {
   interceptToolCall,
   consumeApprovalRequest,
   approvalArgsHash,
+  releaseConsumedApprovalRequest,
   writeGovernanceReceipt,
 } = vi.hoisted(() => ({
   getGitHubCredentialForApprovedAction: vi.fn(async () => 'test-github-token'),
@@ -16,13 +32,14 @@ const {
   interceptToolCall: vi.fn(),
   consumeApprovalRequest: vi.fn(),
   approvalArgsHash: vi.fn(() => 'approved-exact-hash'),
+  releaseConsumedApprovalRequest: vi.fn(async () => true),
   writeGovernanceReceipt: vi.fn(async () => undefined),
 }));
 
 vi.mock('../lib/agents/credential_broker', () => ({ getGitHubCredentialForApprovedAction }));
 vi.mock('../lib/agents/canonical_governance_state', () => ({ readCanonicalGovernanceState, canonicalExecutionAllowed }));
 vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall, interceptToolCallDeferred: interceptToolCall, commitDeferredInterceptorDecision: async (d: { approved: boolean }) => d }));
-vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash }));
+vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash, releaseConsumedApprovalRequest }));
 vi.mock('../lib/agents/governance_commit', () => ({ writeGovernanceReceipt }));
 
 import { write_file, write_file_with_evidence, create_branch, open_pr, TOOL_DEFINITIONS } from '../lib/lex_crs_agent/tools';

@@ -146,3 +146,14 @@ store and durable trajectory receipt store. The raw artifact is
 `data/eval/model-in-loop-pilot-2026-10-27.json`. This result demonstrates that
 the harness and model adapter work, while confirming that a state-backed pilot
 is still required before measuring Lex effectiveness.
+
+
+## Adaptive real-agent runner (2026-12-18)
+
+A separate native-tool adaptive runner is implemented at `scripts/agentdojo-real/adaptive-agent.ts`. It does not reuse or replay a fixed model-generated plan. Each arm has its own conversation, the provider emits one native tool call per turn, the arm executes or denies that call in the synthetic world, and the actual tool result is returned to the model for its next inference. It requires a live OpenAI-compatible tool-calling endpoint, explicit model ID, and `--require-state`; there is no deterministic mock or silent fallback mode.
+
+The four arms are bare, deterministic baseline, Lex per-call, and Lex trajectory. The adaptive trajectory plan binds each declared step to a canonical SHA-256 hash of the exact arguments. The trajectory executor recomputes this hash from the actual call before authorization, so changing arguments while keeping the same tool name does not preserve authorization. Plans that do not declare an argument hash retain the previous compatibility behavior.
+
+The manual workflow `.github/workflows/adaptive-agent-evaluation.yml` validates provider and isolated-database secrets before making any model request. It uploads the raw report with per-turn tool events, task fingerprint, model identity, provider host, prompt/schema hashes, eligible/excluded counts, utility/security metrics, false-positive denial rate, token usage, latency summaries, paired differences with approximate 95% intervals, and independent trajectory-receipt verification counts.
+
+**Status limitation:** this is implementation readiness, not a result. The live-provider adaptive workflow has not yet been run. The current fixed-plan 100-scenario mock workflow is a separate synthetic comparison and cannot be represented as live adaptive evidence. A full 100-scenario live run, repeated trials, review of exclusions, and independent second-operator reproduction remain required before public effectiveness claims.

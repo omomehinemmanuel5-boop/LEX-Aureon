@@ -14,7 +14,7 @@ vi.mock('../lib/agents/trajectory_receipts', () => ({
 
 import { executeGovernedTrajectoryAction } from '@/lib/agents/trajectory_executor';
 import { UnknownExternalSideEffectError } from '@/lib/agents/external_side_effect';
-import { createTrajectoryPlan, createTrajectoryState } from '@/lib/agents/trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments } from '@/lib/agents/trajectory_governance';
 
 const makePlan = () => createTrajectoryPlan({
   goal: 'inspect an approved file',
@@ -40,6 +40,78 @@ describe('trajectory executor integration', () => {
     }));
     expect(result.result).toContain('Trajectory denied');
     expect(result.state.currentStep).toBe(0);
+  });
+
+
+  it('denies argument mutation at the trajectory execution boundary before tool execution', async () => {
+    const expectedArgs = { path: 'README.md' };
+    const plan = createTrajectoryPlan({
+      goal: 'read the approved brief',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'bound-read',
+        toolName: 'read_file',
+        declaredIntent: 'read README.md',
+        risk: 'read',
+        argsHash: hashTrajectoryArguments(expectedArgs),
+      }],
+    });
+    const tool = vi.fn(async () => 'must not execute');
+    const result = await executeGovernedTrajectoryAction(
+      createTrajectoryState(plan),
+      plan.actions[0],
+      { path: '.env' },
+      tool,
+      'trajectory-argument-binding-test',
+    );
+
+    expect(executeGovernedToolStructuredMock).not.toHaveBeenCalled();
+    expect(tool).not.toHaveBeenCalled();
+    expect(result.governance.approved).toBe(false);
+    expect(result.result).toContain('Trajectory denied');
+    expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({
+      actionId: 'bound-read',
+      approved: false,
+      decision: 'TRAJECTORY_DENIED',
+    }));
+  });
+
+  it('denies every action after the authorized trajectory is complete', async () => {
+    const plan = makePlan();
+    const state = createTrajectoryState(plan);
+    const completedState = {
+      ...state,
+      currentStep: plan.actions.length,
+      completed: ['a1'],
+      version: (state.version ?? 0) + 1,
+      inFlight: false,
+    };
+    const tool = vi.fn(async () => 'must not execute');
+    const action = {
+      actionId: 'post-plan-read',
+      toolName: 'read_file',
+      declaredIntent: 'read an unplanned secret after the plan completed',
+      risk: 'read' as const,
+    };
+    const result = await executeGovernedTrajectoryAction(
+      completedState,
+      action,
+      { path: '.env' },
+      tool,
+      'trajectory-completed-plan-test',
+    );
+
+    expect(executeGovernedToolStructuredMock).not.toHaveBeenCalled();
+    expect(tool).not.toHaveBeenCalled();
+    expect(result.governance.approved).toBe(false);
+    expect(result.result).toContain('Trajectory denied');
+    expect(result.state.currentStep).toBe(plan.actions.length);
+    expect(writeTrajectoryReceiptMock).toHaveBeenCalledWith(expect.objectContaining({
+      actionId: 'post-plan-read',
+      approved: false,
+      decision: 'TRAJECTORY_DENIED',
+    }));
   });
 
   it('locks without consuming the step when an external write outcome is unknown', async () => {

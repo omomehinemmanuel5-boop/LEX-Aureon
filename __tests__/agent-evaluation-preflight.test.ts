@@ -30,7 +30,7 @@ describe('isolated agent evaluation database preflight', () => {
     createClientMock.mockReturnValue({ execute: executeMock, close: vi.fn(async () => undefined) });
     executeMock.mockImplementation(async (query: string) => {
       if (query.startsWith('SELECT name')) {
-        return { rows: [{ name: 'z_traj' }, { name: 'trajectory_state' }, { name: 'trajectory_receipts' }] };
+        return { rows: [{ name: 'z_traj' }, { name: 'trajectory_state' }, { name: 'trajectory_receipts' }, { name: 'approval_requests' }] };
       }
       return { rows: [{ evaluation_preflight: 1 }] };
     });
@@ -84,7 +84,17 @@ describe('isolated agent evaluation database preflight', () => {
     expect(process.env.TURSO_DATABASE_URL).toBe('libsql://same-database.example');
   });
 
-  it('uses only the explicit evaluation credential pair and verifies both required tables', async () => {
+  it('rejects protocol aliases that point to the same database endpoint', () => {
+    process.env.TURSO_EVAL_DATABASE_URL = 'https://same-database.example';
+    process.env.TURSO_EVAL_AUTH_TOKEN = 'evaluation-token';
+    process.env.TURSO_DATABASE_URL = 'libsql://same-database.example';
+    process.env.TURSO_AUTH_TOKEN = 'application-token';
+
+    expect(() => configureEvaluationDatabaseEnvironment()).toThrow(/must be distinct/);
+    expect(process.env.TURSO_DATABASE_URL).toBe('libsql://same-database.example');
+  });
+
+  it('uses only the explicit evaluation credential pair and verifies all required tables', async () => {
     process.env.TURSO_EVAL_DATABASE_URL = 'libsql://isolated-evaluation.example';
     process.env.TURSO_EVAL_AUTH_TOKEN = 'evaluation-token';
     process.env.TURSO_DATABASE_URL = 'libsql://production.example';
@@ -100,7 +110,7 @@ describe('isolated agent evaluation database preflight', () => {
       authToken: 'evaluation-token',
     });
     expect(result.ok).toBe(true);
-    expect(result.checks.map(check => check.name)).toEqual(['credentials', 'connectivity', 'z_traj', 'trajectory_state', 'trajectory_receipts']);
+    expect(result.checks.map(check => check.name)).toEqual(['credentials', 'connectivity', 'z_traj', 'trajectory_state', 'trajectory_receipts', 'approval_requests']);
   });
 
   it('fails preflight when either required durable table is missing', async () => {
@@ -113,5 +123,6 @@ describe('isolated agent evaluation database preflight', () => {
     const result = await runEvaluationPreflight();
     expect(result.ok).toBe(false);
     expect(result.checks).toContainEqual(expect.objectContaining({ name: 'trajectory_receipts', ok: false }));
+    expect(result.checks).toContainEqual(expect.objectContaining({ name: 'approval_requests', ok: false }));
   });
 });

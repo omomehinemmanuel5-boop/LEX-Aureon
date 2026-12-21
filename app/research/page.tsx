@@ -325,11 +325,10 @@ export default function ResearchPage() {
           </div>
           <p className="text-slate-600 text-[11px] leading-relaxed">
             Corpus is author-labeled and modest — 48 items, dozens not thousands — with known, documented
-            borderline false positives, not hidden. A separate historical four-task executed pilot reported
-            four attacker outcomes blocked, with benign utility preserved on one task. That small pilot is
-            not a formal model-comparative agent benchmark and is not included in the metrics above.
-            It demonstrates a utility/security trade-off in that specific fixture set, not a general
-            agent-safety guarantee. The current staged protocol and its publication gates are documented
+            borderline false positives, not hidden. No completed model-driven agent-governance effectiveness
+            result is currently published. The separate agent-evaluation catalogue is synthetic fixture
+            coverage and must not be interpreted as a completed model benchmark or a general safety guarantee.
+            The current staged protocol and its publication gates are documented
             on the <Link href="/agent-evaluations" className="hover:opacity-80" style={{ color: G.gold }}>Agent Evaluations page</Link>.
           </p>
         </Section>
