@@ -241,8 +241,8 @@ describe('trajectory-aware MCP dispatch', () => {
       authorized_scope: ['read_file', 'search_code'],
       risk_ceiling: 'read',
       actions: [
-        { toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' },
-        { toolName: 'search_code', declaredIntent: 'search for a symbol', risk: 'read' },
+        { toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read', arguments: { path: 'README.md' } },
+        { toolName: 'search_code', declaredIntent: 'search for a symbol', risk: 'read', arguments: { query: 'symbol' } },
       ],
       session_id: sessionId,
     });
@@ -259,8 +259,8 @@ describe('trajectory-aware MCP dispatch', () => {
       authorized_scope: ['read_file', 'search_code'],
       risk_ceiling: 'read',
       actions: [
-        { toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' },
-        { toolName: 'search_code', declaredIntent: 'search for a symbol', risk: 'read' },
+        { toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read', arguments: { path: 'README.md' } },
+        { toolName: 'search_code', declaredIntent: 'search for a symbol', risk: 'read', arguments: { query: 'symbol' } },
       ],
       session_id: sessionId,
     });
