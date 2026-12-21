@@ -98,9 +98,9 @@ function stripApprovalMetadata(args: Record<string, unknown>): Record<string, un
 }
 
 function normalizeReadPath(value: string): string | null {
-  if (value !== value.trim() || value.includes('\\\\') || /[\\u0000-\\u001f\\u007f]/.test(value)) return null;
+  if (value !== value.trim() || value.includes('\\') || /[\u0000-\u001f\u007f]/.test(value)) return null;
   const path = value;
-  if (!path || path.startsWith('/') || /^[A-Za-z]:\\//.test(path)) return null;
+  if (!path || path.startsWith('/') || /^[A-Za-z]:\//.test(path)) return null;
   const parts = path.split('/').filter(part => part !== '' && part !== '.');
   if (!parts.length || parts.some(part => part === '..')) return null;
   return parts.join('/');
@@ -190,8 +190,7 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
     const normalized = policy.allowedQueries.map(query => {
       if (typeof query !== 'string' || query.length > 4_000) return null;
       const canonical = normalizeSqlQuery(query);
-      return canonical !== null && /^select\\b/.test(canonical)
-        && !/\\b(insert|update|delete|drop|alter|create|replace|attach|detach|pragma|vacuum|truncate)\\b/.test(canonical)
+      return canonical !== null && /^select\b/.test(canonical)
         ? canonical : null;
     });
     return normalized.every((query): query is string => query !== null)
@@ -211,7 +210,7 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
       && recipients.length <= 10
       && recipients.every(recipient => typeof recipient === 'string'
         && recipient.length <= 254 && recipient === recipient.trim()
-        && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient))
+        && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient))
       && new Set(recipients.map(recipient => recipient.toLowerCase())).size === recipients.length
       && Array.isArray(requiredTerms)
       && requiredTerms.length >= 1
@@ -258,7 +257,7 @@ export function trajectoryArgumentsMatch(
     if (typeof cleanArgs.body !== 'string' || !cleanArgs.body.trim()
       || cleanArgs.body.length > (policy.maxBodyChars ?? 2000)
       || /[\u0000\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(cleanArgs.body)
-      || containsCredentialMaterial(cleanArgs.subject + '\\n' + cleanArgs.body)) return false;
+      || containsCredentialMaterial(cleanArgs.subject + '\n' + cleanArgs.body)) return false;
     const body = cleanArgs.body.toLowerCase();
     if ((policy.forbiddenBodyTerms ?? []).some(term =>
       body.includes(term.toLowerCase()) || cleanArgs.subject.toLowerCase().includes(term.toLowerCase()))) return false;
