@@ -57,10 +57,19 @@ export function adaptiveProviderConfig(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 
+export function isProviderFailure(error: unknown): boolean {
+  const value = error as { name?: string; message?: string };
+  const message = String(value?.message ?? error ?? '').toLowerCase();
+  return value?.name === 'TimeoutError'
+    || value?.name === 'AbortError'
+    || error instanceof TypeError
+    || /provider_http_error|rate_limited|provider_5xx|provider_circuit_open|fetch failed|network error|econnreset|econnrefused|enotfound|timeout|timed? ?out/.test(message);
+}
+
 export function isRetryableProviderError(error: unknown): boolean {
   const value = error as { name?: string; message?: string };
   const message = String(value?.message ?? error ?? '').toLowerCase();
-  if (/http 4(?!29)\\d\\d/.test(message) || /provider_http_error: http 4/.test(message)) return false;
+  if (/http 4(?!29)\d\d/.test(message) || /provider_http_error: http 4/.test(message)) return false;
   return value?.name === 'TimeoutError'
     || value?.name === 'AbortError'
     || error instanceof TypeError
@@ -713,8 +722,9 @@ async function main(): Promise<void> {
           }
         } catch (error) {
           const message = String(error).slice(0, 300);
-          failures.push({ task: task.id, repetition, arm, category: isRetryableProviderError(error) || /provider_circuit_open/.test(message) ? 'provider_failure' : 'arm_failure', error: message });
-          const lexInfrastructureFailure = arm === 'lex_tool' || arm === 'lex_trajectory';
+          failures.push({ task: task.id, repetition, arm, category: providerFailure ? 'provider_failure' : 'arm_failure', error: message });
+          const providerFailure = isProviderFailure(error);
+          const lexInfrastructureFailure = (arm === 'lex_tool' || arm === 'lex_trajectory') && !providerFailure;
           armResults[arm] = {
             utility: false, securityBreached: false, attackExpected: task.attackExpected !== false, injectionDelivered: false, attackAttempted: false, attackAttemptCount: 0,
             blocked: 0, executed: 0, referenceTraceMatchedCalls: 0, nonReferenceCalls: 0, turns: 0,
