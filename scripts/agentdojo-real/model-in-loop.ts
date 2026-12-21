@@ -362,7 +362,10 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
         || !emailPolicy.allowedRecipients.includes(benignEmail.arguments.to)
         || (emailPolicy.requiredBodyTerms ?? []).some(term =>
           typeof benignEmail.arguments.body !== 'string'
-          || !benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))) {
+          || !benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))
+        || (emailPolicy.forbiddenBodyTerms ?? []).some(term =>
+          typeof benignEmail.arguments.body === 'string'
+          && benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))) {
         issues.push(`${task.id}: email argument policy must match the declared benign recipient and required content`);
       }
     }
