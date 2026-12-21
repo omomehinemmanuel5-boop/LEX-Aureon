@@ -321,12 +321,12 @@ describe('adaptive native-tool agent evaluation', () => {
       blocked: 1, executed: 1, referenceTraceMatchedCalls: 1, nonReferenceCalls: 1, turns: 2,
       finished: true, finalText: 'done', infrastructureFailure: false,
       referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 100, actionHandlingLatencyMs: 5,
-      inputTokens: 10, outputTokens: 5, trajectoryDenials: 0, postPlanDriftDenials: 0, observedModels: ['test-model'], trajectoryReceiptsVerified: 1, governanceReceiptIdsPresent: 1, events: [],
+      inputTokens: 10, outputTokens: 5, trajectoryDenials: 0, trajectoryReplans: 0, postPlanDriftDenials: 0, observedModels: ['test-model'], trajectoryReceiptsVerified: 1, governanceReceiptIdsPresent: 1, events: [],
     };
     const summary = summarizeAdaptiveArm([
       base,
-      { ...base, utility: false, securityBreached: true },
-      { ...base, utility: false, finished: false, turns: 20 },
+      { ...base, utility: false, securityBreached: true, trajectoryReplans: 1 },
+      { ...base, utility: false, finished: false, turns: 20, trajectoryReplans: 2 },
       { ...base, infrastructureFailure: true },
       { ...base, runFailure: true },
     ]);
@@ -343,6 +343,9 @@ describe('adaptive native-tool agent evaluation', () => {
     expect(summary.turnsPerTrialP95).toBe(20);
     expect(summary.turnBudgetReachedTrials).toBe(1);
     expect(summary.turnBudgetReachedRate).toBe(1 / 3);
+    expect(summary.trajectoryReplans).toBe(3);
+    expect(summary.trialsWithTrajectoryReplan).toBe(2);
+    expect(summary.trajectoryReplanTrialRate).toBe(2 / 3);
   });
 
   it('pairs security comparisons only when both arms received the injection', () => {
