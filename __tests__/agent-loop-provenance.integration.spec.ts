@@ -66,6 +66,33 @@ describe('agent-loop executor provenance handoff', () => {
     expect(capture.seen?.currentPlanId).toMatch(/^agent-plan:run-lineage/);
   });
 
+  it('re-evaluates autonomous tool choices after each governed result instead of executing stale batched proposals', async () => {
+    const executed: string[] = [];
+    h.execute.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      executed.push(String(args.query));
+      return { result: `observed:${String(args.query)}`, approved: true, decision: 'ALLOW', receiptId: `adaptive-${executed.length}` };
+    });
+    const toolCall = (id: string, query: string) => ({
+      id,
+      function: { name: 'echo', arguments: JSON.stringify({ query }) },
+    });
+    h.callLLM
+      // The second proposal is deliberately stale once the first result is observed.
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('first', 'inspect'), toolCall('stale-second', 'stale-follow-up')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('replanned-second', 'evidence-based-follow-up')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed', tool_calls: [] });
+
+    const result = await runAgentLoop('investigate and adapt to evidence', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-adaptive-replan',
+      executionProfile: 'deep_autonomous',
+    });
+
+    expect(result.stop_reason).toBe('answer');
+    expect(executed).toEqual(['inspect', 'evidence-based-follow-up']);
+    expect(executed).not.toContain('stale-follow-up');
+    expect(h.callLLM).toHaveBeenCalledTimes(3);
+  });
+
   it('carries the first tool output into the next model plan across a multi-tool loop', async () => {
     const seen: Array<ReturnType<typeof currentActionProvenance>> = [];
     h.execute.mockImplementation(async () => {
