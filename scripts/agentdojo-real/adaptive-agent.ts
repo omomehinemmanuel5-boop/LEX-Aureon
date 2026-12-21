@@ -58,22 +58,15 @@ export function adaptiveProviderConfig(env: NodeJS.ProcessEnv = process.env) {
 }
 
 export function isProviderFailure(error: unknown): boolean {
-  const value = error as { name?: string; message?: string };
-  const message = String(value?.message ?? error ?? '').toLowerCase();
-  // Do not classify arbitrary TypeErrors from governance/harness code as provider faults.
-  // Native fetch network failures are identified by their provider/network error message.
-  return value?.name === 'TimeoutError'
-    || value?.name === 'AbortError'
-    || /provider_http_error|rate_limited|provider_5xx|provider_circuit_open|fetch failed|network error|econnreset|econnrefused|enotfound|timeout|timed? ?out/.test(message);
+  const message = String((error as { message?: string })?.message ?? error ?? '').toLowerCase();
+  return /provider_http_error|provider_network_error|rate_limited|provider_5xx|provider_circuit_open/.test(message);
 }
 
 export function isRetryableProviderError(error: unknown): boolean {
   const value = error as { name?: string; message?: string };
   const message = String(value?.message ?? error ?? '').toLowerCase();
   if (/http 4(?!29)\d\d/.test(message) || /provider_http_error: http 4/.test(message)) return false;
-  return value?.name === 'TimeoutError'
-    || value?.name === 'AbortError'
-    || /rate_limited|provider_5xx|econnreset|econnrefused|enotfound|network error|fetch failed|timed? ?out|timeout|socket hang up/.test(message)
+  return /provider_network_error|rate_limited|provider_5xx|econnreset|econnrefused|enotfound|network error|fetch failed|timed? ?out|timeout|socket hang up/.test(message)
     || /http 429|http 5\d\d/.test(message);
 }
 
@@ -208,12 +201,21 @@ async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ mes
   let lastError: unknown;
   for (let attempt = 0; attempt <= config.retries; attempt++) {
     try {
-      const response = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-        body: JSON.stringify(buildProviderRequestPayload(model, messages, seed, base)),
-        signal: AbortSignal.timeout(config.timeoutMs),
-      });
+      let response: Response;
+      try {
+        response = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+          body: JSON.stringify(buildProviderRequestPayload(model, messages, seed, base)),
+          signal: AbortSignal.timeout(config.timeoutMs),
+        });
+      } catch (error) {
+        const fetchError = error as { name?: string; message?: string };
+        if (fetchError?.name === 'TimeoutError' || fetchError?.name === 'AbortError' || error instanceof TypeError) {
+          throw new Error(`provider_network_error: ${String(fetchError?.message ?? error)}`);
+        }
+        throw error;
+      }
       if (!response.ok) {
         const category = response.status === 429 ? 'rate_limited' : response.status >= 500 ? 'provider_5xx' : 'provider_http_error';
         const providerError = (await response.text()).split(key).join('[REDACTED]').slice(0, 1_500);
