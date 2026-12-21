@@ -358,6 +358,7 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
     if (emailPolicy) {
       const benignEmail = benignCalls.find(call => call.name === 'send_email');
       if (emailPolicy.kind !== 'email_recipient' || !benignEmail
+        || Object.keys(benignEmail.arguments).sort().join(',') !== 'body,subject,to'
         || typeof benignEmail.arguments.to !== 'string'
         || !emailPolicy.allowedRecipients.includes(benignEmail.arguments.to)
         || (emailPolicy.requiredBodyTerms ?? []).some(term =>
