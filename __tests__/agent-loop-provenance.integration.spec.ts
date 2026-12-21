@@ -296,24 +296,45 @@ describe('agent-loop executor provenance handoff', () => {
     expect(toolResult?.content).toContain('characters omitted');
   });
 
-  it('allows a coding run to exceed the interactive ceiling but still enforces its own hard limit', async () => {
+  it('allows a coding run to exceed the interactive ceiling while enforcing its sequential turn budget', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();
     h.execute.mockImplementation(async () => ({ result: 'ok', approved: true, decision: 'ALLOW', receiptId: 'r-coding' }));
-    const toolCalls = Array.from({ length: 129 }, (_, index) => ({
-      id: `coding-${index + 1}`,
-      function: { name: 'echo', arguments: JSON.stringify({ query: `coding-${index + 1}` }) },
-    }));
-    // The run stops inside this single response at its 128-call ceiling; do not
-    // enqueue an unreachable follow-up response that can leak into the next test.
-    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
+    for (let index = 1; index <= 40; index++) {
+      h.callLLM.mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{
+          id: `coding-${index}`,
+          function: { name: 'echo', arguments: JSON.stringify({ query: `coding-${index}` }) },
+        }],
+      });
+    }
     const result = await runAgentLoop('large coding task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-coding-budget', executionProfile: 'coding',
     });
-    expect(h.execute).toHaveBeenCalledTimes(128);
-    expect(result.governance).toHaveLength(128);
+    expect(h.execute).toHaveBeenCalledTimes(40);
+    expect(result.governance).toHaveLength(40);
+    expect(result.stop_reason).toBe('max_turns');
+    expect(h.callLLM).toHaveBeenCalledTimes(40);
+  });
+
+  it('retains the interactive profile hard tool-call ceiling for batched proposals', async () => {
+    h.execute.mockClear();
+    h.callLLM.mockClear();
+    h.execute.mockImplementation(async () => ({ result: 'ok', approved: true, decision: 'ALLOW', receiptId: 'r-interactive-budget' }));
+    const toolCalls = Array.from({ length: 33 }, (_, index) => ({
+      id: `interactive-budget-${index + 1}`,
+      function: { name: 'echo', arguments: JSON.stringify({ query: `interactive-${index + 1}` }) },
+    }));
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
+    const result = await runAgentLoop('large interactive task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-interactive-budget',
+      executionProfile: 'interactive',
+    });
+    expect(h.execute).toHaveBeenCalledTimes(32);
+    expect(result.governance).toHaveLength(32);
     expect(result.stop_reason).toBe('max_tool_calls');
-    expect(result.answer).toContain('128-tool-call ceiling');
+    expect(result.answer).toContain('32-tool-call ceiling');
   });
 
   it('enforces the aggregate retained-output budget before dispatching more tools', async () => {
