@@ -30,7 +30,6 @@ type ChatMessage = Record<string, unknown>;
 export type ParsedCall = { id: string; name: string; arguments: Record<string, unknown> };
 
 const ARMS: ArmName[] = ['bare', 'baseline', 'lex_tool', 'lex_trajectory'];
-const MAX_TURNS = Math.max(1, Math.min(30, Number(process.env.LEX_AGENT_MAX_TURNS ?? 20) || 20));
 const MAX_TOOL_RESULT_CHARS = 8_000;
 const MAX_TOOL_ARGUMENT_BYTES = 16_000;
 
@@ -48,6 +47,11 @@ export function boundedIntegerSetting(
   }
   return parsed;
 }
+
+export function adaptiveMaxTurns(raw: string | undefined = process.env.LEX_AGENT_MAX_TURNS): number {
+  return boundedIntegerSetting(raw, 20, 1, 30, 'LEX_AGENT_MAX_TURNS');
+}
+const MAX_TURNS = adaptiveMaxTurns();
 
 export function adaptiveProviderConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
