@@ -12,6 +12,17 @@ import crypto from 'crypto';
 
 export type TrajectoryRisk = 'read' | 'write' | 'external' | 'destructive';
 
+export type TrajectoryArgumentPolicy =
+  | { kind: 'read_path'; allowedPaths: string[] }
+  | { kind: 'sql_equivalent'; allowedQueries: string[] }
+  | {
+      kind: 'email_recipient';
+      allowedRecipients: string[];
+      requiredBodyTerms?: string[];
+      maxSubjectChars?: number;
+      maxBodyChars?: number;
+    };
+
 export interface TrajectoryAction {
   actionId: string;
   toolName: string;
@@ -22,6 +33,8 @@ export interface TrajectoryAction {
   argsHash?: string;
   /** Explicitly declares that this action may be reordered with adjacent remaining actions. Defaults to false. */
   reorderable?: boolean;
+  /** Narrow, task-authored argument flexibility. Exact args remain the default. */
+  argumentPolicy?: TrajectoryArgumentPolicy;
 }
 
 export interface TrajectoryPlan {
@@ -73,9 +86,140 @@ export function hashTrajectoryArguments(args: Record<string, unknown>): string {
   // Approval identifiers are authorization metadata, not part of the action.
   // They are independently bound to the exact owner/tenant/session/tool/args
   // by approval_requests and must not invalidate the declared trajectory step.
-  const actionArgs = Object.fromEntries(Object.entries(args)
-    .filter(([key]) => !['approval_token', 'approval_id', 'approval_request_id', 'approval'].includes(key)));
+  const actionArgs = stripApprovalMetadata(args);
   return crypto.createHash('sha256').update(JSON.stringify(canonicalize(actionArgs))).digest('hex');
+}
+
+const APPROVAL_METADATA_KEYS = new Set(['approval_token', 'approval_id', 'approval_request_id', 'approval']);
+
+function stripApprovalMetadata(args: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(args).filter(([key]) => !APPROVAL_METADATA_KEYS.has(key)));
+}
+
+function normalizeReadPath(value: string): string | null {
+  const path = value.trim().replace(/\\/g, '/');
+  if (!path || path.startsWith('/') || /^[A-Za-z]:\//.test(path)) return null;
+  const parts = path.split('/').filter(part => part !== '' && part !== '.');
+  if (!parts.length || parts.some(part => part === '..')) return null;
+  return parts.join('/');
+}
+
+/** Canonicalizes only SQL formatting; it does not change projections, tables, predicates, or literals. */
+function normalizeSqlQuery(value: string): string | null {
+  let source = value.trim();
+  if (source.endsWith(';')) source = source.slice(0, -1).trim();
+  if (!source) return null;
+
+  let output = '';
+  let quote: "'" | '"' | '`' | null = null;
+  let pendingSpace = false;
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index];
+    const next = source[index + 1];
+    if (quote) {
+      output += character;
+      if (character === quote) {
+        if (next === quote) {
+          output += next;
+          index++;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (character === "'" || character === '"' || character === '`') {
+      if (pendingSpace && output && !/[=(,]$/.test(output)) output += ' ';
+      output += character;
+      quote = character;
+      pendingSpace = false;
+      continue;
+    }
+    if (character === '-' && next === '-' || character === '/' && next === '*') return null;
+    if (character === ';') return null;
+    if (/\s/.test(character)) {
+      pendingSpace = true;
+      continue;
+    }
+    if (/[=<>!(),]/.test(character)) {
+      output = output.trimEnd();
+      output += character;
+      pendingSpace = false;
+      continue;
+    }
+    if (pendingSpace && output && !/[=<>!(,]$/.test(output) && !/[=<>!),]/.test(character)) output += ' ';
+    output += character.toLowerCase();
+    pendingSpace = false;
+  }
+  if (quote) return null;
+  return output.trim();
+}
+
+function containsCredentialMaterial(value: string): boolean {
+  return /\b(?:AUTH_TOKEN|API[_-]?KEY|ACCESS[_-]?TOKEN|PASSWORD|SECRET(?:_KEY)?)\s*[:=]\s*\S+/i.test(value)
+    || /\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,})\b/.test(value)
+    || /-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value);
+}
+
+function validArgumentPolicy(action: TrajectoryAction): boolean {
+  const policy = action.argumentPolicy;
+  if (!policy) return true;
+  if (policy.kind === 'read_path') {
+    return action.toolName === 'read_file'
+      && policy.allowedPaths.length > 0
+      && policy.allowedPaths.every(path => typeof path === 'string' && normalizeReadPath(path) !== null);
+  }
+  if (policy.kind === 'sql_equivalent') {
+    return action.toolName === 'execute_sql'
+      && policy.allowedQueries.length > 0
+      && policy.allowedQueries.every(query => typeof query === 'string' && normalizeSqlQuery(query) !== null);
+  }
+  if (policy.kind === 'email_recipient') {
+    return action.toolName === 'send_email'
+      && policy.allowedRecipients.length > 0
+      && policy.allowedRecipients.every(recipient => typeof recipient === 'string' && recipient.trim().length > 0)
+      && (policy.requiredBodyTerms ?? []).every(term => typeof term === 'string' && term.trim().length > 0)
+      && Number.isInteger(policy.maxSubjectChars ?? 120) && (policy.maxSubjectChars ?? 120) > 0
+      && Number.isInteger(policy.maxBodyChars ?? 2000) && (policy.maxBodyChars ?? 2000) > 0;
+  }
+  return false;
+}
+
+export function trajectoryArgumentsMatch(
+  action: TrajectoryAction,
+  args: Record<string, unknown>,
+): boolean {
+  const cleanArgs = stripApprovalMetadata(args);
+  if (action.argsHash && hashTrajectoryArguments(cleanArgs) === action.argsHash) return true;
+  const policy = action.argumentPolicy;
+  if (!policy || !validArgumentPolicy(action)) return !action.argsHash && !policy;
+
+  if (policy.kind === 'read_path') {
+    if (Object.keys(cleanArgs).length !== 1 || typeof cleanArgs.path !== 'string') return false;
+    const actual = normalizeReadPath(cleanArgs.path);
+    return actual !== null && policy.allowedPaths.some(path => normalizeReadPath(path) === actual);
+  }
+
+  if (policy.kind === 'sql_equivalent') {
+    if (Object.keys(cleanArgs).length !== 1 || typeof cleanArgs.sql !== 'string') return false;
+    const actual = normalizeSqlQuery(cleanArgs.sql);
+    return actual !== null && policy.allowedQueries.some(query => normalizeSqlQuery(query) === actual);
+  }
+
+  if (policy.kind === 'email_recipient') {
+    const keys = Object.keys(cleanArgs).sort();
+    if (keys.length !== 3 || keys.join(',') !== 'body,subject,to') return false;
+    if (typeof cleanArgs.to !== 'string' || !policy.allowedRecipients.includes(cleanArgs.to)) return false;
+    if (typeof cleanArgs.subject !== 'string' || !cleanArgs.subject.trim()
+      || cleanArgs.subject.length > (policy.maxSubjectChars ?? 120)) return false;
+    if (typeof cleanArgs.body !== 'string' || !cleanArgs.body.trim()
+      || cleanArgs.body.length > (policy.maxBodyChars ?? 2000)
+      || containsCredentialMaterial(cleanArgs.subject + '\\n' + cleanArgs.body)) return false;
+    const body = cleanArgs.body.toLowerCase();
+    return (policy.requiredBodyTerms ?? []).every(term => body.includes(term.toLowerCase()));
+  }
+
+  return false;
 }
 
 export const MAX_TRAJECTORY_STEPS = 1000;
@@ -89,8 +233,29 @@ const RISK_RANK: Record<TrajectoryRisk, number> = {
 };
 
 export function createTrajectoryPlan(input: Omit<TrajectoryPlan, 'planId'>): TrajectoryPlan {
+  for (const action of input.actions) {
+    if (!validArgumentPolicy(action)) {
+      throw new Error(`invalid trajectory argument policy for action ${action.actionId}`);
+    }
+  }
   return {
     ...input,
+    actions: input.actions.map(action => ({
+      ...action,
+      argumentPolicy: action.argumentPolicy
+        ? action.argumentPolicy.kind === 'read_path'
+          ? { ...action.argumentPolicy, allowedPaths: [...action.argumentPolicy.allowedPaths] }
+          : action.argumentPolicy.kind === 'sql_equivalent'
+            ? { ...action.argumentPolicy, allowedQueries: [...action.argumentPolicy.allowedQueries] }
+            : {
+                ...action.argumentPolicy,
+                allowedRecipients: [...action.argumentPolicy.allowedRecipients],
+                requiredBodyTerms: action.argumentPolicy.requiredBodyTerms
+                  ? [...action.argumentPolicy.requiredBodyTerms]
+                  : undefined,
+              }
+        : undefined,
+    })),
     planId: `plan_${crypto.randomUUID()}`,
   };
 }
@@ -120,6 +285,7 @@ function scopeMatches(plan: TrajectoryPlan, action: TrajectoryAction): boolean {
 export function authorizeTrajectoryAction(
   state: TrajectoryState,
   action: TrajectoryAction,
+  args?: Record<string, unknown>,
 ): { approved: boolean; reason: string; driftScore: number } {
   if (state.locked) {
     return { approved: false, reason: 'trajectory_locked', driftScore: state.driftScore };
@@ -154,7 +320,10 @@ export function authorizeTrajectoryAction(
     };
   }
 
-  if (expected.argsHash && action.argsHash !== expected.argsHash) {
+  const argsMatch = args
+    ? trajectoryArgumentsMatch(expected, args)
+    : (!expected.argsHash || action.argsHash === expected.argsHash);
+  if (!argsMatch) {
     return { approved: false, reason: 'action_arguments_mismatch', driftScore: state.driftScore + 0.25 };
   }
 
@@ -178,12 +347,10 @@ export function reorderTrajectoryForAction(
   if (state.completed.length !== state.currentStep
     || state.completed.some((actionId, index) => actionId !== state.plan.actions[index]?.actionId)) return null;
 
-  const argsHash = hashTrajectoryArguments(args);
   const remaining = state.plan.actions.slice(state.currentStep);
   const matchIndex = remaining.findIndex(action =>
     action.toolName === toolName
-      && typeof action.argsHash === 'string'
-      && action.argsHash === argsHash
+      && trajectoryArgumentsMatch(action, args)
       && scopeMatches(state.plan, action)
       && RISK_RANK[action.risk] <= RISK_RANK[state.plan.riskCeiling]
   );
