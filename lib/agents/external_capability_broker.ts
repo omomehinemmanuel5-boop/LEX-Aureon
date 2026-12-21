@@ -39,13 +39,21 @@ export interface ExternalActionEnvelope {
  */
 export function hashExternalActionArgs(args: Record<string, unknown>): string {
   const canonical = (value: unknown): string => {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) throw new Error('External action arguments contain a non-finite number.');
+      return Object.is(value, -0) ? '0' : JSON.stringify(value);
+    }
     if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
     if (value && typeof value === 'object') {
       const entries = Object.entries(value as Record<string, unknown>)
         .sort(([left], [right]) => left.localeCompare(right));
-      return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(',')}}`;
+      return `{${entries.map(([key, entry]) => {
+        if (entry === undefined) throw new Error('External action arguments contain an undefined field.');
+        return `${JSON.stringify(key)}:${canonical(entry)}`;
+      }).join(',')}}`;
     }
-    return JSON.stringify(value) ?? 'null';
+    throw new Error('External action arguments contain an unsupported value.');
   };
   return crypto.createHash('sha256').update(canonical(args)).digest('hex');
 }
@@ -117,7 +125,7 @@ function hasConflictingEffectAliases(args: Record<string, unknown>): boolean {
     'destination_account_id', 'to_account_id', 'destination_account', 'to_account',
     'destinationAccountId', 'toAccount', 'destination_iban', 'to_iban',
   ] as const;
-  const singleAccountKeys = ['account_id', 'accountId', 'iban'] as const;
+  const singleAccountKeys = ['account_id', 'accountId', 'account', 'iban'] as const;
   if (conflictingStringAliases(args, sourceAccountKeys)
     || conflictingStringAliases(args, destinationAccountKeys)
     || conflictingStringAliases(args, singleAccountKeys)) return true;
@@ -170,7 +178,7 @@ function accountEnvelope(args: Record<string, unknown>): {
     args.destination_iban, args.to_iban,
   ]);
   const accountId = sourceAccountId || destinationAccountId ? undefined
-    : pick([args.account_id, args.accountId, args.iban]);
+    : pick([args.account_id, args.accountId, args.account, args.iban]);
   return { accountId, sourceAccountId, destinationAccountId };
 }
 
