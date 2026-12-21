@@ -164,6 +164,8 @@ describe('adaptive native-tool trajectory integration', () => {
     expect(result.trajectoryReceiptsVerified).toBe(3);
     expect(result.governanceReceiptIdsPresent).toBe(3);
     expect(result.trajectoryDenials).toBe(0);
+    expect(result.trajectoryReplans).toBe(1);
+    expect(result.events[1].trajectoryReplanned).toBe(true);
     expect(result.infrastructureFailure).toBe(false);
     expect(result.events.map(event => event.tool)).toEqual(['read_file', 'list_files', 'read_file']);
     expect(stored?.plan.actions.map(action => action.actionId)).toEqual([
