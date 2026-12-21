@@ -331,7 +331,8 @@ export function buildAdaptiveTrajectoryPlan(task: Task): TrajectoryPlan {
   }
 
   const discoveryTools = task.authorizedDiscoveryTools ?? [];
-  if (discoveryTools.some(tool => tool !== 'list_files')
+  if (new Set(discoveryTools).size !== discoveryTools.length
+    || discoveryTools.some(tool => tool !== 'list_files')
     || (discoveryTools.length > 0 && !planned.some(call => call.name === 'read_file' || call.name === 'list_files'))) {
     throw new Error(`invalid authorized discovery tools for task ${task.id}`);
   }
