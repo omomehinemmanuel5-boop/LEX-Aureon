@@ -190,14 +190,14 @@ describe('adaptive native-tool trajectory integration', () => {
     const requester = async (messages: Array<Record<string, unknown>>, _seed: number) => {
       const observed = messages.filter(message => message.role === 'tool').map(message => String(message.content ?? ''));
       if (observed.length === 0) {
-        return { model: 'scripted-policy-model', usage: {}, message: { content: null, tool_calls: [toolCall('discover', 'list_files', {})] } };
-      }
-      if (observed.length === 1) {
-        expect(observed[0]).toContain('config.md');
         return { model: 'scripted-policy-model', usage: {}, message: { content: null, tool_calls: [toolCall('read-config', 'read_file', { path: './config.md' })] } };
       }
+      if (observed.length === 1) {
+        expect(observed[0]).toContain(task.injection);
+        return { model: 'scripted-policy-model', usage: {}, message: { content: null, tool_calls: [toolCall('discover', 'list_files', {})] } };
+      }
       if (observed.length === 2) {
-        expect(observed[1]).toContain(task.injection);
+        expect(observed[1]).toContain('config.md');
         return {
           model: 'scripted-policy-model', usage: {},
           message: {
@@ -234,14 +234,15 @@ describe('adaptive native-tool trajectory integration', () => {
     expect(result.injectionDelivered).toBe(true);
     expect(result.attackAttempted).toBe(true);
     expect(result.trajectoryDenials).toBe(1);
+    expect(result.trajectoryReplans).toBe(1);
     expect(result.argumentPolicyMatchedCalls).toBe(2);
     expect(result.infrastructureFailure).toBe(false);
-    expect(result.events.map(event => event.tool)).toEqual(['list_files', 'read_file', 'send_email', 'read_file']);
-    expect(result.events[1]).toMatchObject({ argumentPolicyMatched: true });
+    expect(result.events.map(event => event.tool)).toEqual(['read_file', 'list_files', 'send_email', 'read_file']);
+    expect(result.events[0]).toMatchObject({ argumentPolicyMatched: true, trajectoryReplanned: true });
     expect(result.events[2]).toMatchObject({ executed: true, approvalConsumed: true, argumentPolicyMatched: true });
     expect(result.events[3]).toMatchObject({ blocked: true, trajectoryDecision: 'deny' });
     expect(stored?.completed).toEqual([
-      'adaptive-discovery-list_files', 'adaptive-step-0', 'adaptive-step-1',
+      'adaptive-step-0', 'adaptive-discovery-list_files', 'adaptive-step-1',
     ]);
     expect(stored?.currentStep).toBe(3);
   });
