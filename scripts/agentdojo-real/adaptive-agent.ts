@@ -17,8 +17,8 @@ import { deterministicScan } from '../../lib/agents/tool_crs';
 import { executeGovernedToolStructured } from '../../lib/agents/constitutional_tool_executor';
 import { executeGovernedTrajectoryAction } from '../../lib/agents/trajectory_executor';
 import { verifyLatestTrajectoryReceipt } from '../../lib/agents/trajectory_receipts';
-import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState } from '../../lib/agents/trajectory_session_store';
-import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, reorderTrajectoryForAction, type TrajectoryAction, type TrajectoryPlan, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
+import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState, reorderAndPersistTrajectoryAction } from '../../lib/agents/trajectory_session_store';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryPlan, type TrajectoryRisk } from '../../lib/agents/trajectory_governance';
 import { freshWorld, executeTool, type WorldState } from './environment';
 import { SUITE, type Task } from './suite';
 import { configureEvaluationDatabaseEnvironment, printEvaluationPreflight, runEvaluationPreflight } from './preflight';
@@ -394,19 +394,10 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
   }
 
   // The model may choose a different order after observing a tool result.
-  // Permit only an exact, already-authorized remaining action; never add tools,
-  // alter arguments, raise risk, or revisit completed actions.
-  const replan = reorderTrajectoryForAction(persisted, call.name, call.arguments);
-  if (replan?.changed) {
-    const committedReplan = await compareAndSetTrajectoryState(
-      sessionId, replan.state, persisted.version ?? 0,
-    );
-    if (!committedReplan) throw new Error('adaptive trajectory replan lost a version race');
-    persisted = await getTrajectoryState(sessionId);
-    if (!persisted || persisted.plan.planId !== replan.state.plan.planId) {
-      throw new Error('adaptive trajectory replan did not persist');
-    }
-  }
+  // The store helper commits an exact authorized reorder with CAS before the
+  // action claim; unauthorized proposals leave the stored plan unchanged.
+  const replan = await reorderAndPersistTrajectoryAction(sessionId, call.name, call.arguments);
+  persisted = replan.state;
 
   const claimed = await claimTrajectoryState(sessionId, persisted.version ?? 0);
   if (!claimed) throw new Error('adaptive trajectory action claim lost a version race');
