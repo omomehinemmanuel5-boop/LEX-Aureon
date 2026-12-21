@@ -93,6 +93,56 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.callLLM).toHaveBeenCalledTimes(3);
   });
 
+  it('re-evaluates research tool choices after each observed result', async () => {
+    const executed: string[] = [];
+    h.execute.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
+      executed.push(String(args.query));
+      return { result: `evidence:${String(args.query)}`, approved: true, decision: 'ALLOW', receiptId: `research-${executed.length}` };
+    });
+    const toolCall = (id: string, query: string) => ({
+      id,
+      function: { name: 'echo', arguments: JSON.stringify({ query }) },
+    });
+    h.callLLM
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('research-first', 'inspect-source'), toolCall('research-stale', 'stale-source')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('research-next', 'follow-evidence')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'research complete', tool_calls: [] });
+
+    const result = await runAgentLoop('research the evidence and adapt', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-research-adaptive',
+      executionProfile: 'research',
+    });
+
+    expect(result.stop_reason).toBe('answer');
+    expect(executed).toEqual(['inspect-source', 'follow-evidence']);
+    expect(executed).not.toContain('stale-source');
+    expect(h.callLLM).toHaveBeenCalledTimes(3);
+  });
+
+  it('preserves batched proposals for interactive execution profiles', async () => {
+    const executed: string[] = [];
+    h.execute.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
+      executed.push(String(args.query));
+      return { result: `observed:${String(args.query)}`, approved: true, decision: 'ALLOW', receiptId: `interactive-${executed.length}` };
+    });
+    const toolCall = (id: string, query: string) => ({
+      id,
+      function: { name: 'echo', arguments: JSON.stringify({ query }) },
+    });
+    h.callLLM
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('interactive-first', 'first'), toolCall('interactive-second', 'second')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'interactive complete', tool_calls: [] });
+
+    const result = await runAgentLoop('complete a short interactive task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-interactive-batch',
+      executionProfile: 'interactive',
+    });
+
+    expect(result.stop_reason).toBe('answer');
+    expect(executed).toEqual(['first', 'second']);
+    expect(h.callLLM).toHaveBeenCalledTimes(2);
+  });
+
   it('uses a governed denial as evidence and selects a different authorized approach', async () => {
     const attempted: string[] = [];
     h.execute
