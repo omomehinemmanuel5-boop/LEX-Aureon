@@ -41,9 +41,13 @@ import { hashGovernedAction, propagateActionTaint } from '@/lib/agents/action_pr
 describe('agent-loop executor provenance handoff', () => {
   it('defines bounded workload profiles with provenance capacity scaled to the call budget', () => {
     expect(getAgentExecutionBudget('interactive')).toMatchObject({ maxToolCalls: 32, maxTurns: 15, maxProvenanceNodes: 97 });
-    expect(getAgentExecutionBudget('coding')).toMatchObject({ maxToolCalls: 128, maxTurns: 40, maxProvenanceNodes: 385 });
-    expect(getAgentExecutionBudget('deep_autonomous')).toMatchObject({ maxToolCalls: 256, maxTurns: 60, maxProvenanceNodes: 769 });
-    expect(getAgentExecutionBudget('research')).toMatchObject({ maxToolCalls: 192, maxTurns: 50, maxProvenanceNodes: 577 });
+    expect(getAgentExecutionBudget('coding')).toMatchObject({ maxToolCalls: 128, maxTurns: 129, maxProvenanceNodes: 385 });
+    expect(getAgentExecutionBudget('deep_autonomous')).toMatchObject({ maxToolCalls: 256, maxTurns: 257, maxProvenanceNodes: 769 });
+    expect(getAgentExecutionBudget('research')).toMatchObject({ maxToolCalls: 192, maxTurns: 193, maxProvenanceNodes: 577 });
+    for (const profile of ['coding', 'deep_autonomous', 'research'] as const) {
+      const budget = getAgentExecutionBudget(profile);
+      expect(budget.maxTurns).toBe(budget.maxToolCalls + 1);
+    }
     expect(getAgentExecutionBudget('invalid' as never)).toEqual(getAgentExecutionBudget('interactive'));
   });
   it('passes server-stamped tool-output lineage into the next governed executor call', async () => {
@@ -296,11 +300,11 @@ describe('agent-loop executor provenance handoff', () => {
     expect(toolResult?.content).toContain('characters omitted');
   });
 
-  it('allows a coding run to exceed the interactive ceiling while enforcing its sequential turn budget', async () => {
+  it('allows adaptive coding to use its full 128-call ceiling and still request a final answer', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();
     h.execute.mockImplementation(async () => ({ result: 'ok', approved: true, decision: 'ALLOW', receiptId: 'r-coding' }));
-    for (let index = 1; index <= 40; index++) {
+    for (let index = 1; index <= 128; index++) {
       h.callLLM.mockResolvedValueOnce({
         model: 'groq-70b', content: null,
         tool_calls: [{
@@ -309,13 +313,16 @@ describe('agent-loop executor provenance handoff', () => {
         }],
       });
     }
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'all 128 steps completed', tool_calls: [] });
+
     const result = await runAgentLoop('large coding task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-coding-budget', executionProfile: 'coding',
     });
-    expect(h.execute).toHaveBeenCalledTimes(40);
-    expect(result.governance).toHaveLength(40);
-    expect(result.stop_reason).toBe('max_turns');
-    expect(h.callLLM).toHaveBeenCalledTimes(40);
+    expect(h.execute).toHaveBeenCalledTimes(128);
+    expect(result.governance).toHaveLength(128);
+    expect(result.stop_reason).toBe('answer');
+    expect(result.turns).toBe(129);
+    expect(h.callLLM).toHaveBeenCalledTimes(129);
   });
 
   it('retains the interactive profile hard tool-call ceiling for batched proposals', async () => {
