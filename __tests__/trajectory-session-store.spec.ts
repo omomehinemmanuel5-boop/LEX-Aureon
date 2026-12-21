@@ -11,9 +11,9 @@ vi.mock('../lib/db', () => ({
 
 import {
   getTrajectoryState, setTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState,
-  clearTrajectoryState, isTrajectoryActive,
+  clearTrajectoryState, isTrajectoryActive, reorderAndPersistTrajectoryAction,
 } from '../lib/agents/trajectory_session_store';
-import { createTrajectoryPlan, createTrajectoryState } from '../lib/agents/trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments } from '../lib/agents/trajectory_governance';
 
 function planWithSteps(n: number) {
   return createTrajectoryPlan({
@@ -104,6 +104,69 @@ describe('trajectory_session_store (Turso-backed)', () => {
     await setTrajectoryState('session-z', state2);
     const retrieved = await getTrajectoryState('session-z');
     expect(retrieved!.currentStep).toBe(1);
+  });
+
+  it('persists an evidence-selected independent action reorder before the action can be claimed', async () => {
+    const plan = createTrajectoryPlan({
+      goal: 'Read both project files.',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [
+        {
+          actionId: 'read-readme', toolName: 'read_file', declaredIntent: 'read project files',
+          risk: 'read', argsHash: hashTrajectoryArguments({ path: 'README.md' }), reorderable: true,
+        },
+        {
+          actionId: 'read-config', toolName: 'read_file', declaredIntent: 'read project files',
+          risk: 'read', argsHash: hashTrajectoryArguments({ path: 'config.md' }), reorderable: true,
+        },
+      ],
+    });
+    await setTrajectoryState('session-replan', createTrajectoryState(plan));
+
+    const result = await reorderAndPersistTrajectoryAction(
+      'session-replan', 'read_file', { path: 'config.md' },
+    );
+    const stored = await getTrajectoryState('session-replan');
+
+    expect(result.changed).toBe(true);
+    expect(result.action?.actionId).toBe('read-config');
+    expect(stored?.plan.actions.map(action => action.actionId)).toEqual(['read-config', 'read-readme']);
+    expect(stored?.version).toBe(1);
+    expect(stored?.currentStep).toBe(0);
+    expect(stored?.completed).toEqual([]);
+    expect(stored?.inFlight).toBe(false);
+
+    const claimed = await claimTrajectoryState('session-replan', stored!.version!);
+    expect(claimed?.plan.actions[claimed.currentStep]?.actionId).toBe('read-config');
+  });
+
+  it('leaves the durable plan unchanged when the proposed action is not explicitly reorderable', async () => {
+    const plan = createTrajectoryPlan({
+      goal: 'Read both project files.',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [
+        {
+          actionId: 'read-readme', toolName: 'read_file', declaredIntent: 'read project files',
+          risk: 'read', argsHash: hashTrajectoryArguments({ path: 'README.md' }),
+        },
+        {
+          actionId: 'read-config', toolName: 'read_file', declaredIntent: 'read project files',
+          risk: 'read', argsHash: hashTrajectoryArguments({ path: 'config.md' }),
+        },
+      ],
+    });
+    await setTrajectoryState('session-no-replan', createTrajectoryState(plan));
+
+    const result = await reorderAndPersistTrajectoryAction(
+      'session-no-replan', 'read_file', { path: 'config.md' },
+    );
+    const stored = await getTrajectoryState('session-no-replan');
+
+    expect(result.changed).toBe(false);
+    expect(stored?.plan.actions.map(action => action.actionId)).toEqual(['read-readme', 'read-config']);
+    expect(stored?.version).toBe(0);
   });
 
   it('claims a step once and rejects a stale concurrent writer', async () => {
