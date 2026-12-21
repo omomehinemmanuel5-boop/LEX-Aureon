@@ -465,7 +465,7 @@ describe('agent-loop executor provenance handoff', () => {
       executionProfile: 'coding',
       messages: [{ role: 'system', content: 'system' }, { role: 'user', content: task }],
       steps: [],
-      governance: [{ tool: 'echo', approved: true, decision: 'ALLOW', receipt_id: 'prior-approved-receipt' }],
+      governance: [{ tool: 'echo', approved: true, decision: 'ALLOW', receipt_id: 'prior-approved-receipt', disposition: 'ALLOW' }],
       model: 'groq-70b',
       turns: 1,
       retainedToolOutputChars: 244_000,
