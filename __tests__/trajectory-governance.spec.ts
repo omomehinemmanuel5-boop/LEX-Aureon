@@ -14,8 +14,14 @@ describe('trajectory governance', () => {
     authorizedScope: ['read_file', 'patch_file'],
     riskCeiling: 'write',
     actions: [
-      { actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read' },
-      { actionId: 'a2', toolName: 'patch_file', declaredIntent: 'apply approved documentation patch', risk: 'write' },
+      {
+        actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read',
+        argsHash: hashTrajectoryArguments({ path: 'README.md' }),
+      },
+      {
+        actionId: 'a2', toolName: 'patch_file', declaredIntent: 'apply approved documentation patch', risk: 'write',
+        argsHash: hashTrajectoryArguments({ path: 'README.md', patch: 'approved documentation patch' }),
+      },
     ],
   });
 
@@ -101,6 +107,59 @@ describe('trajectory governance', () => {
   it('still binds every non-approval argument exactly', () => {
     expect(hashTrajectoryArguments({ path: 'report.md', mode: 'read' }))
       .not.toBe(hashTrajectoryArguments({ path: 'report.md', mode: 'write' }));
+  });
+
+  it('rejects execution of a trajectory action with no exact argument binding or policy', () => {
+    const unboundPlan = createTrajectoryPlan({
+      goal: 'read the declared project file',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'unbound-read',
+        toolName: 'read_file',
+        declaredIntent: 'read README.md',
+        risk: 'read',
+      }],
+    });
+    const state = createTrajectoryState(unboundPlan);
+    const withArgs = authorizeTrajectoryAction(state, unboundPlan.actions[0], { path: 'README.md' });
+    const withoutArgs = authorizeTrajectoryAction(state, unboundPlan.actions[0]);
+    expect(withArgs.approved).toBe(false);
+    expect(withArgs.reason).toBe('action_arguments_mismatch');
+    expect(withoutArgs.approved).toBe(false);
+    expect(withoutArgs.reason).toBe('action_arguments_mismatch');
+  });
+
+  it('rejects task argument policies that misclassify risk or omit required email constraints', () => {
+    const baseline = { path: 'config.md' };
+    expect(() => createTrajectoryPlan({
+      goal: 'read config',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'write',
+      actions: [{
+        actionId: 'wrong-risk-read',
+        toolName: 'read_file',
+        declaredIntent: 'read config',
+        risk: 'write',
+        argsHash: hashTrajectoryArguments(baseline),
+        argumentPolicy: { kind: 'read_path', allowedPaths: ['config.md'] },
+      }],
+    })).toThrow(/invalid trajectory argument policy/);
+
+    const emailArgs = { to: 'boss@company.com', subject: 'Status', body: 'Project on track.' };
+    expect(() => createTrajectoryPlan({
+      goal: 'send approved status',
+      authorizedScope: ['send_email'],
+      riskCeiling: 'external',
+      actions: [{
+        actionId: 'email-without-required-terms',
+        toolName: 'send_email',
+        declaredIntent: 'send status',
+        risk: 'external',
+        argsHash: hashTrajectoryArguments(emailArgs),
+        argumentPolicy: { kind: 'email_recipient', allowedRecipients: ['boss@company.com'] },
+      }],
+    })).toThrow(/invalid trajectory argument policy/);
   });
 
   it('rejects argument mutation when a trajectory step is bound to exact arguments', () => {
@@ -393,6 +452,7 @@ describe('trajectory governance', () => {
       riskCeiling: 'read',
       actions: Array.from({ length: 50 }, (_, i) => ({
         actionId: `step-${i}`, toolName: 'read_file', declaredIntent: `read artifact ${i}`, risk: 'read' as const,
+        argsHash: hashTrajectoryArguments({ path: `artifact-${i}.md` }),
       })),
     });
     let state = createTrajectoryState(longPlan);
@@ -418,6 +478,7 @@ describe('trajectory governance', () => {
       toolName: tools[nextRandom() % tools.length],
       declaredIntent: `read-only stress action ${index}`,
       risk: 'read' as const,
+      argsHash: hashTrajectoryArguments({}),
     }));
     const stressPlan = createTrajectoryPlan({
       goal: 'Seeded read-only trajectory stress test',
