@@ -85,6 +85,33 @@ describe('external capability governance boundary', () => {
     mocks.registerExecutionPermit.mockResolvedValue(undefined);
   });
 
+  it('rejects non-finite numbers before hashing external adapter arguments', () => {
+    expect(() => hashExternalActionArgs({ amount: Number.POSITIVE_INFINITY })).toThrow(/non-finite number/);
+    expect(hashExternalActionArgs({ amount: null })).not.toBe(hashExternalActionArgs({ amount: 0 }));
+  });
+
+  it('rejects conflicting account and account_id aliases before governance', async () => {
+    const manifest = {
+      name: 'transfer_funds',
+      description: 'Transfer funds between accounts',
+      inputSchema: { type: 'object', properties: { account: { type: 'string' }, account_id: { type: 'string' } } },
+    };
+    const capability = resolveToolManifest('test-env', manifest);
+    mocks.discoverToolManifests.mockResolvedValue([capability]);
+
+    const result = await governExternalAction({
+      environmentId: 'test-env', manifest,
+      actionArgs: { account_id: 'authorized-account', account: 'different-account', amount: 25, currency: 'USD' },
+      sessionId: 'account-alias-governance', actorId: 'api_key:test',
+      ownerId: 'owner-test', tenantId: 'tenant-test',
+    });
+
+    expect(result).toMatchObject({ approved: false, decision: 'deny', disposition: 'DENY' });
+    expect(result.reason).toContain('effect aliases');
+    expect(mocks.interceptToolCall).not.toHaveBeenCalled();
+    expect(mocks.registerExecutionPermit).not.toHaveBeenCalled();
+  });
+
   it('rejects conflicting recipient aliases before governance or permit issuance', async () => {
     const manifest = {
       name: 'send_email',
