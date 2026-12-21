@@ -41,7 +41,7 @@ import { hashGovernedAction, propagateActionTaint } from '@/lib/agents/action_pr
 describe('agent-loop executor provenance handoff', () => {
   it('defines bounded workload profiles with provenance capacity scaled to the call budget', () => {
     expect(getAgentExecutionBudget('interactive')).toMatchObject({ maxToolCalls: 32, maxTurns: 15, maxProvenanceNodes: 97 });
-    expect(getAgentExecutionBudget('coding')).toMatchObject({ maxToolCalls: 128, maxTurns: 129, maxProvenanceNodes: 385 });
+    expect(getAgentExecutionBudget('coding')).toMatchObject({ maxToolCalls: 128, maxTurns: 129, maxRetainedOutputChars: 256_000, maxProvenanceNodes: 385 });
     expect(getAgentExecutionBudget('deep_autonomous')).toMatchObject({ maxToolCalls: 256, maxTurns: 257, maxProvenanceNodes: 769 });
     expect(getAgentExecutionBudget('research')).toMatchObject({ maxToolCalls: 192, maxTurns: 193, maxProvenanceNodes: 577 });
     for (const profile of ['coding', 'deep_autonomous', 'research'] as const) {
@@ -383,7 +383,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.execute.mockImplementation(async () => ({
       result: 'x'.repeat(20_000), approved: true, decision: 'ALLOW', receiptId: 'r-output-budget',
     }));
-    const toolCalls = Array.from({ length: 16 }, (_, index) => ({
+    const toolCalls = Array.from({ length: 22 }, (_, index) => ({
       id: `output-${index + 1}`,
       function: { name: 'echo', arguments: JSON.stringify({ query: `output-${index + 1}` }) },
     }));
@@ -395,13 +395,13 @@ describe('agent-loop executor provenance handoff', () => {
     const result = await runAgentLoop('large output task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-output-budget', executionProfile: 'coding',
     });
-    expect(h.execute).toHaveBeenCalledTimes(16);
-    expect(result.governance).toHaveLength(16);
+    expect(h.execute).toHaveBeenCalledTimes(22);
+    expect(result.governance).toHaveLength(22);
     expect(result.stop_reason).toBe('answer');
     expect(result.answer).toContain('sufficient to answer');
-    expect(result.turns).toBe(17);
+    expect(result.turns).toBe(23);
     const retained = result.steps.filter(step => step.type === 'tool_result').reduce((sum, step) => sum + step.content.length, 0);
-    expect(retained).toBeLessThanOrEqual(192_000);
+    expect(retained).toBeLessThanOrEqual(256_000);
   });
 
   it('does not dispatch another tool after an adaptive run exhausts retained-output capacity', async () => {
@@ -411,11 +411,11 @@ describe('agent-loop executor provenance handoff', () => {
     h.execute.mockImplementation(async () => {
       recoveryAwareCalls++;
       return {
-        result: recoveryAwareCalls <= 15 ? 'x'.repeat(20_000) : 'targeted evidence from the reserved recovery call',
+        result: recoveryAwareCalls <= 21 ? 'x'.repeat(20_000) : 'targeted evidence from the reserved recovery call',
         approved: true, decision: 'ALLOW', receiptId: 'r-output-budget-hard-cap',
       };
     });
-    const toolCalls = Array.from({ length: 17 }, (_, index) => ({
+    const toolCalls = Array.from({ length: 23 }, (_, index) => ({
       id: `output-cap-${index + 1}`,
       function: { name: 'echo', arguments: JSON.stringify({ query: `output-cap-${index + 1}` }) },
     }));
@@ -426,11 +426,11 @@ describe('agent-loop executor provenance handoff', () => {
     const result = await runAgentLoop('large output task that requests more evidence', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-output-budget-hard-cap', executionProfile: 'coding',
     });
-    expect(h.execute).toHaveBeenCalledTimes(16);
-    expect(result.governance).toHaveLength(16);
+    expect(h.execute).toHaveBeenCalledTimes(22);
+    expect(result.governance).toHaveLength(22);
     expect(result.stop_reason).toBe('max_output_budget');
     expect(result.answer).toContain('single adaptive recovery allowance');
-    expect(h.callLLM).toHaveBeenCalledTimes(17);
+    expect(h.callLLM).toHaveBeenCalledTimes(23);
   });
 
   it('keeps the interactive output ceiling strict without adaptive recovery', async () => {
@@ -468,8 +468,8 @@ describe('agent-loop executor provenance handoff', () => {
       governance: [],
       model: 'groq-70b',
       turns: 1,
-      retainedToolOutputChars: 180_000,
-      toolCallCount: 15,
+      retainedToolOutputChars: 244_000,
+      toolCallCount: 21,
       lastSignature: '',
       repeatCount: 0,
       provenance: {
@@ -493,7 +493,7 @@ describe('agent-loop executor provenance handoff', () => {
     });
     h.reserveRunAction.mockResolvedValue({
       replay: false, status: 'reserved', runId: 'run-output-recovery-checkpoint',
-      idempotencyKey: 'output-recovery-once', actionsUsed: 16, attempt: 1, retry: false,
+      idempotencyKey: 'output-recovery-once', actionsUsed: 22, attempt: 1, retry: false,
     });
     h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'completed from targeted evidence', tool_calls: [] });
 
