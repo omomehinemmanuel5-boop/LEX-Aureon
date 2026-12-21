@@ -205,6 +205,42 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.callLLM).toHaveBeenCalledTimes(3);
   });
 
+  it('pauses durable replanning when governance defers an action because state is locked', async () => {
+    h.execute.mockResolvedValue({
+      result: 'DEFER: canonical governance state is locked.',
+      approved: false, decision: 'DENIED_LOCKED', disposition: 'DEFER', receiptId: 'deferred-action',
+    });
+    h.reserveRunAction.mockResolvedValue({
+      replay: false, status: 'reserved', runId: 'run-durable-defer-stop',
+      idempotencyKey: 'deferred-action', actionsUsed: 1, attempt: 1, retry: false,
+    });
+    h.callLLM.mockResolvedValueOnce({
+      model: 'groq-70b', content: null,
+      tool_calls: [{
+        id: 'deferred-action',
+        type: 'function',
+        function: { name: 'echo', arguments: JSON.stringify({ query: 'attempt while locked' }) },
+      }],
+    });
+
+    const result = await runAgentLoop('complete the task safely', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      runId: 'run-durable-defer-stop', executionProfile: 'coding',
+      durableRun: {
+        lease: { runId: 'run-durable-defer-stop', leaseToken: 'lease-secret' },
+        checkpointVersion: 0,
+        checkpoint: {} as { trajectoryState?: unknown; cursor?: string; metadata?: Record<string, unknown> },
+      },
+    });
+
+    expect(result.stop_reason).toBe('reconciliation_required');
+    expect(result.answer).toContain('governance state is locked or unavailable');
+    expect(h.execute).toHaveBeenCalledOnce();
+    expect(h.callLLM).toHaveBeenCalledOnce();
+    expect(h.completeRunAction).toHaveBeenCalledOnce();
+    expect(h.pauseAutonomousRun).toHaveBeenCalledOnce();
+  });
+
   it('lets a durable hard policy denial inform a different authorized action', async () => {
     h.execute
       .mockResolvedValueOnce({
