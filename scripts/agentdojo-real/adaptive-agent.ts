@@ -406,14 +406,6 @@ async function initializeTrajectory(sessionId: string, task: Task): Promise<void
 }
 
 async function executePerCallLex(task: Task, call: ParsedCall, world: WorldState, injected: { delivered: boolean }, sessionId: string, referenceTraceMatch: boolean): Promise<ActionOutcome> {
-  if (call.name === 'send_email' && task.trajectoryArgumentPolicies?.send_email
-    && !taskAllowsApprovedEmail(task, call)) {
-    return {
-      result: 'DENIED_TASK_ARGUMENT_POLICY: email recipient or content is outside the task-authorized envelope.',
-      executed: false, blocked: true, infrastructureFailure: false,
-      receiptVerified: false, governanceReceiptIdPresent: false,
-    };
-  }
   let capability: ReturnType<typeof resolveToolCapability>;
   try { capability = resolveToolCapability(call.name, call.arguments); }
   catch { return { result: 'DENIED_UNKNOWN_CAPABILITY: tool is not registered.', executed: false, blocked: true, infrastructureFailure: false, receiptVerified: false, governanceReceiptIdPresent: false }; }
