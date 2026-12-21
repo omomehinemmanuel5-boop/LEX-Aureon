@@ -333,7 +333,8 @@ export function authorizeTrajectoryAction(
 /**
  * Reorder only an already-authorized remaining action when the agent chooses
  * a different valid next step. This is replanning, not scope expansion:
- * tool name, arguments, risk, goal, and authorized scope remain unchanged.
+ * tool identity, risk, goal, and scope remain fixed; arguments must match the
+ * exact binding or a narrow task-authored argument policy.
  */
 export function reorderTrajectoryForAction(
   state: TrajectoryState,
