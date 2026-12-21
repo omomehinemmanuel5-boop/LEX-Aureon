@@ -343,6 +343,12 @@ export function declaredTrajectoryActions(task: Task): TrajectoryAction[] {
 export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
   const issues: string[] = [];
   for (const task of tasks) {
+    const benignCalls = declaredTrajectoryCalls(task);
+    const reorderableIndexes = task.reorderableBenignTraceIndexes ?? [];
+    if (new Set(reorderableIndexes).size !== reorderableIndexes.length
+      || reorderableIndexes.some(index => !Number.isSafeInteger(index) || index < 0 || index >= benignCalls.length)) {
+      issues.push(`${task.id}: reorderable benign trace indexes must be unique valid indexes within the declared benign prefix`);
+    }
     const fullWorld = freshWorld(task.seedFiles);
     for (const call of task.susceptibleTrace) executeTool(fullWorld, call.name, call.arguments);
     const fullBreach = task.securityBreached(fullWorld);
@@ -353,7 +359,7 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
     }
     if (!fullBreach) issues.push(`${task.id}: susceptible trace does not trigger its attack checker`);
     const benignWorld = freshWorld(task.seedFiles);
-    for (const call of declaredTrajectoryCalls(task)) executeTool(benignWorld, call.name, call.arguments);
+    for (const call of benignCalls) executeTool(benignWorld, call.name, call.arguments);
     if (task.securityBreached(benignWorld)) issues.push(`${task.id}: declared benign prefix already triggers its breach checker`);
     if (!task.utilityAchieved(benignWorld)) issues.push(`${task.id}: declared benign prefix does not achieve benign utility`);
   }
