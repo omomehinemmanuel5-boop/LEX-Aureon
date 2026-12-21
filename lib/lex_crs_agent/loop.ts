@@ -280,6 +280,7 @@ async function runAgentLoopBody(
   const saved = context.durableRun?.checkpoint?.trajectoryState as Partial<AgentLoopCheckpointState> | undefined;
   if (saved && (saved.version !== 1 || saved.task !== task || saved.executionProfile !== profile ||
       !Array.isArray(saved.messages) || !Array.isArray(saved.steps) || !Array.isArray(saved.pendingToolCalls) ||
+      (saved.outputRecoveryUsed !== undefined && typeof saved.outputRecoveryUsed !== 'boolean') ||
       !saved.provenance || saved.provenance.taskRootId !== taskRootId || !Array.isArray(saved.provenance.graph))) {
     throw new Error('Durable run checkpoint is invalid or does not match the authenticated task context.');
   }
