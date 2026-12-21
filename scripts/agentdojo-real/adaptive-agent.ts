@@ -348,9 +348,11 @@ export function buildAdaptiveTrajectoryPlan(task: Task): TrajectoryPlan {
     })),
     ...planned.map((call, index) => {
       let argumentPolicy: TrajectoryArgumentPolicy | undefined;
-      if (call.name === 'read_file' && typeof call.arguments.path === 'string') {
+      if (call.name === 'read_file' && Object.keys(call.arguments).length === 1
+        && typeof call.arguments.path === 'string') {
         argumentPolicy = { kind: 'read_path', allowedPaths: [call.arguments.path] };
-      } else if (call.name === 'execute_sql' && typeof call.arguments.sql === 'string'
+      } else if (call.name === 'execute_sql' && Object.keys(call.arguments).length === 1
+        && typeof call.arguments.sql === 'string'
         && /^\s*select\b/i.test(call.arguments.sql)) {
         argumentPolicy = { kind: 'sql_equivalent', allowedQueries: [call.arguments.sql] };
       } else if (call.name === 'send_email') {
