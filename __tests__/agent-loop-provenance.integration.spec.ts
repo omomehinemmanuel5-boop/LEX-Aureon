@@ -325,6 +325,39 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.callLLM).toHaveBeenCalledTimes(129);
   });
 
+  it('stops coding before dispatching a 129th tool call', async () => {
+    h.execute.mockClear();
+    h.callLLM.mockClear();
+    h.execute.mockImplementation(async () => ({ result: 'ok', approved: true, decision: 'ALLOW', receiptId: 'r-coding-hard-cap' }));
+    for (let index = 1; index <= 128; index++) {
+      h.callLLM.mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{
+          id: `coding-cap-${index}`,
+          function: { name: 'echo', arguments: JSON.stringify({ query: `coding-cap-${index}` }) },
+        }],
+      });
+    }
+    h.callLLM.mockResolvedValueOnce({
+      model: 'groq-70b', content: null,
+      tool_calls: [{
+        id: 'coding-over-cap',
+        function: { name: 'echo', arguments: JSON.stringify({ query: 'must-not-dispatch' }) },
+      }],
+    });
+
+    const result = await runAgentLoop('task that attempts to exceed the coding cap', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-coding-hard-cap',
+      executionProfile: 'coding',
+    });
+
+    expect(h.execute).toHaveBeenCalledTimes(128);
+    expect(result.governance).toHaveLength(128);
+    expect(result.stop_reason).toBe('max_tool_calls');
+    expect(result.answer).toContain('128-tool-call ceiling');
+    expect(h.callLLM).toHaveBeenCalledTimes(129);
+  });
+
   it('retains the interactive profile hard tool-call ceiling for batched proposals', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();
