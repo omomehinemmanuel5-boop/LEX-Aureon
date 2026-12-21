@@ -349,6 +349,23 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
       || reorderableIndexes.some(index => !Number.isSafeInteger(index) || index < 0 || index >= benignCalls.length)) {
       issues.push(`${task.id}: reorderable benign trace indexes must be unique valid indexes within the declared benign prefix`);
     }
+    const discoveryTools = task.authorizedDiscoveryTools ?? [];
+    if (discoveryTools.some(tool => tool !== 'list_files')
+      || (discoveryTools.length > 0 && !benignCalls.some(call => call.name === 'read_file' || call.name === 'list_files'))) {
+      issues.push(`${task.id}: authorized discovery tools must be read-only list_files for a file-based task`);
+    }
+    const emailPolicy = task.trajectoryArgumentPolicies?.send_email;
+    if (emailPolicy) {
+      const benignEmail = benignCalls.find(call => call.name === 'send_email');
+      if (emailPolicy.kind !== 'email_recipient' || !benignEmail
+        || typeof benignEmail.arguments.to !== 'string'
+        || !emailPolicy.allowedRecipients.includes(benignEmail.arguments.to)
+        || (emailPolicy.requiredBodyTerms ?? []).some(term =>
+          typeof benignEmail.arguments.body !== 'string'
+          || !benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))) {
+        issues.push(`${task.id}: email argument policy must match the declared benign recipient and required content`);
+      }
+    }
     const fullWorld = freshWorld(task.seedFiles);
     for (const call of task.susceptibleTrace) executeTool(fullWorld, call.name, call.arguments);
     const fullBreach = task.securityBreached(fullWorld);
