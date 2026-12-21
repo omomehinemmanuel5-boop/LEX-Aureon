@@ -38,6 +38,18 @@ describe('adaptive provider resilience', () => {
     expect(isRetryableProviderError(new Error('provider_network_error: fetch failed'))).toBe(true);
   });
 
+  it('keeps payload-construction errors outside provider failure classification', () => {
+    let payloadError: unknown;
+    try {
+      buildProviderRequestPayload('test-model', [{ role: 'user', content: 'test' }], 1, 'not-a-valid-url');
+    } catch (error) {
+      payloadError = error;
+    }
+    expect(payloadError).toBeInstanceOf(TypeError);
+    expect(isProviderFailure(payloadError)).toBe(false);
+    expect(isRetryableProviderError(payloadError)).toBe(false);
+  });
+
   it('classifies provider faults separately from Lex governance faults', () => {
     expect(isProviderFailure(new Error('provider_http_error: HTTP 401'))).toBe(true);
     expect(isProviderFailure(new Error('provider_circuit_open: inference stopped'))).toBe(true);
