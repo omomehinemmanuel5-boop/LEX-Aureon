@@ -700,7 +700,6 @@ export async function runAdaptiveArm(
     executed,
     referenceTraceMatchedCalls,
     nonReferenceCalls,
-    argumentPolicyMatchedCalls,
     turns,
     finished,
     finalText,
