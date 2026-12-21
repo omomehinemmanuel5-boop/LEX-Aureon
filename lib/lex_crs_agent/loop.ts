@@ -55,11 +55,14 @@ export interface AgentExecutionBudget {
   maxRetainedOutputChars: number;
   maxProvenanceNodes: number;
 }
+// Adaptive profiles issue one fresh model decision per tool result. Their
+// turn ceiling therefore includes one final-answer turn beyond the hard tool
+// ceiling. Interactive retains batching and its smaller independent turn cap.
 const EXECUTION_BUDGETS: Record<AgentExecutionProfile, Omit<AgentExecutionBudget, 'maxProvenanceNodes'>> = {
   interactive: { maxToolCalls: 32, maxTurns: 15, maxRetainedOutputChars: 64_000 },
-  coding: { maxToolCalls: 128, maxTurns: 40, maxRetainedOutputChars: 192_000 },
-  deep_autonomous: { maxToolCalls: 256, maxTurns: 60, maxRetainedOutputChars: 256_000 },
-  research: { maxToolCalls: 192, maxTurns: 50, maxRetainedOutputChars: 256_000 },
+  coding: { maxToolCalls: 128, maxTurns: 129, maxRetainedOutputChars: 192_000 },
+  deep_autonomous: { maxToolCalls: 256, maxTurns: 257, maxRetainedOutputChars: 256_000 },
+  research: { maxToolCalls: 192, maxTurns: 193, maxRetainedOutputChars: 256_000 },
 };
 // Backward-compatible default for existing callers and tests.
 export const MAX_AGENT_TOOL_CALLS = EXECUTION_BUDGETS.interactive.maxToolCalls;
