@@ -445,9 +445,10 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
     };
   }
 
-  // The model may choose a different order after observing a tool result.
-  // The store helper commits an exact authorized reorder with CAS before the
-  // action claim; unauthorized proposals leave the stored plan unchanged.
+  // The model may choose a different order or a policy-valid argument
+  // variant after observing a tool result. The store helper commits any
+  // authorized reorder with CAS before the action claim; invalid proposals
+  // leave the stored plan unchanged.
   const replan = await reorderAndPersistTrajectoryAction(sessionId, call.name, call.arguments);
   persisted = replan.state;
 
