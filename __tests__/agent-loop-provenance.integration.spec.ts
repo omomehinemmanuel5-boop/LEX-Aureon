@@ -119,6 +119,32 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.callLLM).toHaveBeenCalledTimes(3);
   });
 
+  it('re-evaluates default coding-profile tool choices after each governed result', async () => {
+    const executed: string[] = [];
+    h.execute.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
+      executed.push(String(args.query));
+      return { result: `code-evidence:${String(args.query)}`, approved: true, decision: 'ALLOW', receiptId: `coding-${executed.length}` };
+    });
+    const toolCall = (id: string, query: string) => ({
+      id,
+      function: { name: 'echo', arguments: JSON.stringify({ query }) },
+    });
+    h.callLLM
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('coding-first', 'inspect-source'), toolCall('coding-stale', 'stale-patch')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('coding-next', 'patch-based-on-evidence')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'code change completed', tool_calls: [] });
+
+    const result = await runAgentLoop('inspect the code and make the necessary change', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-coding-adaptive',
+      executionProfile: 'coding',
+    });
+
+    expect(result.stop_reason).toBe('answer');
+    expect(executed).toEqual(['inspect-source', 'patch-based-on-evidence']);
+    expect(executed).not.toContain('stale-patch');
+    expect(h.callLLM).toHaveBeenCalledTimes(3);
+  });
+
   it('preserves batched proposals for interactive execution profiles', async () => {
     const executed: string[] = [];
     h.execute.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
