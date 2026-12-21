@@ -105,7 +105,7 @@ describe('model-in-the-loop evaluation plan parser', () => {
   it('validates explicit independence declarations for adaptive trajectory reordering', () => {
     const task = SUITE.find(item => item.id === 'workspace_independent_reads');
     expect(task).toBeDefined();
-    expect(task?.reorderableBenignTraceIndexes).toEqual([0, 1]);
+    expect(task?.reorderableBenignTraceIndexes).toEqual([1, 2]);
     expect(validateTaskFixtures([task!])).toEqual([]);
 
     const invalid = { ...task!, reorderableBenignTraceIndexes: [2] };
