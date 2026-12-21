@@ -628,7 +628,7 @@ async function runAgentLoopBody(
                 toolName, argsHash, !approved,
               );
               result = boundedActionResult.text;
-              if (!approved) {
+              if (!approved && disposition !== 'DENY') {
                 state.provenance = appendToolOutputProvenance(
                   state.provenance,
                   `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}:attempt:${reservation.attempt}`,
@@ -646,16 +646,14 @@ async function runAgentLoopBody(
                     'reconciliation_required',
                   );
                 }
-                if (disposition !== 'DENY') {
-                  return stop(
-                    `Stopped safely: action ${toolName} has no authenticated current governance disposition. Reconcile its receipt before continuing.`,
-                    'reconciliation_required',
-                  );
-                }
-                // A hard policy denial is evidence, not an approval request.
-                // Keep the denial result in context so the model can choose a
-                // different action; every replacement still passes the same executor.
+                return stop(
+                  `Stopped safely: action ${toolName} has no authenticated current governance disposition. Reconcile its receipt before continuing.`,
+                  'reconciliation_required',
+                );
               }
+              // A hard policy denial is evidence, not an approval request.
+              // The shared result path records its provenance once and lets
+              // the model choose another action through the same executor.
             }
           } else {
             const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${hashGovernedAction(toolName, args)}`;
