@@ -191,7 +191,7 @@ export function buildProviderRequestPayload(model: string, messages: ChatMessage
   return payload;
 }
 
-async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ message: Record<string, unknown>; usage?: unknown; model: string }> {
+export async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ message: Record<string, unknown>; usage?: unknown; model: string }> {
   const base = (process.env.LEX_EVAL_BASE_URL ?? '').replace(/\/$/, '');
   const key = process.env.LEX_EVAL_API_KEY;
   const model = process.env.LEX_EVAL_MODEL;
@@ -238,8 +238,12 @@ async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ mes
       await new Promise(resolveDelay => setTimeout(resolveDelay, 500 * (attempt + 1)));
     }
   }
-  consecutiveProviderFailures++;
-  if (consecutiveProviderFailures >= config.circuitFailureThreshold) providerCircuitOpen = true;
+  // Harness/configuration and governance failures must never poison the provider breaker.
+  // Count only failures that were explicitly identified at the provider boundary.
+  if (isProviderFailure(lastError)) {
+    consecutiveProviderFailures++;
+    if (consecutiveProviderFailures >= config.circuitFailureThreshold) providerCircuitOpen = true;
+  }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
