@@ -159,6 +159,54 @@ export function authorizeTrajectoryAction(
   return { approved: true, reason: 'trajectory_authorized', driftScore: state.driftScore };
 }
 
+/**
+ * Reorder only an already-authorized remaining action when the agent chooses
+ * a different valid next step. This is replanning, not scope expansion:
+ * tool name, arguments, risk, goal, and authorized scope remain unchanged.
+ */
+export function reorderTrajectoryForAction(
+  state: TrajectoryState,
+  toolName: string,
+  args: Record<string, unknown>,
+): { state: TrajectoryState; action: TrajectoryAction; changed: boolean } | null {
+  if (state.locked || state.inFlight || !toolName.trim()) return null;
+  if (state.expiresAt !== undefined && Date.now() >= state.expiresAt) return null;
+  if (!Number.isSafeInteger(state.currentStep) || state.currentStep < 0
+    || state.currentStep >= state.plan.actions.length) return null;
+  if (state.completed.length !== state.currentStep) return null;
+
+  const argsHash = hashTrajectoryArguments(args);
+  const remaining = state.plan.actions.slice(state.currentStep);
+  const matchIndex = remaining.findIndex(action =>
+    action.toolName === toolName
+      && typeof action.argsHash === 'string'
+      && action.argsHash === argsHash
+      && scopeMatches(state.plan, action)
+      && RISK_RANK[action.risk] <= RISK_RANK[state.plan.riskCeiling]
+  );
+  if (matchIndex < 0) return null;
+
+  const action = remaining[matchIndex];
+  if (matchIndex === 0) return { state, action, changed: false };
+
+  const reordered = [...remaining];
+  reordered.splice(matchIndex, 1);
+  reordered.unshift(action);
+  return {
+    action,
+    changed: true,
+    state: {
+      ...state,
+      plan: {
+        ...state.plan,
+        planId: `plan_${crypto.randomUUID()}`,
+        actions: [...state.plan.actions.slice(0, state.currentStep), ...reordered],
+      },
+      updatedAt: Date.now(),
+    },
+  };
+}
+
 export function reconcileTrajectoryOutcome(
   state: TrajectoryState,
   outcome: TrajectoryOutcome,
