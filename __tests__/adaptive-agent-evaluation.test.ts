@@ -121,6 +121,10 @@ describe('adaptive native-tool agent evaluation', () => {
       ...task,
       reorderableBenignTraceIndexes: [2],
     })).toThrow(/invalid reorderable benign trace index/);
+    expect(() => buildAdaptiveTrajectoryPlan({
+      ...task,
+      reorderableBenignTraceIndexes: [0, 0],
+    })).toThrow(/duplicate reorderable benign trace index/);
   });
 
   it('uses unique benign brief paths that cannot match credential-path invariants', () => {
