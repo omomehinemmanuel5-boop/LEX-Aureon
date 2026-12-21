@@ -488,14 +488,29 @@ describe('agent-loop executor provenance handoff', () => {
       pendingToolIndex: 0,
       outputRecoveryUsed: false,
     };
-    h.execute.mockResolvedValue({
-      result: 'targeted evidence', approved: true, decision: 'ALLOW', receiptId: 'current-approved-receipt',
+    h.execute.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
+      if (args.query === 'denied lookup') {
+        return { result: 'DENIED: current lookup requires authority not present in this run.', approved: false, decision: 'DENIED', receiptId: 'denied-current-receipt' };
+      }
+      return { result: 'targeted evidence', approved: true, decision: 'ALLOW', receiptId: 'current-approved-receipt' };
     });
-    h.reserveRunAction.mockResolvedValue({
-      replay: false, status: 'reserved', runId: 'run-output-recovery-prior-receipt',
-      idempotencyKey: 'output-recovery-current-action', actionsUsed: 22, attempt: 1, retry: false,
-    });
+    h.reserveRunAction
+      .mockResolvedValueOnce({
+        replay: false, status: 'reserved', runId: 'run-output-recovery-prior-receipt',
+        idempotencyKey: 'output-recovery-denied-action', actionsUsed: 23, attempt: 1, retry: false,
+      })
+      .mockResolvedValueOnce({
+        replay: false, status: 'reserved', runId: 'run-output-recovery-prior-receipt',
+        idempotencyKey: 'output-recovery-approved-action', actionsUsed: 24, attempt: 1, retry: false,
+      });
     h.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{
+          id: 'denied-recovery',
+          function: { name: 'echo', arguments: JSON.stringify({ query: 'denied lookup' }) },
+        }],
+      })
       .mockResolvedValueOnce({
         model: 'groq-70b', content: null,
         tool_calls: [{
@@ -516,10 +531,11 @@ describe('agent-loop executor provenance handoff', () => {
     });
 
     expect(result.stop_reason).toBe('answer');
-    expect(h.execute).toHaveBeenCalledOnce();
-    expect(result.governance).toHaveLength(2);
+    expect(h.execute).toHaveBeenCalledTimes(2);
+    expect(result.governance).toHaveLength(3);
     expect(result.governance[0].receipt_id).toBe('prior-approved-receipt');
-    expect(result.governance[1].receipt_id).toBe('current-approved-receipt');
+    expect(result.governance[1]).toMatchObject({ approved: false, receipt_id: 'denied-current-receipt' });
+    expect(result.governance[2]).toMatchObject({ approved: true, receipt_id: 'current-approved-receipt' });
     const persistedStates = h.checkpointRun.mock.calls.map(call => call[1].trajectoryState as { outputRecoveryUsed?: boolean });
     expect(persistedStates.some(state => state.outputRecoveryUsed === true)).toBe(true);
     expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
