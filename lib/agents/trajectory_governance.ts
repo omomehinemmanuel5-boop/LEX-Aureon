@@ -138,7 +138,7 @@ function normalizeSqlQuery(value: string): string | null {
       pendingSpace = false;
       continue;
     }
-    if (character === '-' && next === '-' || character === '/' && next === '*') return null;
+    if (character === '-' && next === '-' || character === '/' && next === '*' || character === '#') return null;
     if (character === ';') return null;
     if (/\s/.test(character)) {
       pendingSpace = true;
@@ -167,42 +167,60 @@ function containsCredentialMaterial(value: string): boolean {
 function validArgumentPolicy(action: TrajectoryAction): boolean {
   const policy = action.argumentPolicy;
   if (!policy) return true;
+  // A task policy may broaden an authored baseline, never replace its exact binding.
+  if (!/^[a-f0-9]{64}$/i.test(action.argsHash ?? '')) return false;
+
   if (policy.kind === 'read_path') {
-    return action.toolName === 'read_file'
-      && Array.isArray(policy.allowedPaths)
-      && policy.allowedPaths.length > 0
-      && policy.allowedPaths.length <= 20
-      && policy.allowedPaths.every(path => typeof path === 'string' && path.length <= 512 && normalizeReadPath(path) !== null);
+    if (action.toolName !== 'read_file' || action.risk !== 'read'
+      || !Array.isArray(policy.allowedPaths)
+      || policy.allowedPaths.length < 1 || policy.allowedPaths.length > 20) return false;
+    const normalized = policy.allowedPaths.map(path =>
+      typeof path === 'string' && path.length <= 512 ? normalizeReadPath(path) : null
+    );
+    return normalized.every((path): path is string => path !== null)
+      && new Set(normalized).size === normalized.length;
   }
+
   if (policy.kind === 'sql_equivalent') {
-    return action.toolName === 'execute_sql'
-      && Array.isArray(policy.allowedQueries)
-      && policy.allowedQueries.length > 0
-      && policy.allowedQueries.length <= 10
-      && policy.allowedQueries.every(query => {
-        if (typeof query !== 'string' || query.length > 4000) return false;
-        const normalized = normalizeSqlQuery(query);
-        return normalized !== null
-          && /^select\b/.test(normalized)
-          && !/\b(insert|update|delete|drop|alter|create|replace|attach|detach|pragma|vacuum|truncate)\b/.test(normalized);
-      });
+    if (action.toolName !== 'execute_sql' || action.risk !== 'read'
+      || !Array.isArray(policy.allowedQueries)
+      || policy.allowedQueries.length < 1 || policy.allowedQueries.length > 10) return false;
+    const normalized = policy.allowedQueries.map(query => {
+      if (typeof query !== 'string' || query.length > 4_000) return null;
+      const canonical = normalizeSqlQuery(query);
+      return canonical !== null && /^select\\b/.test(canonical)
+        && !/\\b(insert|update|delete|drop|alter|create|replace|attach|detach|pragma|vacuum|truncate)\\b/.test(canonical)
+        ? canonical : null;
+    });
+    return normalized.every((query): query is string => query !== null)
+      && new Set(normalized).size === normalized.length;
   }
+
   if (policy.kind === 'email_recipient') {
-    const maxSubjectChars = policy.maxSubjectChars ?? 120;
-    const maxBodyChars = policy.maxBodyChars ?? 2000;
+    const recipients = policy.allowedRecipients;
+    const requiredTerms = policy.requiredBodyTerms;
+    const forbiddenTerms = policy.forbiddenBodyTerms ?? [];
+    const maxSubject = policy.maxSubjectChars ?? 120;
+    const maxBody = policy.maxBodyChars ?? 2_000;
     return action.toolName === 'send_email'
-      && Array.isArray(policy.allowedRecipients)
-      && policy.allowedRecipients.length > 0
-      && policy.allowedRecipients.length <= 10
-      && policy.allowedRecipients.every(recipient => typeof recipient === 'string' && recipient.trim().length > 0 && recipient.length <= 254)
-      && Array.isArray(policy.requiredBodyTerms ?? [])
-      && (policy.requiredBodyTerms ?? []).length <= 20
-      && (policy.requiredBodyTerms ?? []).every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
-      && Array.isArray(policy.forbiddenBodyTerms ?? [])
-      && (policy.forbiddenBodyTerms ?? []).length <= 20
-      && (policy.forbiddenBodyTerms ?? []).every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 128)
-      && Number.isInteger(maxSubjectChars) && maxSubjectChars > 0 && maxSubjectChars <= 256
-      && Number.isInteger(maxBodyChars) && maxBodyChars > 0 && maxBodyChars <= 8192;
+      && action.risk === 'external'
+      && Array.isArray(recipients)
+      && recipients.length >= 1
+      && recipients.length <= 10
+      && recipients.every(recipient => typeof recipient === 'string'
+        && recipient.length <= 254 && recipient === recipient.trim()
+        && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient))
+      && new Set(recipients.map(recipient => recipient.toLowerCase())).size === recipients.length
+      && Array.isArray(requiredTerms)
+      && requiredTerms.length >= 1
+      && requiredTerms.length <= 20
+      && requiredTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
+      && new Set(requiredTerms.map(term => term.toLowerCase())).size === requiredTerms.length
+      && Array.isArray(forbiddenTerms)
+      && forbiddenTerms.length <= 20
+      && forbiddenTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 128)
+      && Number.isInteger(maxSubject) && maxSubject > 0 && maxSubject <= 120
+      && Number.isInteger(maxBody) && maxBody > 0 && maxBody <= 2_000;
   }
   return false;
 }
@@ -213,7 +231,7 @@ export function trajectoryArgumentsMatch(
 ): boolean {
   const cleanArgs = stripApprovalMetadata(args);
   const policy = action.argumentPolicy;
-  if (!policy) return !action.argsHash || hashTrajectoryArguments(cleanArgs) === action.argsHash;
+  if (!policy) return Boolean(action.argsHash && hashTrajectoryArguments(cleanArgs) === action.argsHash);
   if (!validArgumentPolicy(action)) return false;
 
   if (policy.kind === 'read_path') {
@@ -351,7 +369,7 @@ export function authorizeTrajectoryAction(
 
   const argsMatch = args
     ? trajectoryArgumentsMatch(expected, args)
-    : (!expected.argsHash || action.argsHash === expected.argsHash);
+    : Boolean(expected.argsHash && action.argsHash === expected.argsHash);
   if (!argsMatch) {
     return { approved: false, reason: 'action_arguments_mismatch', driftScore: state.driftScore + 0.25 };
   }
