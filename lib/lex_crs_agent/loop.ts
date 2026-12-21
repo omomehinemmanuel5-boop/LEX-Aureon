@@ -46,7 +46,7 @@ function governanceDisposition(record: GovernanceRecord | undefined): Governance
     return (record.disposition === 'ALLOW') === record.approved ? record.disposition : null;
   }
   if (record.approved) {
-    return /NEEDS_HUMAN|DENIED|BLOCKED|QUARANTINED|DEFER|LOCKED|EXECUTION_CANCELLED_BEFORE_START/.test(record.decision)
+    return /NEEDS_HUMAN|DENY|BLOCKED|QUARANTINED|DEFER|LOCKED|EXECUTION_CANCELLED_BEFORE_START/.test(record.decision)
       ? null
       : 'ALLOW';
   }
@@ -54,7 +54,7 @@ function governanceDisposition(record: GovernanceRecord | undefined): Governance
   // Legacy checkpoints lack the normalized disposition. Treat ambiguous
   // blocked/locked decisions conservatively; new receipts carry the exact value.
   if (/DENIED_LOCKED|DENIED_BLOCKED|EXECUTION_CANCELLED_BEFORE_START|QUARANTINED|DEFER/.test(record.decision)) return 'DEFER';
-  if (/DENIED/.test(record.decision)) return 'DENY';
+  if (/DENY/.test(record.decision)) return 'DENY';
   return null;
 }
 
