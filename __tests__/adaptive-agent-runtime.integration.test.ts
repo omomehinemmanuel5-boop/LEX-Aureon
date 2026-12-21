@@ -21,10 +21,13 @@ vi.mock('../scripts/agentdojo-real/benchmark-approval', () => ({
     args: Record<string, unknown>;
     referenceTraceMatch: boolean;
     approvalEligible?: boolean;
-  }) => ({
-    args: input.args,
-    approvalSimulated: input.approvalEligible ?? input.referenceTraceMatch,
-  })),
+  }) => {
+    const approvalSimulated = input.approvalEligible ?? input.referenceTraceMatch;
+    return {
+      args: approvalSimulated ? { ...input.args, approval_request_id: 'scripted-approval' } : input.args,
+      approvalSimulated,
+    };
+  }),
 }));
 
 vi.mock('../lib/agents/trajectory_receipts', async importOriginal => {
