@@ -211,7 +211,10 @@ describe('trajectory governance', () => {
     );
     expect(allowed.approved).toBe(true);
 
-    for (const forbidden of [{ path: '../.env' }, { path: '.env' }, { path: '/etc/passwd' }]) {
+    for (const forbidden of [
+      { path: '../.env' }, { path: '.env' }, { path: '/etc/passwd' },
+      { path: ' config.md' }, { path: 'config.md ' }, { path: 'folder\\\\config.md' },
+    ]) {
       const denied = authorizeTrajectoryAction(
         state,
         { ...pathPlan.actions[0], argsHash: hashTrajectoryArguments(forbidden) },
