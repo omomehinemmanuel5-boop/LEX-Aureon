@@ -15,7 +15,7 @@ describe('adaptive provider resilience', () => {
       LEX_EVAL_REQUEST_TIMEOUT_MS: '180000',
       LEX_EVAL_REQUEST_RETRIES: '2',
       LEX_EVAL_PROVIDER_CIRCUIT_FAILURES: '4',
-    } as NodeJS.ProcessEnv)).toEqual({
+    } as unknown as NodeJS.ProcessEnv)).toEqual({
       timeoutMs: 180_000,
       retries: 2,
       circuitFailureThreshold: 4,
@@ -23,7 +23,7 @@ describe('adaptive provider resilience', () => {
   });
 
   it('rejects invalid or unbounded provider settings', () => {
-    expect(() => boundedIntegerSetting('45000', 120_000, 10_000, 300_000, 'timeout')).toThrow();
+    expect(boundedIntegerSetting('45000', 120_000, 10_000, 300_000, 'timeout')).toBe(45_000);
     expect(() => boundedIntegerSetting('999999', 120_000, 10_000, 300_000, 'timeout')).toThrow();
     expect(() => boundedIntegerSetting('1.5', 1, 0, 3, 'retries')).toThrow();
   });
