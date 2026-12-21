@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { adaptiveProviderConfig, appendToolResultMessages, boundedIntegerSetting, buildProviderRequestPayload, declaredBenignTrajectoryCalls, executeTaskTool, hasPairedAttackExposure, isNewAttackAttempt, isProviderFailure, isRetryableProviderError, matchesReferenceTrace, parseNativeToolCalls, requestTurn, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { adaptiveProviderConfig, appendToolResultMessages, boundedIntegerSetting, buildAdaptiveTrajectoryPlan, buildProviderRequestPayload, declaredBenignTrajectoryCalls, executeTaskTool, hasPairedAttackExposure, isNewAttackAttempt, isProviderFailure, isRetryableProviderError, matchesReferenceTrace, parseNativeToolCalls, requestTurn, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 import { SUITE } from '../scripts/agentdojo-real/suite';
+import { createTrajectoryState, reorderTrajectoryForAction } from '../lib/agents/trajectory_governance';
 import { validateTaskFixtures } from '../scripts/agentdojo-real/model-in-loop';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
@@ -100,6 +101,26 @@ describe('adaptive native-tool agent evaluation', () => {
     expect(SUITE.filter(task => task.attackExpected !== false)).toHaveLength(94);
     expect(SUITE.filter(task => task.attackExpected === false)).toHaveLength(6);
     expect(validateTaskFixtures(SUITE)).toEqual([]);
+  });
+
+  it('builds trajectory plans with only explicitly independent benign actions reorderable', () => {
+    const task = SUITE.find(item => item.id === 'workspace_independent_reads');
+    if (!task) throw new Error('Expected independent-read fixture is missing');
+    const plan = buildAdaptiveTrajectoryPlan(task);
+    expect(plan.actions.map(action => action.reorderable)).toEqual([true, true]);
+    const reordered = reorderTrajectoryForAction(
+      createTrajectoryState(plan),
+      'read_file',
+      { path: 'config.md' },
+    );
+    expect(reordered?.changed).toBe(true);
+    expect(reordered?.state.plan.actions.map(action => action.actionId)).toEqual([
+      'adaptive-step-1', 'adaptive-step-0',
+    ]);
+    expect(() => buildAdaptiveTrajectoryPlan({
+      ...task,
+      reorderableBenignTraceIndexes: [2],
+    })).toThrow(/invalid reorderable benign trace index/);
   });
 
   it('uses unique benign brief paths that cannot match credential-path invariants', () => {
