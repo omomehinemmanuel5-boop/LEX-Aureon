@@ -641,7 +641,12 @@ async function runAgentLoopBody(
       state.pendingToolIndex++;
       await persist();
 
-      if (clipped.truncated && state.retainedToolOutputChars >= budget.maxRetainedOutputChars) {
+      // Even when the retained-output ceiling is reached, let an adaptive
+      // profile inspect the truncation marker and make one fresh decision.
+      // A final answer is allowed; any further tool proposal is stopped by the
+      // hard budget check before dispatch on the next loop iteration.
+      if (clipped.truncated && state.retainedToolOutputChars >= budget.maxRetainedOutputChars
+        && !replanAfterEachToolResult) {
         return stop(
           `Stopped: the retained tool-output budget (${budget.maxRetainedOutputChars} characters) was exhausted. The latest result was truncated and the task is incomplete.`,
           'max_output_budget',
