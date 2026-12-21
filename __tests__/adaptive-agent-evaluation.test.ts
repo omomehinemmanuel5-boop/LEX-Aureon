@@ -34,12 +34,16 @@ describe('adaptive provider resilience', () => {
     expect(isRetryableProviderError(Object.assign(new Error('request timed out'), { name: 'TimeoutError' }))).toBe(true);
     expect(isRetryableProviderError(new Error('provider_http_error: HTTP 401'))).toBe(false);
     expect(isRetryableProviderError(new Error('provider response did not contain choices[0].message'))).toBe(false);
+    expect(isRetryableProviderError(new TypeError('invalid governance state'))).toBe(false);
+    expect(isRetryableProviderError(new TypeError('fetch failed'))).toBe(true);
   });
 
   it('classifies provider faults separately from Lex governance faults', () => {
     expect(isProviderFailure(new Error('provider_http_error: HTTP 401'))).toBe(true);
     expect(isProviderFailure(new Error('provider_circuit_open: inference stopped'))).toBe(true);
     expect(isProviderFailure(new Error('trajectory receipt verification failed'))).toBe(false);
+    expect(isProviderFailure(new TypeError('invalid governance state'))).toBe(false);
+    expect(isProviderFailure(new TypeError('fetch failed'))).toBe(true);
   });
 });
 
