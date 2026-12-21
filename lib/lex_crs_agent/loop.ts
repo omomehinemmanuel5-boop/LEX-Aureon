@@ -261,6 +261,9 @@ async function runAgentLoopBody(
   const taskRootId = `agent-task:${context.runId}`;
   const profile = context.executionProfile ?? 'interactive';
   const budget = getAgentExecutionBudget(profile);
+  // Autonomous and research agents re-evaluate after every governed tool result.
+  // Interactive/coding profiles retain batched tool-call behavior for latency.
+  const replanAfterEachToolResult = profile === 'deep_autonomous' || profile === 'research';
   const initialProvenance: ActionProvenanceContext = {
     taskRootId,
     principalTask: task,
@@ -407,12 +410,18 @@ async function runAgentLoopBody(
         onStep?.(step);
         return { answer, steps: state.steps, model: state.model, turns: state.turns, stop_reason: 'answer' };
       }
+      const selectedToolCalls = replanAfterEachToolResult
+        ? response.tool_calls.slice(0, 1)
+        : response.tool_calls;
       state.messages.push({
         role: 'assistant',
         content: response.content ?? '',
-        tool_calls: response.tool_calls,
+        tool_calls: selectedToolCalls,
       });
-      state.pendingToolCalls = response.tool_calls;
+      // In adaptive profiles, deliberately defer the model's other proposed
+      // calls. They were generated before observing this action's result and
+      // must not be treated as still-current decisions.
+      state.pendingToolCalls = selectedToolCalls;
       state.pendingToolIndex = 0;
       await persist();
     }
