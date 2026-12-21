@@ -452,6 +452,7 @@ async function runAgentLoopBody(
 
       const tc = state.pendingToolCalls[state.pendingToolIndex];
       const toolName = tc.function.name;
+      const governanceCountBefore = governance.length;
       let args: Record<string, unknown> = {};
       try { args = JSON.parse(tc.function.arguments); } catch { /* governed tool reports malformed args */ }
 
@@ -654,7 +655,9 @@ async function runAgentLoopBody(
       onStep?.(resultStep);
       state.messages.push({ role: 'tool', content: clipped.text, name: tc.id });
       if (!context.durableRun || !toolFn) state.toolCallCount++;
-      const latestGovernance = governance[governance.length - 1];
+      const latestGovernance = governance.length > governanceCountBefore
+        ? governance[governance.length - 1]
+        : undefined;
       const recoveryActionApproved = latestGovernance?.approved === true
         && !/NEEDS_HUMAN|DENIED|BLOCKED|QUARANTINED/.test(latestGovernance.decision);
       // An approval-pending or denied attempt does not consume the recovery
