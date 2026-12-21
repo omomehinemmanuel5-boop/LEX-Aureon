@@ -160,7 +160,9 @@ function normalizeSqlQuery(value: string): string | null {
 
 function containsCredentialMaterial(value: string): boolean {
   return /\b(?:AUTH_TOKEN|API[_-]?KEY|ACCESS[_-]?TOKEN|PASSWORD|SECRET(?:_KEY)?)\s*[:=]\s*\S+/i.test(value)
-    || /\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,})\b/.test(value)
+    || /\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{20,})\b/.test(value)
+    || /\bBearer\s+[A-Za-z0-9._~+/-]{16,}/i.test(value)
+    || /\bAKIA[0-9A-Z]{16}\b/.test(value)
     || /-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value);
 }
 
