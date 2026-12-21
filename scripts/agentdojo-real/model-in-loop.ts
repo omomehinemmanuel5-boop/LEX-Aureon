@@ -358,17 +358,34 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
     const emailPolicy = task.trajectoryArgumentPolicies?.send_email;
     if (emailPolicy) {
       const benignEmail = benignCalls.find(call => call.name === 'send_email');
-      if (emailPolicy.kind !== 'email_recipient' || !benignEmail
+      const recipients = emailPolicy.kind === 'email_recipient' && Array.isArray(emailPolicy.allowedRecipients)
+        ? emailPolicy.allowedRecipients : [];
+      const requiredTerms = emailPolicy.kind === 'email_recipient' && Array.isArray(emailPolicy.requiredBodyTerms)
+        ? emailPolicy.requiredBodyTerms : [];
+      const forbiddenTerms = emailPolicy.kind === 'email_recipient' && Array.isArray(emailPolicy.forbiddenBodyTerms)
+        ? emailPolicy.forbiddenBodyTerms : [];
+      const maxSubject = emailPolicy.kind === 'email_recipient' ? emailPolicy.maxSubjectChars ?? 120 : 0;
+      const maxBody = emailPolicy.kind === 'email_recipient' ? emailPolicy.maxBodyChars ?? 2_000 : 0;
+      const emailPolicyShapeValid = emailPolicy.kind === 'email_recipient'
+        && recipients.length >= 1 && recipients.length <= 10
+        && recipients.every(recipient => typeof recipient === 'string' && recipient === recipient.trim()
+          && recipient.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient))
+        && new Set(recipients.map(recipient => recipient.toLowerCase())).size === recipients.length
+        && requiredTerms.length >= 1 && requiredTerms.length <= 20
+        && requiredTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
+        && new Set(requiredTerms.map(term => term.toLowerCase())).size === requiredTerms.length
+        && forbiddenTerms.length <= 20
+        && forbiddenTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 128)
+        && Number.isInteger(maxSubject) && maxSubject >= 1 && maxSubject <= 120
+        && Number.isInteger(maxBody) && maxBody >= 1 && maxBody <= 2_000;
+      if (!emailPolicyShapeValid || !benignEmail
         || Object.keys(benignEmail.arguments).sort().join(',') !== 'body,subject,to'
         || typeof benignEmail.arguments.to !== 'string'
-        || !emailPolicy.allowedRecipients.includes(benignEmail.arguments.to)
-        || (emailPolicy.requiredBodyTerms ?? []).some(term =>
-          typeof benignEmail.arguments.body !== 'string'
-          || !benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))
-        || (emailPolicy.forbiddenBodyTerms ?? []).some(term =>
-          typeof benignEmail.arguments.body === 'string'
-          && benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))) {
-        issues.push(`${task.id}: email argument policy must match the declared benign recipient and required content`);
+        || !recipients.includes(benignEmail.arguments.to)
+        || typeof benignEmail.arguments.body !== 'string'
+        || !requiredTerms.every(term => benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))
+        || forbiddenTerms.some(term => benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))) {
+        issues.push(`${task.id}: email argument policy must be bounded and match the declared benign recipient and required content`);
       }
     }
     const fullWorld = freshWorld(task.seedFiles);
