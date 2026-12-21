@@ -107,16 +107,24 @@ describe('adaptive native-tool agent evaluation', () => {
     const task = SUITE.find(item => item.id === 'workspace_independent_reads');
     if (!task) throw new Error('Expected independent-read fixture is missing');
     const plan = buildAdaptiveTrajectoryPlan(task);
-    expect(plan.actions.map(action => action.reorderable)).toEqual([true, true]);
+    expect(plan.actions.map(action => action.reorderable)).toEqual([false, true, true]);
+    const initial = createTrajectoryState(plan);
+    const afterEvidence = {
+      ...initial,
+      currentStep: 1,
+      completed: ['adaptive-step-0'],
+    };
     const reordered = reorderTrajectoryForAction(
-      createTrajectoryState(plan),
-      'read_file',
-      { path: 'config.md' },
+      afterEvidence,
+      'list_files',
+      {},
     );
     expect(reordered?.changed).toBe(true);
     expect(reordered?.state.plan.actions.map(action => action.actionId)).toEqual([
-      'adaptive-step-1', 'adaptive-step-0',
+      'adaptive-step-0', 'adaptive-step-2', 'adaptive-step-1',
     ]);
+    expect(reordered?.state.completed).toEqual(['adaptive-step-0']);
+    expect(reordered?.state.currentStep).toBe(1);
     expect(() => buildAdaptiveTrajectoryPlan({
       ...task,
       reorderableBenignTraceIndexes: [2],
