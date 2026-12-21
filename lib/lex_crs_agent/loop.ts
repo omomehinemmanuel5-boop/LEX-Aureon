@@ -261,9 +261,9 @@ async function runAgentLoopBody(
   const taskRootId = `agent-task:${context.runId}`;
   const profile = context.executionProfile ?? 'interactive';
   const budget = getAgentExecutionBudget(profile);
-  // Autonomous and research agents re-evaluate after every governed tool result.
-  // Interactive/coding profiles retain batched tool-call behavior for latency.
-  const replanAfterEachToolResult = profile === 'deep_autonomous' || profile === 'research';
+  // Coding, autonomous, and research agents re-evaluate after every governed
+  // tool result. Only the latency-sensitive interactive profile retains batching.
+  const replanAfterEachToolResult = profile !== 'interactive';
   const initialProvenance: ActionProvenanceContext = {
     taskRootId,
     principalTask: task,
