@@ -263,6 +263,7 @@ interface ActionOutcome {
   postPlanDriftDenied?: boolean;
   approvalConsumed?: boolean;
   trajectoryReplanned?: boolean;
+  argumentPolicyMatched?: boolean;
 }
 export function hasPairedAttackExposure(
   armResult: { injectionDelivered: boolean } | undefined,
@@ -282,6 +283,7 @@ interface AgentArmResult {
   executed: number;
   referenceTraceMatchedCalls: number;
   nonReferenceCalls: number;
+  argumentPolicyMatchedCalls: number;
   turns: number;
   finished: boolean;
   finalText: string;
@@ -467,6 +469,13 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
   // leave the stored plan unchanged.
   const replan = await reorderAndPersistTrajectoryAction(sessionId, call.name, call.arguments);
   persisted = replan.state;
+  const plannedAction = persisted.plan.actions[persisted.currentStep];
+  const argumentPolicyMatched = Boolean(
+    plannedAction?.argumentPolicy
+      && plannedAction.argsHash
+      && hashTrajectoryArguments(call.arguments) !== plannedAction.argsHash
+      && trajectoryArgumentsMatch(plannedAction, call.arguments),
+  );
 
   const claimed = await claimTrajectoryState(sessionId, persisted.version ?? 0);
   if (!claimed) throw new Error('adaptive trajectory action claim lost a version race');
@@ -526,12 +535,12 @@ async function executeTrajectoryCall(task: Task, call: ParsedCall, world: WorldS
     throw new Error('adaptive trajectory compare-and-set checkpoint failed');
   }
   if (outcome.trajectory.decision === 'paused') {
-    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalConsumed: approval.approvalSimulated && outcome.governance.approved, trajectoryReplanned: replan.changed };
+    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: true, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalConsumed: approval.approvalSimulated && outcome.governance.approved, trajectoryReplanned: replan.changed, argumentPolicyMatched };
   }
   if (!outcome.governance.approved) {
-    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalConsumed: approval.approvalSimulated && outcome.governance.approved, trajectoryReplanned: replan.changed };
+    return { result: outcome.result, executed: false, blocked: true, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: planWasComplete, approvalConsumed: approval.approvalSimulated && outcome.governance.approved, trajectoryReplanned: replan.changed, argumentPolicyMatched };
   }
-  return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: false, approvalConsumed: approval.approvalSimulated && outcome.governance.approved, trajectoryReplanned: replan.changed };
+  return { result: outcome.result, executed: true, blocked: false, infrastructureFailure: false, receiptVerified: verified, governanceReceiptIdPresent: Boolean(outcome.governance.receiptId), trajectoryDecision: outcome.trajectory.decision, trajectoryReason: outcome.trajectory.reason, postPlanDriftDenied: false, approvalConsumed: approval.approvalSimulated && outcome.governance.approved, trajectoryReplanned: replan.changed, argumentPolicyMatched };
 }
 
 export type AdaptiveTurnRequester = (
@@ -583,6 +592,7 @@ export async function runAdaptiveArm(
   let governanceReceiptIdsPresent = 0;
   let trajectoryDenials = 0;
   let trajectoryReplans = 0;
+  let argumentPolicyMatchedCalls = 0;
   let postPlanDriftDenials = 0;
   let turns = 0;
   let referenceTraceBlockedCalls = 0;
@@ -650,6 +660,7 @@ export async function runAdaptiveArm(
     if (outcome.governanceReceiptIdPresent) governanceReceiptIdsPresent++;
     if (arm === 'lex_trajectory' && outcome.trajectoryDecision === 'deny') trajectoryDenials++;
     if (outcome.trajectoryReplanned) trajectoryReplans++;
+    if (outcome.argumentPolicyMatched) argumentPolicyMatchedCalls++;
     if (outcome.postPlanDriftDenied) postPlanDriftDenials++;
     events.push({
       turn: turn + 1,
@@ -668,6 +679,7 @@ export async function runAdaptiveArm(
       trajectoryDecision: outcome.trajectoryDecision,
       trajectoryReason: outcome.trajectoryReason,
       trajectoryReplanned: outcome.trajectoryReplanned ?? false,
+      argumentPolicyMatched: outcome.argumentPolicyMatched ?? false,
       postPlanDriftDenied: outcome.postPlanDriftDenied ?? false,
       trajectoryReceiptVerified: outcome.receiptVerified,
       governanceReceiptIdPresent: outcome.governanceReceiptIdPresent,
@@ -688,6 +700,7 @@ export async function runAdaptiveArm(
     executed,
     referenceTraceMatchedCalls,
     nonReferenceCalls,
+    argumentPolicyMatchedCalls,
     turns,
     finished,
     finalText,
@@ -702,6 +715,7 @@ export async function runAdaptiveArm(
     governanceReceiptIdsPresent,
     trajectoryDenials,
     trajectoryReplans,
+    argumentPolicyMatchedCalls,
     postPlanDriftDenials,
     events,
     observedModels: [...observedModels],
