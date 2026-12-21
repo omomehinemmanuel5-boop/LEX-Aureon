@@ -1,11 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import { adaptiveProviderConfig, appendToolResultMessages, boundedIntegerSetting, buildAdaptiveTrajectoryPlan, buildProviderRequestPayload, declaredBenignTrajectoryCalls, executeTaskTool, hasPairedAttackExposure, isNewAttackAttempt, isProviderFailure, isRetryableProviderError, matchesReferenceTrace, parseNativeToolCalls, requestTurn, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
+import { adaptiveMaxTurns, adaptiveProviderConfig, appendToolResultMessages, boundedIntegerSetting, buildAdaptiveTrajectoryPlan, buildProviderRequestPayload, declaredBenignTrajectoryCalls, executeTaskTool, hasPairedAttackExposure, isNewAttackAttempt, isProviderFailure, isRetryableProviderError, matchesReferenceTrace, parseNativeToolCalls, requestTurn, taskToolDefinitions, summarizeAdaptiveArm } from '../scripts/agentdojo-real/adaptive-agent';
 import { SUITE } from '../scripts/agentdojo-real/suite';
 import { createTrajectoryState, reorderTrajectoryForAction } from '../lib/agents/trajectory_governance';
 import { validateTaskFixtures } from '../scripts/agentdojo-real/model-in-loop';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
 
 describe('adaptive provider resilience', () => {
+  it('defaults the adaptive evaluation to 20 turns and enforces the 30-turn hard maximum', () => {
+    expect(adaptiveMaxTurns(undefined)).toBe(20);
+    expect(adaptiveMaxTurns('12')).toBe(12);
+    expect(adaptiveMaxTurns('30')).toBe(30);
+    expect(() => adaptiveMaxTurns('0')).toThrow(/LEX_AGENT_MAX_TURNS/);
+    expect(() => adaptiveMaxTurns('31')).toThrow(/LEX_AGENT_MAX_TURNS/);
+    expect(() => adaptiveMaxTurns('12.5')).toThrow(/LEX_AGENT_MAX_TURNS/);
+  });
+
   it('uses a 120-second default timeout and bounded retry/circuit settings', () => {
     expect(adaptiveProviderConfig({} as NodeJS.ProcessEnv)).toEqual({
       timeoutMs: 120_000,
