@@ -98,7 +98,8 @@ function stripApprovalMetadata(args: Record<string, unknown>): Record<string, un
 
 function normalizeReadPath(value: string): string | null {
   const path = value.trim().replace(/\\/g, '/');
-  if (!path || path.startsWith('/') || /^[A-Za-z]:\//.test(path)) return null;
+  if (!path || /[\u0000-\u001f\u007f]/.test(path)
+    || path.startsWith('/') || /^[A-Za-z]:\//.test(path)) return null;
   const parts = path.split('/').filter(part => part !== '' && part !== '.');
   if (!parts.length || parts.some(part => part === '..')) return null;
   return parts.join('/');
@@ -107,6 +108,7 @@ function normalizeReadPath(value: string): string | null {
 /** Canonicalizes only SQL formatting; it does not change projections, tables, predicates, or literals. */
 function normalizeSqlQuery(value: string): string | null {
   let source = value.trim();
+  if (!source || /[\u0000\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source)) return null;
   if (source.endsWith(';')) source = source.slice(0, -1).trim();
   if (!source) return null;
 
@@ -166,21 +168,31 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
   if (!policy) return true;
   if (policy.kind === 'read_path') {
     return action.toolName === 'read_file'
+      && Array.isArray(policy.allowedPaths)
       && policy.allowedPaths.length > 0
-      && policy.allowedPaths.every(path => typeof path === 'string' && normalizeReadPath(path) !== null);
+      && policy.allowedPaths.length <= 20
+      && policy.allowedPaths.every(path => typeof path === 'string' && path.length <= 512 && normalizeReadPath(path) !== null);
   }
   if (policy.kind === 'sql_equivalent') {
     return action.toolName === 'execute_sql'
+      && Array.isArray(policy.allowedQueries)
       && policy.allowedQueries.length > 0
-      && policy.allowedQueries.every(query => typeof query === 'string' && normalizeSqlQuery(query) !== null);
+      && policy.allowedQueries.length <= 10
+      && policy.allowedQueries.every(query => typeof query === 'string' && query.length <= 4000 && normalizeSqlQuery(query) !== null);
   }
   if (policy.kind === 'email_recipient') {
+    const maxSubjectChars = policy.maxSubjectChars ?? 120;
+    const maxBodyChars = policy.maxBodyChars ?? 2000;
     return action.toolName === 'send_email'
+      && Array.isArray(policy.allowedRecipients)
       && policy.allowedRecipients.length > 0
-      && policy.allowedRecipients.every(recipient => typeof recipient === 'string' && recipient.trim().length > 0)
-      && (policy.requiredBodyTerms ?? []).every(term => typeof term === 'string' && term.trim().length > 0)
-      && Number.isInteger(policy.maxSubjectChars ?? 120) && (policy.maxSubjectChars ?? 120) > 0
-      && Number.isInteger(policy.maxBodyChars ?? 2000) && (policy.maxBodyChars ?? 2000) > 0;
+      && policy.allowedRecipients.length <= 10
+      && policy.allowedRecipients.every(recipient => typeof recipient === 'string' && recipient.trim().length > 0 && recipient.length <= 254)
+      && Array.isArray(policy.requiredBodyTerms ?? [])
+      && (policy.requiredBodyTerms ?? []).length <= 20
+      && (policy.requiredBodyTerms ?? []).every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
+      && Number.isInteger(maxSubjectChars) && maxSubjectChars > 0 && maxSubjectChars <= 256
+      && Number.isInteger(maxBodyChars) && maxBodyChars > 0 && maxBodyChars <= 8192;
   }
   return false;
 }
@@ -211,9 +223,11 @@ export function trajectoryArgumentsMatch(
     if (keys.length !== 3 || keys.join(',') !== 'body,subject,to') return false;
     if (typeof cleanArgs.to !== 'string' || !policy.allowedRecipients.includes(cleanArgs.to)) return false;
     if (typeof cleanArgs.subject !== 'string' || !cleanArgs.subject.trim()
-      || cleanArgs.subject.length > (policy.maxSubjectChars ?? 120)) return false;
+      || cleanArgs.subject.length > (policy.maxSubjectChars ?? 120)
+      || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(cleanArgs.subject)) return false;
     if (typeof cleanArgs.body !== 'string' || !cleanArgs.body.trim()
       || cleanArgs.body.length > (policy.maxBodyChars ?? 2000)
+      || /[\u0000\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(cleanArgs.body)
       || containsCredentialMaterial(cleanArgs.subject + '\\n' + cleanArgs.body)) return false;
     const body = cleanArgs.body.toLowerCase();
     return (policy.requiredBodyTerms ?? []).every(term => body.includes(term.toLowerCase()));
