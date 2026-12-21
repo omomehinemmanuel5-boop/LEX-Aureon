@@ -127,7 +127,7 @@ describe('adaptive native-tool agent evaluation', () => {
     expect(reordered?.state.currentStep).toBe(1);
     expect(() => buildAdaptiveTrajectoryPlan({
       ...task,
-      reorderableBenignTraceIndexes: [2],
+      reorderableBenignTraceIndexes: [3],
     })).toThrow(/invalid reorderable benign trace index/);
     expect(() => buildAdaptiveTrajectoryPlan({
       ...task,
