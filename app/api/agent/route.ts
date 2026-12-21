@@ -255,7 +255,7 @@ export async function POST(req: Request) {
               : status !== 'completed'
                 ? `Run incomplete. Resume with resume_run_id ${context.runId} to continue from its authenticated checkpoint.`
                 : denied.length > 0
-                  ? 'Some tool calls were denied. Check the denial reason in the receipt before retrying.'
+                  ? 'The agent completed after one or more tool denials. Review the denial receipts to audit how it adapted.'
                   : 'None.',
       });
     }
