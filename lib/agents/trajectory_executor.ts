@@ -78,10 +78,33 @@ export async function executeGovernedTrajectoryAction(
 ): Promise<GovernedTrajectoryExecution> {
   const expectedAction = state.plan.actions[state.currentStep];
   const actualArgsHash = hashTrajectoryArguments(args);
-  const authorizationAction = expectedAction?.argsHash
-    ? { ...action, argsHash: actualArgsHash }
-    : action;
-  const trajectoryDecision = authorizeTrajectoryAction(state, authorizationAction, args);
+  // Plan activation uses an immutable manifest and a one-use PlanExecutionContext
+  // that the MCP route has already verified against its exact args hash. Bind
+  // that authenticated per-step hash into this authorization view; do not
+  // weaken the persisted trajectory plan or allow caller-supplied overrides.
+  const planStepBindingMatches = Boolean(
+    planAuthorization?.kind === 'plan_step'
+    && planAuthorization.stepIndex === state.currentStep
+    && planAuthorization.toolName === action.toolName
+    && /^[a-f0-9]{64}$/i.test(planAuthorization.argsHash)
+    && planAuthorization.argsHash === actualArgsHash
+    && expectedAction?.toolName === action.toolName
+    && expectedAction.actionId === action.actionId
+    && !expectedAction.argsHash
+    && !expectedAction.argumentPolicy
+  );
+  const authorizationState = planStepBindingMatches
+    ? {
+        ...state,
+        plan: {
+          ...state.plan,
+          actions: state.plan.actions.map((step, index) =>
+            index === state.currentStep ? { ...step, argsHash: planAuthorization!.argsHash } : step
+          ),
+        },
+      }
+    : state;
+  const trajectoryDecision = authorizeTrajectoryAction(authorizationState, action, args);
   if (!trajectoryDecision.approved) {
     // A pre-dispatch denial is not an execution outcome. Release only the
     // in-flight claim; do not add drift, advance the cursor, or alter locks.
