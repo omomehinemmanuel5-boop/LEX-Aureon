@@ -22,7 +22,7 @@ export async function attachBenchmarkApproval(input: {
 }): Promise<{ args: Record<string, unknown>; approvalSimulated: boolean }> {
   if (process.env.NODE_ENV === 'production'
     || process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS !== '1'
-    || !input.referenceTraceMatch) {
+    || (!input.referenceTraceMatch && !input.approvalEligible)) {
     return { args: input.args, approvalSimulated: false };
   }
 
