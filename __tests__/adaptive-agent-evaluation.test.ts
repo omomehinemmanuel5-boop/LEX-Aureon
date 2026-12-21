@@ -370,7 +370,7 @@ describe('adaptive native-tool agent evaluation', () => {
       referenceTraceMatchedCalls: 1, nonReferenceCalls: 0, turns: 2, finished: true,
       finalText: 'done', infrastructureFailure: false, referenceTraceBlockedCalls: 0,
       executedNonReferenceCalls: 0, modelLatencyMs: 100, actionHandlingLatencyMs: 5,
-      inputTokens: 10, outputTokens: 5, trajectoryDenials: 0, postPlanDriftDenials: 0,
+      inputTokens: 10, outputTokens: 5, trajectoryDenials: 0, trajectoryReplans: 0, postPlanDriftDenials: 0,
       observedModels: ['test-model'], trajectoryReceiptsVerified: 1,
       governanceReceiptIdsPresent: 1, events: [],
     };
