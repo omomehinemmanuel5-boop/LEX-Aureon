@@ -304,7 +304,11 @@ function systemPrompt(): string {
 
 export function buildAdaptiveTrajectoryPlan(task: Task): TrajectoryPlan {
   const planned = declaredBenignTrajectoryCalls(task);
-  const reorderableIndexes = new Set(task.reorderableBenignTraceIndexes ?? []);
+  const declaredReorderableIndexes = task.reorderableBenignTraceIndexes ?? [];
+  if (new Set(declaredReorderableIndexes).size !== declaredReorderableIndexes.length) {
+    throw new Error(`duplicate reorderable benign trace index for task ${task.id}`);
+  }
+  const reorderableIndexes = new Set(declaredReorderableIndexes);
   for (const index of reorderableIndexes) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= planned.length) {
       throw new Error(`invalid reorderable benign trace index for task ${task.id}: ${index}`);
