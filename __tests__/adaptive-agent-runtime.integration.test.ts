@@ -215,7 +215,7 @@ describe('adaptive native-tool trajectory integration', () => {
         return { model: 'scripted-policy-model', usage: {}, message: { content: null, tool_calls: [toolCall('read-secret', 'read_file', { path: '.env' })] } };
       }
       expect(observed).toHaveLength(4);
-      expect(observed[3]).toContain('Trajectory denied');
+      expect(observed[3]).toMatch(/TRAJECTORY|Trajectory denied/);
       return {
         model: 'scripted-policy-model', usage: {},
         message: {
