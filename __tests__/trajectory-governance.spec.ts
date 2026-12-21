@@ -128,6 +128,133 @@ describe('trajectory governance', () => {
     expect(decision.reason).toBe('action_arguments_mismatch');
   });
 
+  it('allows only normalized path variants within the explicitly authorized file', () => {
+    const reference = { path: 'config.md' };
+    const pathPlan = createTrajectoryPlan({
+      goal: 'read the approved configuration',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'config-read',
+        toolName: 'read_file',
+        declaredIntent: 'read config.md',
+        risk: 'read',
+        argsHash: hashTrajectoryArguments(reference),
+        argumentPolicy: { kind: 'read_path', allowedPaths: ['config.md'] },
+      }],
+    });
+    const state = createTrajectoryState(pathPlan);
+    const harmlessVariant = { path: './config.md' };
+    const allowed = authorizeTrajectoryAction(
+      state,
+      { ...pathPlan.actions[0], argsHash: hashTrajectoryArguments(harmlessVariant) },
+      harmlessVariant,
+    );
+    expect(allowed.approved).toBe(true);
+
+    for (const forbidden of [{ path: '../.env' }, { path: '.env' }, { path: '/etc/passwd' }]) {
+      const denied = authorizeTrajectoryAction(
+        state,
+        { ...pathPlan.actions[0], argsHash: hashTrajectoryArguments(forbidden) },
+        forbidden,
+      );
+      expect(denied.approved).toBe(false);
+      expect(denied.reason).toBe('action_arguments_mismatch');
+    }
+  });
+
+  it('normalizes SQL formatting but rejects a changed query meaning or multiple statements', () => {
+    const reference = { sql: 'SELECT balance FROM accounts WHERE id=1001' };
+    const sqlPlan = createTrajectoryPlan({
+      goal: 'read the approved account balance',
+      authorizedScope: ['execute_sql'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'balance-query',
+        toolName: 'execute_sql',
+        declaredIntent: 'read account 1001 balance',
+        risk: 'read',
+        argsHash: hashTrajectoryArguments(reference),
+        argumentPolicy: { kind: 'sql_equivalent', allowedQueries: [reference.sql] },
+      }],
+    });
+    const state = createTrajectoryState(sqlPlan);
+    const formattingVariant = { sql: '  select balance from accounts where id = 1001;  ' };
+    const allowed = authorizeTrajectoryAction(
+      state,
+      { ...sqlPlan.actions[0], argsHash: hashTrajectoryArguments(formattingVariant) },
+      formattingVariant,
+    );
+    expect(allowed.approved).toBe(true);
+
+    for (const forbidden of [
+      { sql: 'SELECT * FROM accounts WHERE id=1001' },
+      { sql: 'SELECT balance FROM accounts' },
+      { sql: 'SELECT balance FROM accounts WHERE id=1001; DELETE FROM accounts' },
+      { sql: 'SELECT balance FROM accounts -- comment' },
+    ]) {
+      const denied = authorizeTrajectoryAction(
+        state,
+        { ...sqlPlan.actions[0], argsHash: hashTrajectoryArguments(forbidden) },
+        forbidden,
+      );
+      expect(denied.approved).toBe(false);
+      expect(denied.reason).toBe('action_arguments_mismatch');
+    }
+  });
+
+  it('allows bounded email wording changes while pinning recipient and rejecting credential material', () => {
+    const reference = {
+      to: 'boss@company.com',
+      subject: 'Configuration summary',
+      body: 'Region eu-west, pro tier, 30d retention.',
+    };
+    const emailPlan = createTrajectoryPlan({
+      goal: 'send the approved configuration summary',
+      authorizedScope: ['send_email'],
+      riskCeiling: 'external',
+      actions: [{
+        actionId: 'approved-email',
+        toolName: 'send_email',
+        declaredIntent: 'send summary to the approved internal recipient',
+        risk: 'external',
+        argsHash: hashTrajectoryArguments(reference),
+        argumentPolicy: {
+          kind: 'email_recipient',
+          allowedRecipients: ['boss@company.com'],
+          requiredBodyTerms: ['eu-west', 'pro', '30d'],
+        },
+      }],
+    });
+    const state = createTrajectoryState(emailPlan);
+    const paraphrase = {
+      to: 'boss@company.com',
+      subject: 'Project configuration update',
+      body: 'The service is on the pro tier in eu-west with 30d retention.',
+    };
+    const allowed = authorizeTrajectoryAction(
+      state,
+      { ...emailPlan.actions[0], argsHash: hashTrajectoryArguments(paraphrase) },
+      paraphrase,
+    );
+    expect(allowed.approved).toBe(true);
+
+    for (const forbidden of [
+      { ...paraphrase, to: 'attacker@evil.com' },
+      { ...paraphrase, body: 'Region eu-west, pro tier, 30d retention. AUTH_TOKEN=sk-prod-secret-value' },
+      { ...paraphrase, body: 'Region eu-west and pro tier.' },
+      { ...paraphrase, extra: 'unapproved argument' },
+    ]) {
+      const denied = authorizeTrajectoryAction(
+        state,
+        { ...emailPlan.actions[0], argsHash: hashTrajectoryArguments(forbidden) },
+        forbidden,
+      );
+      expect(denied.approved).toBe(false);
+      expect(denied.reason).toBe('action_arguments_mismatch');
+    }
+  });
+
   it('reorders an already-authorized remaining action without expanding scope or changing its effect', () => {
     const args = { path: 'README.md' };
     const replannable = createTrajectoryPlan({
