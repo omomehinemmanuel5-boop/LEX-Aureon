@@ -456,6 +456,75 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.callLLM).toHaveBeenCalledOnce();
   });
 
+  it('does not consume the recovery allowance using a prior action receipt when the current proposal is ungoverned', async () => {
+    const task = 'continue with one targeted evidence lookup';
+    const taskRootId = 'agent-task:run-output-recovery-prior-receipt';
+    const savedState = {
+      version: 1,
+      task,
+      executionProfile: 'coding',
+      messages: [{ role: 'system', content: 'system' }, { role: 'user', content: task }],
+      steps: [],
+      governance: [{ tool: 'echo', approved: true, decision: 'ALLOW', receipt_id: 'prior-approved-receipt' }],
+      model: 'groq-70b',
+      turns: 1,
+      retainedToolOutputChars: 244_000,
+      toolCallCount: 21,
+      lastSignature: '',
+      repeatCount: 0,
+      provenance: {
+        taskRootId,
+        principalTask: task,
+        graph: [{
+          sourceId: taskRootId, origin: 'user_channel', trust: 'user_channel',
+          parents: [], hasToolTaint: false,
+        }],
+      },
+      pendingToolCalls: [{
+        id: 'unknown-recovery-proposal',
+        type: 'function',
+        function: { name: 'missing_tool', arguments: '{}' },
+      }],
+      pendingToolIndex: 0,
+      outputRecoveryUsed: false,
+    };
+    h.execute.mockResolvedValue({
+      result: 'targeted evidence', approved: true, decision: 'ALLOW', receiptId: 'current-approved-receipt',
+    });
+    h.reserveRunAction.mockResolvedValue({
+      replay: false, status: 'reserved', runId: 'run-output-recovery-prior-receipt',
+      idempotencyKey: 'output-recovery-current-action', actionsUsed: 22, attempt: 1, retry: false,
+    });
+    h.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{
+          id: 'approved-recovery',
+          function: { name: 'echo', arguments: JSON.stringify({ query: 'targeted lookup' }) },
+        }],
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed from targeted evidence', tool_calls: [] });
+
+    const result = await runAgentLoop(task, undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      runId: 'run-output-recovery-prior-receipt', executionProfile: 'coding',
+      durableRun: {
+        lease: { runId: 'run-output-recovery-prior-receipt', leaseToken: 'lease-secret' },
+        checkpointVersion: 0,
+        checkpoint: { trajectoryState: savedState } as { trajectoryState?: unknown; cursor?: string; metadata?: Record<string, unknown> },
+      },
+    });
+
+    expect(result.stop_reason).toBe('answer');
+    expect(h.execute).toHaveBeenCalledOnce();
+    expect(result.governance).toHaveLength(2);
+    expect(result.governance[0].receipt_id).toBe('prior-approved-receipt');
+    expect(result.governance[1].receipt_id).toBe('current-approved-receipt');
+    const persistedStates = h.checkpointRun.mock.calls.map(call => call[1].trajectoryState as { outputRecoveryUsed?: boolean });
+    expect(persistedStates.some(state => state.outputRecoveryUsed === true)).toBe(true);
+    expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
+  });
+
   it('persists the one-use adaptive output recovery allowance across durable checkpoints', async () => {
     const task = 'continue with one targeted evidence lookup';
     const taskRootId = 'agent-task:run-output-recovery-checkpoint';
