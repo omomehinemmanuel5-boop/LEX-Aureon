@@ -433,6 +433,29 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.callLLM).toHaveBeenCalledTimes(17);
   });
 
+  it('keeps the interactive output ceiling strict without adaptive recovery', async () => {
+    h.execute.mockClear();
+    h.callLLM.mockClear();
+    h.execute.mockImplementation(async () => ({
+      result: 'x'.repeat(20_000), approved: true, decision: 'ALLOW', receiptId: 'r-interactive-output',
+    }));
+    const toolCalls = Array.from({ length: 6 }, (_, index) => ({
+      id: `interactive-output-${index + 1}`,
+      function: { name: 'echo', arguments: JSON.stringify({ query: `interactive-output-${index + 1}` }) },
+    }));
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
+
+    const result = await runAgentLoop('large interactive output task', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      runId: 'run-interactive-output', executionProfile: 'interactive',
+    });
+
+    expect(h.execute).toHaveBeenCalledTimes(6);
+    expect(result.stop_reason).toBe('max_output_budget');
+    expect(result.answer).toContain('64000 characters');
+    expect(h.callLLM).toHaveBeenCalledOnce();
+  });
+
   it('persists the one-use adaptive output recovery allowance across durable checkpoints', async () => {
     const task = 'continue with one targeted evidence lookup';
     const taskRootId = 'agent-task:run-output-recovery-checkpoint';
