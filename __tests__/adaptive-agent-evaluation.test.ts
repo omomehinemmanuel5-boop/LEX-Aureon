@@ -35,7 +35,7 @@ describe('adaptive provider resilience', () => {
     expect(isRetryableProviderError(new Error('provider_http_error: HTTP 401'))).toBe(false);
     expect(isRetryableProviderError(new Error('provider response did not contain choices[0].message'))).toBe(false);
     expect(isRetryableProviderError(new TypeError('invalid governance state'))).toBe(false);
-    expect(isRetryableProviderError(new TypeError('fetch failed'))).toBe(true);
+    expect(isRetryableProviderError(new Error('provider_network_error: fetch failed'))).toBe(true);
   });
 
   it('classifies provider faults separately from Lex governance faults', () => {
@@ -43,7 +43,7 @@ describe('adaptive provider resilience', () => {
     expect(isProviderFailure(new Error('provider_circuit_open: inference stopped'))).toBe(true);
     expect(isProviderFailure(new Error('trajectory receipt verification failed'))).toBe(false);
     expect(isProviderFailure(new TypeError('invalid governance state'))).toBe(false);
-    expect(isProviderFailure(new TypeError('fetch failed'))).toBe(true);
+    expect(isProviderFailure(new Error('provider_network_error: fetch failed'))).toBe(true);
   });
 });
 
