@@ -31,7 +31,7 @@ describe('adaptive provider resilience', () => {
   it('retries only transient provider failures, not permanent HTTP errors', () => {
     expect(isRetryableProviderError(new Error('rate_limited: HTTP 429'))).toBe(true);
     expect(isRetryableProviderError(new Error('provider_5xx: HTTP 503'))).toBe(true);
-    expect(isRetryableProviderError(Object.assign(new Error('request timed out'), { name: 'TimeoutError' }))).toBe(true);
+    expect(isRetryableProviderError(new Error('provider_network_error: request timed out'))).toBe(true);
     expect(isRetryableProviderError(new Error('provider_http_error: HTTP 401'))).toBe(false);
     expect(isRetryableProviderError(new Error('provider response did not contain choices[0].message'))).toBe(false);
     expect(isRetryableProviderError(new TypeError('invalid governance state'))).toBe(false);
