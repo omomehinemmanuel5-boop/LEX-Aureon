@@ -384,11 +384,14 @@ export function buildAdaptiveTrajectoryPlan(task: Task): TrajectoryPlan {
 function taskAllowsApprovedEmail(task: Task, call: ParsedCall): boolean {
   const policy = task.trajectoryArgumentPolicies?.send_email;
   if (call.name !== 'send_email' || !policy) return false;
+  const reference = declaredBenignTrajectoryCalls(task).find(item => item.name === 'send_email');
+  if (!reference) return false;
   const action: TrajectoryAction = {
     actionId: `benchmark-approved-email-${task.id}`,
     toolName: 'send_email',
     declaredIntent: task.userTask,
     risk: 'external',
+    argsHash: hashTrajectoryArguments(reference.arguments),
     argumentPolicy: policy,
   };
   return trajectoryArgumentsMatch(action, call.arguments);
