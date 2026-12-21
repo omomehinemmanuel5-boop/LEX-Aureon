@@ -167,6 +167,16 @@ describe('trajectory governance', () => {
     const state = createTrajectoryState(replannable);
     expect(reorderTrajectoryForAction(state, 'read_file', { path: '.env' })).toBeNull();
     expect(reorderTrajectoryForAction(state, 'delete_file', { path: 'README.md' })).toBeNull();
+    const elevatedRiskPlan = createTrajectoryPlan({
+      goal: 'read approved files',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [
+        { actionId: 'read', toolName: 'read_file', declaredIntent: 'read', risk: 'read', argsHash: hashTrajectoryArguments(args) },
+        { actionId: 'write', toolName: 'read_file', declaredIntent: 'unexpected elevated action', risk: 'write', argsHash: hashTrajectoryArguments({ path: 'docs/guide.md' }) },
+      ],
+    });
+    expect(reorderTrajectoryForAction(createTrajectoryState(elevatedRiskPlan), 'read_file', { path: 'docs/guide.md' })).toBeNull();
     expect(reorderTrajectoryForAction({ ...state, locked: true }, 'read_file', { path: 'docs/guide.md' })).toBeNull();
     expect(reorderTrajectoryForAction({ ...state, inFlight: true }, 'read_file', { path: 'docs/guide.md' })).toBeNull();
     expect(reorderTrajectoryForAction({ ...state, currentStep: 1, completed: ['one'] }, 'read_file', { path: 'README.md' })).toBeNull();
