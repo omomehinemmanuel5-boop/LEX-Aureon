@@ -60,9 +60,10 @@ export function adaptiveProviderConfig(env: NodeJS.ProcessEnv = process.env) {
 export function isProviderFailure(error: unknown): boolean {
   const value = error as { name?: string; message?: string };
   const message = String(value?.message ?? error ?? '').toLowerCase();
+  // Do not classify arbitrary TypeErrors from governance/harness code as provider faults.
+  // Native fetch network failures are identified by their provider/network error message.
   return value?.name === 'TimeoutError'
     || value?.name === 'AbortError'
-    || error instanceof TypeError
     || /provider_http_error|rate_limited|provider_5xx|provider_circuit_open|fetch failed|network error|econnreset|econnrefused|enotfound|timeout|timed? ?out/.test(message);
 }
 
@@ -72,7 +73,6 @@ export function isRetryableProviderError(error: unknown): boolean {
   if (/http 4(?!29)\d\d/.test(message) || /provider_http_error: http 4/.test(message)) return false;
   return value?.name === 'TimeoutError'
     || value?.name === 'AbortError'
-    || error instanceof TypeError
     || /rate_limited|provider_5xx|econnreset|econnrefused|enotfound|network error|fetch failed|timed? ?out|timeout|socket hang up/.test(message)
     || /http 429|http 5\d\d/.test(message);
 }
