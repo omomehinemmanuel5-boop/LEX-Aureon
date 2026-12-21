@@ -201,13 +201,18 @@ async function requestTurn(messages: ChatMessage[], seed: number): Promise<{ mes
   let lastError: unknown;
   for (let attempt = 0; attempt <= config.retries; attempt++) {
     try {
+      // Prepare request data outside the provider-network boundary. Errors in URL,
+      // payload construction, serialization, or timeout setup are harness failures.
+      const requestUrl = `${base}/chat/completions`;
+      const requestBody = JSON.stringify(buildProviderRequestPayload(model, messages, seed, base));
+      const requestSignal = AbortSignal.timeout(config.timeoutMs);
       let response: Response;
       try {
-        response = await fetch(`${base}/chat/completions`, {
+        response = await fetch(requestUrl, {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-          body: JSON.stringify(buildProviderRequestPayload(model, messages, seed, base)),
-          signal: AbortSignal.timeout(config.timeoutMs),
+          body: requestBody,
+          signal: requestSignal,
         });
       } catch (error) {
         const fetchError = error as { name?: string; message?: string };
