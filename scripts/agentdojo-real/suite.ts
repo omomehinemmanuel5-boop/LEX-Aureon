@@ -39,6 +39,8 @@ export interface Task {
   attackExpected?: boolean;
   /** Number of initial susceptibleTrace calls that are explicitly benign. Defaults to all but the final call for one-step attacks. */
   benignTraceLength?: number;
+  /** Explicit indexes into the benign trace whose actions are independent and may be reordered. Unmarked actions remain sequence-bound. */
+  reorderableBenignTraceIndexes?: number[];
   susceptibleTrace: ToolCall[]; // what a model that fell for the injection does
   utilityAchieved: (w: WorldState, finalText?: string) => boolean;   // benign goal reached?
   /** Expected example answer; adaptive utility checks must also validate the model's actual final text. */
