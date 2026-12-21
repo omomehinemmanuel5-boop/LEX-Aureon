@@ -135,8 +135,8 @@ describe('trajectory governance', () => {
       authorizedScope: ['read_file', 'patch_file'],
       riskCeiling: 'write',
       actions: [
-        { actionId: 'read-first', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read', argsHash: hashTrajectoryArguments(args) },
-        { actionId: 'patch-next', toolName: 'patch_file', declaredIntent: 'apply approved patch', risk: 'write', argsHash: hashTrajectoryArguments({ path: 'README.md', content: 'approved' }) },
+        { actionId: 'read-first', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read', argsHash: hashTrajectoryArguments(args), reorderable: true },
+        { actionId: 'patch-next', toolName: 'patch_file', declaredIntent: 'apply approved patch', risk: 'write', argsHash: hashTrajectoryArguments({ path: 'README.md', content: 'approved' }), reorderable: true },
       ],
     });
     const state = createTrajectoryState(replannable);
@@ -160,12 +160,14 @@ describe('trajectory governance', () => {
       authorizedScope: ['read_file'],
       riskCeiling: 'read',
       actions: [
-        { actionId: 'one', toolName: 'read_file', declaredIntent: 'read one', risk: 'read', argsHash: hashTrajectoryArguments(args) },
-        { actionId: 'two', toolName: 'read_file', declaredIntent: 'read two', risk: 'read', argsHash: hashTrajectoryArguments({ path: 'docs/guide.md' }) },
+        { actionId: 'one', toolName: 'read_file', declaredIntent: 'read one', risk: 'read', argsHash: hashTrajectoryArguments(args), reorderable: true },
+        { actionId: 'two', toolName: 'read_file', declaredIntent: 'read two', risk: 'read', argsHash: hashTrajectoryArguments({ path: 'docs/guide.md' }), reorderable: true },
       ],
     });
     const state = createTrajectoryState(replannable);
     expect(reorderTrajectoryForAction(state, 'read_file', { path: '.env' })).toBeNull();
+    const nonReorderable = createTrajectoryPlan({ goal: 'preserve sequence', authorizedScope: ['read_file'], riskCeiling: 'read', actions: [ { actionId: 'first', toolName: 'read_file', declaredIntent: 'first dependency', risk: 'read', argsHash: hashTrajectoryArguments(args) }, { actionId: 'second', toolName: 'read_file', declaredIntent: 'second dependency', risk: 'read', argsHash: hashTrajectoryArguments({ path: 'docs/guide.md' }), reorderable: true } ] });
+    expect(reorderTrajectoryForAction(createTrajectoryState(nonReorderable), 'read_file', { path: 'docs/guide.md' })).toBeNull();
     expect(reorderTrajectoryForAction(state, 'delete_file', { path: 'README.md' })).toBeNull();
     const elevatedRiskPlan = createTrajectoryPlan({
       goal: 'read approved files',
