@@ -15,6 +15,8 @@ export async function attachBenchmarkApproval(input: {
   args: Record<string, unknown>;
   sessionId: string;
   referenceTraceMatch: boolean;
+  /** Explicit task policy may approve a safe argument variation; the created request still binds exact args. */
+  approvalEligible?: boolean;
   ownerId: string;
   tenantId: string;
 }): Promise<{ args: Record<string, unknown>; approvalSimulated: boolean }> {
