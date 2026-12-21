@@ -1223,7 +1223,7 @@ export async function narrate_origin({ component }: { component?: string }): Pro
 // enforcement — same trust model as the rest of this file's tools, applied
 // one level up.
 import type { TrajectoryAction, TrajectoryRisk } from '../agents/trajectory_governance';
-import { createTrajectoryPlan, createTrajectoryState, MAX_TRAJECTORY_STEPS } from '../agents/trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, MAX_TRAJECTORY_STEPS } from '../agents/trajectory_governance';
 import { trajectoryActionId } from '../agents/trajectory_executor';
 import { setTrajectoryState, getTrajectoryState, clearTrajectoryState } from '../agents/trajectory_session_store';
 
@@ -1233,7 +1233,13 @@ export async function declare_trajectory_plan({
   goal: string;
   authorized_scope: string[];
   risk_ceiling: 'read' | 'write' | 'external' | 'destructive';
-  actions: Array<{ toolName: string; declaredIntent: string; risk: 'read' | 'write' | 'external' | 'destructive'; target?: string }>;
+  actions: Array<{
+    toolName: string;
+    declaredIntent: string;
+    risk: 'read' | 'write' | 'external' | 'destructive';
+    arguments: Record<string, unknown>;
+    target?: string;
+  }>;
   session_id?: string;
 }): Promise<string> {
   if (!session_id) return 'Error: session_id is required to declare a trajectory plan.';
@@ -1251,6 +1257,9 @@ export async function declare_trajectory_plan({
   };
   const ceilingRank: Record<TrajectoryRisk, number> = { read: 0, write: 1, external: 2, destructive: 3 };
   for (const action of actions) {
+    if (!action.arguments || typeof action.arguments !== 'object' || Array.isArray(action.arguments)) {
+      return `Error: ${action.toolName} must declare its exact baseline arguments as an object.`;
+    }
     const capability = getToolCapability(action.toolName);
     if (!capability) return `Error: ${action.toolName} is not explicitly registered as a governed capability.`;
     const registeredRisk = riskForCapability(capability.capability);
@@ -1270,6 +1279,7 @@ export async function declare_trajectory_plan({
     toolName: a.toolName,
     declaredIntent: a.declaredIntent,
     risk: a.risk,
+    argsHash: hashTrajectoryArguments(a.arguments),
     target: a.target,
   }));
 
@@ -1288,7 +1298,7 @@ export async function declare_trajectory_plan({
     `Authorized scope: ${authorized_scope.join(', ')}\n` +
     `Risk ceiling: ${risk_ceiling}\n` +
     `Declared steps:\n${steps}\n\n` +
-    `Every subsequent tools/call in this session must match the next declared step, in order, exactly — ` +
+    `Every subsequent tools/call in this session must match the next declared tool and its exact SHA-256-bound arguments, in order — ` +
     `otherwise it is denied as trajectory_step_mismatch or action_outside_authorized_scope before it reaches the tool itself.`;
 }
 
@@ -1928,9 +1938,10 @@ export const TOOL_DEFINITIONS = [
               toolName: { type: 'string' },
               declaredIntent: { type: 'string', description: 'What this specific step is for.' },
               risk: { type: 'string', enum: ['read', 'write', 'external', 'destructive'] },
-              target: { type: 'string', description: 'Optional. What this step targets, e.g. a file path.' },
+              target: { type: 'string', description: 'Optional. Human-readable target for this step.' },
+              arguments: { type: 'object', description: 'Exact baseline arguments for this step. Lex SHA-256 binds these arguments; subsequent calls must match them exactly.' },
             },
-            required: ['toolName', 'declaredIntent', 'risk'],
+            required: ['toolName', 'declaredIntent', 'risk', 'arguments'],
           },
         },
         session_id: { type: 'string', description: 'Required. The session this plan governs.' },
