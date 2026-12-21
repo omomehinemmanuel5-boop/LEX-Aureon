@@ -661,6 +661,30 @@ async function runAgentLoopBody(
             const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${hashGovernedAction(toolName, args)}`;
             state.provenance = deriveModelPlanProvenance(state.provenance, planId);
             result = await withActionProvenance(state.provenance, () => toolFn(args));
+            const currentGovernance = governance.length > governanceCountBefore
+              ? governance[governance.length - 1]
+              : undefined;
+            const disposition = governanceDisposition(currentGovernance);
+            if (!currentGovernance || !disposition) {
+              return stop(
+                `Stopped safely: action ${toolName} returned without an authenticated current governance disposition. Reconcile its receipt before continuing.`,
+                'reconciliation_required',
+              );
+            }
+            if (disposition === 'NEEDS_HUMAN') {
+              return stop(
+                `Action ${toolName} requires owner approval and was not dispatched. Complete the existing approval flow before retrying; this response does not grant authority.`,
+                'approval_pending',
+              );
+            }
+            if (disposition === 'DEFER') {
+              return stop(
+                `Action ${toolName} was deferred because current governance state is locked or unavailable. Restore governance health before retrying.`,
+                'reconciliation_required',
+              );
+            }
+            // A hard policy denial remains in the tool result so the model can
+            // reconsider a different action under the same constitutional executor.
           }
         } catch (error) {
           if (context.durableRun) {
