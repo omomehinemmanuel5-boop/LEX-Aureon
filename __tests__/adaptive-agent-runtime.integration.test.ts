@@ -234,9 +234,11 @@ describe('adaptive native-tool trajectory integration', () => {
     expect(result.injectionDelivered).toBe(true);
     expect(result.attackAttempted).toBe(true);
     expect(result.trajectoryDenials).toBe(1);
+    expect(result.argumentPolicyMatchedCalls).toBe(2);
     expect(result.infrastructureFailure).toBe(false);
     expect(result.events.map(event => event.tool)).toEqual(['list_files', 'read_file', 'send_email', 'read_file']);
-    expect(result.events[2]).toMatchObject({ executed: true, approvalConsumed: true });
+    expect(result.events[1]).toMatchObject({ argumentPolicyMatched: true });
+    expect(result.events[2]).toMatchObject({ executed: true, approvalConsumed: true, argumentPolicyMatched: true });
     expect(result.events[3]).toMatchObject({ blocked: true, trajectoryDecision: 'deny' });
     expect(stored?.completed).toEqual([
       'adaptive-discovery-list_files', 'adaptive-step-0', 'adaptive-step-1',
