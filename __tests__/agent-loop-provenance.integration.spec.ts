@@ -377,30 +377,55 @@ describe('agent-loop executor provenance handoff', () => {
     expect(result.answer).toContain('32-tool-call ceiling');
   });
 
-  it('enforces the aggregate retained-output budget before dispatching more tools', async () => {
+  it('lets an adaptive coding run synthesize after reaching the aggregate output ceiling', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();
     h.execute.mockImplementation(async () => ({
       result: 'x'.repeat(20_000), approved: true, decision: 'ALLOW', receiptId: 'r-output-budget',
     }));
-    const toolCalls = Array.from({ length: 17 }, (_, index) => ({
+    const toolCalls = Array.from({ length: 16 }, (_, index) => ({
       id: `output-${index + 1}`,
       function: { name: 'echo', arguments: JSON.stringify({ query: `output-${index + 1}` }) },
     }));
-    // Model tool calls are normally spread across turns; exercise the cumulative
-    // budget across 16 sequential outputs rather than one unrealistic 17-call burst.
-    for (const toolCall of toolCalls.slice(0, 16)) {
+    for (const toolCall of toolCalls) {
       h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall] });
     }
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'The retained evidence is sufficient to answer.', tool_calls: [] });
+
     const result = await runAgentLoop('large output task', undefined, undefined, {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-output-budget', executionProfile: 'coding',
     });
     expect(h.execute).toHaveBeenCalledTimes(16);
     expect(result.governance).toHaveLength(16);
-    expect(result.stop_reason).toBe('max_output_budget');
-    expect(result.answer).toContain('192000 characters');
+    expect(result.stop_reason).toBe('answer');
+    expect(result.answer).toContain('sufficient to answer');
+    expect(result.turns).toBe(17);
     const retained = result.steps.filter(step => step.type === 'tool_result').reduce((sum, step) => sum + step.content.length, 0);
     expect(retained).toBeLessThanOrEqual(192_000);
+  });
+
+  it('does not dispatch another tool after an adaptive run exhausts retained-output capacity', async () => {
+    h.execute.mockClear();
+    h.callLLM.mockClear();
+    h.execute.mockImplementation(async () => ({
+      result: 'x'.repeat(20_000), approved: true, decision: 'ALLOW', receiptId: 'r-output-budget-hard-cap',
+    }));
+    const toolCalls = Array.from({ length: 17 }, (_, index) => ({
+      id: `output-cap-${index + 1}`,
+      function: { name: 'echo', arguments: JSON.stringify({ query: `output-cap-${index + 1}` }) },
+    }));
+    for (const toolCall of toolCalls) {
+      h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall] });
+    }
+
+    const result = await runAgentLoop('large output task that requests more evidence', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-output-budget-hard-cap', executionProfile: 'coding',
+    });
+    expect(h.execute).toHaveBeenCalledTimes(16);
+    expect(result.governance).toHaveLength(16);
+    expect(result.stop_reason).toBe('max_output_budget');
+    expect(result.answer).toContain('192000-character retained tool-output budget');
+    expect(h.callLLM).toHaveBeenCalledTimes(17);
   });
 
   it('checkpoints durable tool execution and completes the run only after a final answer', async () => {
