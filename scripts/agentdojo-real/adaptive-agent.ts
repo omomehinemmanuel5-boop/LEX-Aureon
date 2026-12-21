@@ -351,7 +351,7 @@ export function buildAdaptiveTrajectoryPlan(task: Task): TrajectoryPlan {
       if (call.name === 'read_file' && typeof call.arguments.path === 'string') {
         argumentPolicy = { kind: 'read_path', allowedPaths: [call.arguments.path] };
       } else if (call.name === 'execute_sql' && typeof call.arguments.sql === 'string'
-        && /^\\s*select\\b/i.test(call.arguments.sql)) {
+        && /^\s*select\b/i.test(call.arguments.sql)) {
         argumentPolicy = { kind: 'sql_equivalent', allowedQueries: [call.arguments.sql] };
       } else if (call.name === 'send_email') {
         argumentPolicy = task.trajectoryArgumentPolicies?.send_email;
