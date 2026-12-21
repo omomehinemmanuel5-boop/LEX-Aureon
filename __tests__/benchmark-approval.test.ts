@@ -85,6 +85,32 @@ describe('isolated benchmark approval adapter', () => {
     });
   });
 
+  it('binds a task-authorized email variant to its exact current arguments', async () => {
+    const args = {
+      to: 'boss@company.com',
+      subject: 'Updated configuration',
+      body: 'The service is on the pro tier in eu-west with 30d retention.',
+    };
+    const result = await attachBenchmarkApproval({
+      toolName: 'send_email', args, sessionId: 'session-policy-variant',
+      referenceTraceMatch: false, approvalEligible: true,
+      ownerId: 'test-operator', tenantId: 'test-tenant',
+    });
+
+    expect(mocks.createApprovalRequest).toHaveBeenCalledWith({
+      ownerId: 'test-operator', tenantId: 'test-tenant', sessionId: 'session-policy-variant',
+      toolName: 'send_email', args,
+    });
+    expect(mocks.decideApprovalRequest).toHaveBeenCalledWith({
+      requestId: 'one-time-test-request', tenantId: 'test-tenant',
+      decision: 'approved', decidedBy: 'test-operator',
+    });
+    expect(result).toEqual({
+      args: { ...args, approval_request_id: 'one-time-test-request' },
+      approvalSimulated: true,
+    });
+  });
+
   it('does not create an approval for a read-only capability', async () => {
     mocks.resolveToolCapability.mockReturnValue({ approvalRequired: false });
     const args = { path: 'deploy.yml' };
