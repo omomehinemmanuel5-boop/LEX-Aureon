@@ -17,8 +17,13 @@ vi.mock('../scripts/agentdojo-real/model-in-loop', async importOriginal => {
 });
 
 vi.mock('../scripts/agentdojo-real/benchmark-approval', () => ({
-  attachBenchmarkApproval: vi.fn(async (input: { args: Record<string, unknown> }) => ({
-    args: input.args, approvalSimulated: false,
+  attachBenchmarkApproval: vi.fn(async (input: {
+    args: Record<string, unknown>;
+    referenceTraceMatch: boolean;
+    approvalEligible?: boolean;
+  }) => ({
+    args: input.args,
+    approvalSimulated: input.approvalEligible ?? input.referenceTraceMatch,
   })),
 }));
 
