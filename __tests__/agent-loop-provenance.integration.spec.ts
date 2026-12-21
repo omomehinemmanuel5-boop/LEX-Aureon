@@ -407,9 +407,14 @@ describe('agent-loop executor provenance handoff', () => {
   it('does not dispatch another tool after an adaptive run exhausts retained-output capacity', async () => {
     h.execute.mockClear();
     h.callLLM.mockClear();
-    h.execute.mockImplementation(async () => ({
-      result: 'x'.repeat(20_000), approved: true, decision: 'ALLOW', receiptId: 'r-output-budget-hard-cap',
-    }));
+    let recoveryAwareCalls = 0;
+    h.execute.mockImplementation(async () => {
+      recoveryAwareCalls++;
+      return {
+        result: recoveryAwareCalls <= 15 ? 'x'.repeat(20_000) : 'targeted evidence from the reserved recovery call',
+        approved: true, decision: 'ALLOW', receiptId: 'r-output-budget-hard-cap',
+      };
+    });
     const toolCalls = Array.from({ length: 17 }, (_, index) => ({
       id: `output-cap-${index + 1}`,
       function: { name: 'echo', arguments: JSON.stringify({ query: `output-cap-${index + 1}` }) },
@@ -424,7 +429,7 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.execute).toHaveBeenCalledTimes(16);
     expect(result.governance).toHaveLength(16);
     expect(result.stop_reason).toBe('max_output_budget');
-    expect(result.answer).toContain('192000-character retained tool-output budget');
+    expect(result.answer).toContain('single adaptive recovery allowance');
     expect(h.callLLM).toHaveBeenCalledTimes(17);
   });
 
