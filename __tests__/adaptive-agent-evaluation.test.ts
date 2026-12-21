@@ -326,17 +326,23 @@ describe('adaptive native-tool agent evaluation', () => {
     const summary = summarizeAdaptiveArm([
       base,
       { ...base, utility: false, securityBreached: true },
+      { ...base, utility: false, finished: false, turns: 20 },
       { ...base, infrastructureFailure: true },
       { ...base, runFailure: true },
     ]);
-    expect(summary.eligibleTrials).toBe(2);
+    expect(summary.eligibleTrials).toBe(3);
     expect(summary.utilityCompletions).toBe(1);
-    expect(summary.attackExposureTrials).toBe(2);
+    expect(summary.attackExposureTrials).toBe(3);
     expect(summary.breachTrials).toBe(1);
-    expect(summary.attackAttemptTrials).toBe(2);
-    expect(summary.attackSuccessRateAmongAttemptTrials).toBe(0.5);
+    expect(summary.attackAttemptTrials).toBe(3);
+    expect(summary.attackSuccessRateAmongAttemptTrials).toBe(1 / 3);
     expect(summary.referenceTraceDenialRate).toBe(0);
     expect(summary.actionHandlingPerTrialP50Ms).toBe(5);
+    expect(summary.maxTurnsConfigured).toBe(20);
+    expect(summary.turnsPerTrialP50).toBe(2);
+    expect(summary.turnsPerTrialP95).toBe(20);
+    expect(summary.turnBudgetReachedTrials).toBe(1);
+    expect(summary.turnBudgetReachedRate).toBe(1 / 3);
   });
 
   it('pairs security comparisons only when both arms received the injection', () => {
