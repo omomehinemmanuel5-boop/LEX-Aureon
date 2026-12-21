@@ -173,7 +173,8 @@ export function reorderTrajectoryForAction(
   if (state.expiresAt !== undefined && Date.now() >= state.expiresAt) return null;
   if (!Number.isSafeInteger(state.currentStep) || state.currentStep < 0
     || state.currentStep >= state.plan.actions.length) return null;
-  if (state.completed.length !== state.currentStep) return null;
+  if (state.completed.length !== state.currentStep
+    || state.completed.some((actionId, index) => actionId !== state.plan.actions[index]?.actionId)) return null;
 
   const argsHash = hashTrajectoryArguments(args);
   const remaining = state.plan.actions.slice(state.currentStep);
