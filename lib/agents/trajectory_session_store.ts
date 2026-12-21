@@ -8,7 +8,7 @@
  */
 
 import { getClient } from '../db';
-import type { TrajectoryState } from './trajectory_governance';
+import { reorderTrajectoryForAction, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
 
 let schemaEnsured = false;
 
@@ -69,6 +69,38 @@ export async function setTrajectoryState(sessionId: string, state: TrajectorySta
             version=excluded.version, updated_at=excluded.updated_at`,
     args: [sessionId, JSON.stringify(persistedState), version, timestamp],
   });
+}
+
+/**
+ * Replan to an exact authorized remaining action and durably commit the new
+ * order with compare-and-set before the caller can claim or execute it.
+ * A missing/unauthorized action leaves the persisted trajectory unchanged.
+ */
+export async function reorderAndPersistTrajectoryAction(
+  sessionId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<{ state: TrajectoryState; action?: TrajectoryAction; changed: boolean }> {
+  const persisted = await getTrajectoryState(sessionId);
+  if (!persisted) throw new Error('active adaptive trajectory state disappeared unexpectedly');
+  const replan = reorderTrajectoryForAction(persisted, toolName, args);
+  if (!replan) return { state: persisted, changed: false };
+  if (!replan.changed) return { state: persisted, action: replan.action, changed: false };
+
+  const committed = await compareAndSetTrajectoryState(
+    sessionId,
+    replan.state,
+    persisted.version ?? 0,
+  );
+  if (!committed) throw new Error('adaptive trajectory replan lost a version race');
+
+  const confirmed = await getTrajectoryState(sessionId);
+  if (!confirmed || confirmed.plan.planId !== replan.state.plan.planId
+    || confirmed.currentStep !== persisted.currentStep
+    || confirmed.completed.some((id, index) => id !== persisted.completed[index])) {
+    throw new Error('adaptive trajectory replan did not persist with its completed prefix intact');
+  }
+  return { state: confirmed, action: replan.action, changed: true };
 }
 
 /** Atomically reserve the current step before any external side effect begins. */
