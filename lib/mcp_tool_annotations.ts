@@ -26,6 +26,7 @@ const PUBLIC_TOOL_ANNOTATIONS: Record<string, McpToolAnnotations> = {
   discover_external_tool: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   govern_external_action: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   consume_external_action: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  consume_execution_permit: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 };
 
 /** Unknown tools are advertised conservatively and still fail closed server-side. */

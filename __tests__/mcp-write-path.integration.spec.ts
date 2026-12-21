@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const { registerExecutionPermitMock, consumeSignedExecutionPermitMock, signExecutionPermitClaimsMock } = vi.hoisted(() => ({ registerExecutionPermitMock: vi.fn(async () => undefined), consumeSignedExecutionPermitMock: vi.fn(async () => ({ consumed: true, permitId: 'p', decisionId: 'd', reason: 'consumed' })), signExecutionPermitClaimsMock: vi.fn(() => 'permit') }));
+vi.mock('../lib/agents/principal_mandate', async (importOriginal) => { const actual = await importOriginal<typeof import('../lib/agents/principal_mandate')>(); return { ...actual, registerExecutionPermit: registerExecutionPermitMock, consumeSignedExecutionPermit: consumeSignedExecutionPermitMock, signExecutionPermitClaims: signExecutionPermitClaimsMock }; });
 const { dbExecute, getGitHubCredentialForApprovedAction, readCanonicalGovernanceState, canonicalExecutionAllowed, interceptToolCall } = vi.hoisted(() => ({
   dbExecute: vi.fn(),
   getGitHubCredentialForApprovedAction: vi.fn(),
@@ -12,6 +14,7 @@ vi.mock('../lib/db', () => ({ getClient: () => ({ execute: dbExecute }) }));
 vi.mock('../lib/agents/credential_broker', () => ({ getGitHubCredentialForApprovedAction }));
 vi.mock('../lib/agents/canonical_governance_state', () => ({ readCanonicalGovernanceState, canonicalExecutionAllowed }));
 vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall, interceptToolCallDeferred: interceptToolCall, commitDeferredInterceptorDecision: async (d: { approved: boolean }) => d }));
+vi.mock('../lib/agents/governance_commit', () => ({ writeGovernanceReceipt: vi.fn(async () => undefined) }));
 
 import { createApprovalRequest, decideApprovalRequest } from '../lib/approval_requests';
 import { executeGovernedToolStructured } from '../lib/agents/constitutional_tool_executor';

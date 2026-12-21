@@ -27,6 +27,10 @@ export const PUBLIC_MCP_TOOLS = new Set([
   'discover_external_tool',
   'govern_external_action',
   'consume_external_action',
+  // Client adapters need to discover the mandatory final one-time permit gate.
+  // This tool only consumes a signed permit bound to the authenticated identity
+  // and exact effect; it does not grant general execution authority.
+  'consume_execution_permit',
 ]);
 
 export const INTERNAL_MCP_TOOLS = new Set([
@@ -54,6 +58,11 @@ export const INTERNAL_MCP_TOOLS = new Set([
   'log_decision',
   'narrate_origin',
   'reconcile_plan',
+  'consume_execution_permit',
+  'create_principal_delegation',
+  'revoke_principal_delegation',
+  'list_principal_delegations',
+  'authorize_external_action',
 ]);
 
 // Admin-issued private-test credentials may use the complete internal and
@@ -62,13 +71,11 @@ export const INTERNAL_MCP_TOOLS = new Set([
 export const PRIVATE_TEST_MCP_TOOLS = new Set([
   ...INTERNAL_MCP_TOOLS,
   'authorize_tool_action',
-  'authorize_external_action',
 ]);
 
 export const OPERATOR_ONLY_MCP_TOOLS = new Set([
   ...INTERNAL_MCP_TOOLS,
   'authorize_tool_action',
-  'authorize_external_action',
 ]);
 
 export type McpAccessProfile = 'public' | 'private_test' | 'operator';

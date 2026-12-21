@@ -3,8 +3,9 @@ name: CI
 on:
   push:
     branches: [ main ]
+  # The evaluation branch is a valid feature-PR base and must receive full CI.
   pull_request:
-    branches: [ main ]
+    branches: [ main, eval/100-scenario-governance-suite ]
   workflow_dispatch: {}
 
 concurrency:
