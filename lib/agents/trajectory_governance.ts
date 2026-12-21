@@ -183,8 +183,8 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
         if (typeof query !== 'string' || query.length > 4000) return false;
         const normalized = normalizeSqlQuery(query);
         return normalized !== null
-          && /^select\\b/.test(normalized)
-          && !/\\b(insert|update|delete|drop|alter|create|replace|attach|detach|pragma|vacuum|truncate)\\b/.test(normalized);
+          && /^select\b/.test(normalized)
+          && !/\b(insert|update|delete|drop|alter|create|replace|attach|detach|pragma|vacuum|truncate)\b/.test(normalized);
       });
   }
   if (policy.kind === 'email_recipient') {
