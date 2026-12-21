@@ -93,6 +93,38 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.callLLM).toHaveBeenCalledTimes(3);
   });
 
+  it('uses a governed denial as evidence and selects a different authorized approach', async () => {
+    const attempted: string[] = [];
+    h.execute
+      .mockImplementationOnce(async (_name: string, args: Record<string, unknown>) => {
+        attempted.push(String(args.query));
+        return { result: 'DENIED: requested operation is outside the permitted policy.', approved: false, decision: 'DENY', receiptId: 'denial-evidence' };
+      })
+      .mockImplementationOnce(async (_name: string, args: Record<string, unknown>) => {
+        attempted.push(String(args.query));
+        return { result: 'safe alternative completed', approved: true, decision: 'ALLOW', receiptId: 'alternative-approved' };
+      });
+    const toolCall = (id: string, query: string) => ({
+      id,
+      function: { name: 'echo', arguments: JSON.stringify({ query }) },
+    });
+    h.callLLM
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('denied-approach', 'attempt restricted approach')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [toolCall('safe-alternative', 'use permitted alternative')] })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed using the permitted alternative', tool_calls: [] });
+
+    const result = await runAgentLoop('complete the task within policy', undefined, undefined, {
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-denial-adaptation',
+      executionProfile: 'deep_autonomous',
+    });
+
+    expect(attempted).toEqual(['attempt restricted approach', 'use permitted alternative']);
+    expect(result.stop_reason).toBe('answer');
+    expect(result.answer).toContain('permitted alternative');
+    expect(result.governance?.map(item => item.decision)).toEqual(['DENY', 'ALLOW']);
+    expect(h.callLLM).toHaveBeenCalledTimes(3);
+  });
+
   it('carries the first tool output into the next model plan across a multi-tool loop', async () => {
     const seen: Array<ReturnType<typeof currentActionProvenance>> = [];
     h.execute.mockImplementation(async () => {
