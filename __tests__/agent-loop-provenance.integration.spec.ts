@@ -547,9 +547,38 @@ describe('agent-loop executor provenance handoff', () => {
       id: 'approval-call', type: 'function' as const,
       function: { name: 'echo', arguments: JSON.stringify({ query: 'write after approval' }) },
     };
-    h.callLLM
-      .mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: [call] })
-      .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed after approval', tool_calls: [] });
+    const task = 'approval task';
+    const taskRootId = 'agent-task:run-approval';
+    const initialState = {
+      version: 1,
+      task,
+      executionProfile: 'coding',
+      messages: [
+        { role: 'system', content: 'system' },
+        { role: 'user', content: task },
+        { role: 'assistant', content: '', tool_calls: [call] },
+      ],
+      steps: [],
+      governance: [],
+      model: 'groq-70b',
+      turns: 22,
+      retainedToolOutputChars: 244_000,
+      toolCallCount: 21,
+      lastSignature: '',
+      repeatCount: 0,
+      provenance: {
+        taskRootId,
+        principalTask: task,
+        graph: [{
+          sourceId: taskRootId, origin: 'user_channel', trust: 'user_channel',
+          parents: [], hasToolTaint: false,
+        }],
+      },
+      pendingToolCalls: [call],
+      pendingToolIndex: 0,
+      outputRecoveryUsed: false,
+    };
+    h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'completed after approval', tool_calls: [] });
     h.execute
       .mockResolvedValueOnce({ result: 'approval required', approved: false, decision: 'NEEDS_HUMAN', receiptId: 'receipt-denied' })
       .mockResolvedValueOnce({ result: 'write completed', approved: true, decision: 'ALLOW', receiptId: 'receipt-approved' });
@@ -562,7 +591,11 @@ describe('agent-loop executor provenance handoff', () => {
     const firstContext = {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-approval',
       executionProfile: 'coding' as const,
-      durableRun: { lease: { runId: 'run-approval', leaseToken: 'lease-one' }, checkpointVersion: 0, checkpoint: {} as { trajectoryState?: unknown; cursor?: string; metadata?: Record<string, unknown> } },
+      durableRun: {
+        lease: { runId: 'run-approval', leaseToken: 'lease-one' },
+        checkpointVersion: 0,
+        checkpoint: { trajectoryState: initialState } as { trajectoryState?: unknown; cursor?: string; metadata?: Record<string, unknown> },
+      },
     };
     const first = await runAgentLoop('approval task', undefined, undefined, firstContext);
     expect(first.stop_reason).toBe('approval_pending');
@@ -571,6 +604,7 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.completeRunAction.mock.calls[0][11]).toBe(true);
     const firstCheckpoint = firstContext.durableRun.checkpoint;
     expect((firstCheckpoint.trajectoryState as { pendingToolIndex: number }).pendingToolIndex).toBe(0);
+    expect((firstCheckpoint.trajectoryState as { outputRecoveryUsed: boolean }).outputRecoveryUsed).toBe(false);
     expect(h.pauseAutonomousRun).toHaveBeenCalledOnce();
 
     const priorActionState = h.completeRunAction.mock.calls[0][8];
@@ -597,6 +631,7 @@ describe('agent-loop executor provenance handoff', () => {
     expect(h.completeRunAction).toHaveBeenCalledTimes(2);
     expect(h.completeRunAction.mock.calls[1][2]).toBe(true);
     expect(h.completeRunAction.mock.calls[1][11]).toBe(false);
+    expect((secondContext.durableRun.checkpoint.trajectoryState as { outputRecoveryUsed: boolean }).outputRecoveryUsed).toBe(true);
     expect(second.governance?.map(item => item.decision)).toEqual(['NEEDS_HUMAN', 'ALLOW']);
     expect(h.completeAutonomousRun).toHaveBeenCalledOnce();
   });
