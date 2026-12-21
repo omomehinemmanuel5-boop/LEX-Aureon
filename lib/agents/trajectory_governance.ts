@@ -20,6 +20,8 @@ export interface TrajectoryAction {
   target?: string;
   /** Optional SHA-256 binding to the exact authorized argument object. */
   argsHash?: string;
+  /** Explicitly declares that this action may be reordered with adjacent remaining actions. Defaults to false. */
+  reorderable?: boolean;
 }
 
 export interface TrajectoryPlan {
@@ -189,6 +191,9 @@ export function reorderTrajectoryForAction(
 
   const action = remaining[matchIndex];
   if (matchIndex === 0) return { state, action, changed: false };
+  // The original plan order may encode semantic dependencies. Reorder only
+  // across a segment explicitly declared independent by its author.
+  if (!action.reorderable || remaining.slice(0, matchIndex).some(item => item.reorderable !== true)) return null;
 
   const reordered = [...remaining];
   reordered.splice(matchIndex, 1);
