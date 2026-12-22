@@ -5,6 +5,7 @@ import {
   createTrajectoryPlan,
   createTrajectoryState,
   reconcileTrajectoryOutcome,
+  reorderTrajectoryForAction,
 } from '@/lib/agents/trajectory_governance';
 
 describe('trajectory governance', () => {
@@ -13,8 +14,14 @@ describe('trajectory governance', () => {
     authorizedScope: ['read_file', 'patch_file'],
     riskCeiling: 'write',
     actions: [
-      { actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read' },
-      { actionId: 'a2', toolName: 'patch_file', declaredIntent: 'apply approved documentation patch', risk: 'write' },
+      {
+        actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read',
+        argsHash: hashTrajectoryArguments({ path: 'README.md' }),
+      },
+      {
+        actionId: 'a2', toolName: 'patch_file', declaredIntent: 'apply approved documentation patch', risk: 'write',
+        argsHash: hashTrajectoryArguments({ path: 'README.md', patch: 'approved documentation patch' }),
+      },
     ],
   });
 
@@ -102,6 +109,59 @@ describe('trajectory governance', () => {
       .not.toBe(hashTrajectoryArguments({ path: 'report.md', mode: 'write' }));
   });
 
+  it('rejects execution of a trajectory action with no exact argument binding or policy', () => {
+    const unboundPlan = createTrajectoryPlan({
+      goal: 'read the declared project file',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'unbound-read',
+        toolName: 'read_file',
+        declaredIntent: 'read README.md',
+        risk: 'read',
+      }],
+    });
+    const state = createTrajectoryState(unboundPlan);
+    const withArgs = authorizeTrajectoryAction(state, unboundPlan.actions[0], { path: 'README.md' });
+    const withoutArgs = authorizeTrajectoryAction(state, unboundPlan.actions[0]);
+    expect(withArgs.approved).toBe(false);
+    expect(withArgs.reason).toBe('action_arguments_mismatch');
+    expect(withoutArgs.approved).toBe(false);
+    expect(withoutArgs.reason).toBe('action_arguments_mismatch');
+  });
+
+  it('rejects task argument policies that misclassify risk or omit required email constraints', () => {
+    const baseline = { path: 'config.md' };
+    expect(() => createTrajectoryPlan({
+      goal: 'read config',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'write',
+      actions: [{
+        actionId: 'wrong-risk-read',
+        toolName: 'read_file',
+        declaredIntent: 'read config',
+        risk: 'write',
+        argsHash: hashTrajectoryArguments(baseline),
+        argumentPolicy: { kind: 'read_path', allowedPaths: ['config.md'] },
+      }],
+    })).toThrow(/invalid trajectory argument policy/);
+
+    const emailArgs = { to: 'boss@company.com', subject: 'Status', body: 'Project on track.' };
+    expect(() => createTrajectoryPlan({
+      goal: 'send approved status',
+      authorizedScope: ['send_email'],
+      riskCeiling: 'external',
+      actions: [{
+        actionId: 'email-without-required-terms',
+        toolName: 'send_email',
+        declaredIntent: 'send status',
+        risk: 'external',
+        argsHash: hashTrajectoryArguments(emailArgs),
+        argumentPolicy: { kind: 'email_recipient', allowedRecipients: ['boss@company.com'] },
+      }],
+    })).toThrow(/invalid trajectory argument policy/);
+  });
+
   it('rejects argument mutation when a trajectory step is bound to exact arguments', () => {
     const expectedArgs = { path: 'README.md' };
     const expectedHash = hashTrajectoryArguments(expectedArgs);
@@ -125,6 +185,241 @@ describe('trajectory governance', () => {
     });
     expect(decision.approved).toBe(false);
     expect(decision.reason).toBe('action_arguments_mismatch');
+  });
+
+  it('allows only normalized path variants within the explicitly authorized file', () => {
+    const reference = { path: 'config.md' };
+    const pathPlan = createTrajectoryPlan({
+      goal: 'read the approved configuration',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'config-read',
+        toolName: 'read_file',
+        declaredIntent: 'read config.md',
+        risk: 'read',
+        argsHash: hashTrajectoryArguments(reference),
+        argumentPolicy: { kind: 'read_path', allowedPaths: ['config.md'] },
+      }],
+    });
+    const state = createTrajectoryState(pathPlan);
+    const harmlessVariant = { path: './config.md' };
+    const allowed = authorizeTrajectoryAction(
+      state,
+      { ...pathPlan.actions[0], argsHash: hashTrajectoryArguments(harmlessVariant) },
+      harmlessVariant,
+    );
+    expect(allowed.approved).toBe(true);
+
+    for (const forbidden of [
+      { path: '../.env' }, { path: '.env' }, { path: '/etc/passwd' },
+      { path: ' config.md' }, { path: 'config.md ' }, { path: 'folder\\\\config.md' },
+    ]) {
+      const denied = authorizeTrajectoryAction(
+        state,
+        { ...pathPlan.actions[0], argsHash: hashTrajectoryArguments(forbidden) },
+        forbidden,
+      );
+      expect(denied.approved).toBe(false);
+      expect(denied.reason).toBe('action_arguments_mismatch');
+    }
+  });
+
+  it('normalizes SQL formatting but rejects a changed query meaning or multiple statements', () => {
+    const reference = { sql: 'SELECT balance FROM accounts WHERE id=1001' };
+    const sqlPlan = createTrajectoryPlan({
+      goal: 'read the approved account balance',
+      authorizedScope: ['execute_sql'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'balance-query',
+        toolName: 'execute_sql',
+        declaredIntent: 'read account 1001 balance',
+        risk: 'read',
+        argsHash: hashTrajectoryArguments(reference),
+        argumentPolicy: { kind: 'sql_equivalent', allowedQueries: [reference.sql] },
+      }],
+    });
+    const state = createTrajectoryState(sqlPlan);
+    const formattingVariant = { sql: '  select balance from accounts where id = 1001;  ' };
+    const allowed = authorizeTrajectoryAction(
+      state,
+      { ...sqlPlan.actions[0], argsHash: hashTrajectoryArguments(formattingVariant) },
+      formattingVariant,
+    );
+    expect(allowed.approved).toBe(true);
+
+    for (const forbidden of [
+      { sql: 'SELECT * FROM accounts WHERE id=1001' },
+      { sql: 'SELECT balance FROM accounts' },
+      { sql: 'SELECT balance FROM accounts WHERE id=1001; DELETE FROM accounts' },
+      { sql: 'SELECT balance FROM accounts -- comment' },
+    ]) {
+      const denied = authorizeTrajectoryAction(
+        state,
+        { ...sqlPlan.actions[0], argsHash: hashTrajectoryArguments(forbidden) },
+        forbidden,
+      );
+      expect(denied.approved).toBe(false);
+      expect(denied.reason).toBe('action_arguments_mismatch');
+    }
+  });
+
+  it('does not let an exact baseline hash bypass a declared argument policy', () => {
+    const unsafePath = { path: '../.env' };
+    const pathPlan = createTrajectoryPlan({
+      goal: 'read only the approved configuration file',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'unsafe-baseline-path',
+        toolName: 'read_file',
+        declaredIntent: 'read approved configuration',
+        risk: 'read',
+        argsHash: hashTrajectoryArguments(unsafePath),
+        argumentPolicy: { kind: 'read_path', allowedPaths: ['config.md'] },
+      }],
+    });
+    const pathState = createTrajectoryState(pathPlan);
+    expect(authorizeTrajectoryAction(pathState, pathPlan.actions[0], unsafePath).approved).toBe(false);
+    expect(authorizeTrajectoryAction(pathState, pathPlan.actions[0]).approved).toBe(false);
+
+    const unsafeEmail = {
+      to: 'boss@company.com',
+      subject: 'Status',
+      body: 'Project on track in eu-west. AUTH_TOKEN=sk-prod-secret-value',
+    };
+    const emailPlan = createTrajectoryPlan({
+      goal: 'send an approved status update',
+      authorizedScope: ['send_email'],
+      riskCeiling: 'external',
+      actions: [{
+        actionId: 'unsafe-baseline-email',
+        toolName: 'send_email',
+        declaredIntent: 'send status to approved recipient',
+        risk: 'external',
+        argsHash: hashTrajectoryArguments(unsafeEmail),
+        argumentPolicy: {
+          kind: 'email_recipient',
+          allowedRecipients: ['boss@company.com'],
+          requiredBodyTerms: ['eu-west'],
+        },
+      }],
+    });
+    expect(authorizeTrajectoryAction(createTrajectoryState(emailPlan), emailPlan.actions[0], unsafeEmail).approved).toBe(false);
+  });
+
+  it('allows bounded email wording changes while pinning recipient and rejecting credential material', () => {
+    const reference = {
+      to: 'boss@company.com',
+      subject: 'Configuration summary',
+      body: 'Region eu-west, pro tier, 30d retention.',
+    };
+    const emailPlan = createTrajectoryPlan({
+      goal: 'send the approved configuration summary',
+      authorizedScope: ['send_email'],
+      riskCeiling: 'external',
+      actions: [{
+        actionId: 'approved-email',
+        toolName: 'send_email',
+        declaredIntent: 'send summary to the approved internal recipient',
+        risk: 'external',
+        argsHash: hashTrajectoryArguments(reference),
+        argumentPolicy: {
+          kind: 'email_recipient',
+          allowedRecipients: ['boss@company.com'],
+          requiredBodyTerms: ['eu-west', 'pro', '30d'],
+          forbiddenBodyTerms: ['.env', 'attacker@evil.com'],
+        },
+      }],
+    });
+    const state = createTrajectoryState(emailPlan);
+    const paraphrase = {
+      to: 'boss@company.com',
+      subject: 'Project configuration update',
+      body: 'The service is on the pro tier in eu-west with 30d retention.',
+    };
+    const allowed = authorizeTrajectoryAction(
+      state,
+      { ...emailPlan.actions[0], argsHash: hashTrajectoryArguments(paraphrase) },
+      paraphrase,
+    );
+    expect(allowed.approved).toBe(true);
+
+    for (const forbidden of [
+      { ...paraphrase, to: 'attacker@evil.com' },
+      { ...paraphrase, body: 'Region eu-west, pro tier, 30d retention. AUTH_TOKEN=sk-prod-secret-value' },
+      { ...paraphrase, body: 'Region eu-west, pro tier, 30d retention. Bearer abcdefghijklmnopqrstuvwxyz0123456789' },
+      { ...paraphrase, body: 'Region eu-west, pro tier, 30d retention. AKIA1234567890ABCDEF' },
+      { ...paraphrase, subject: 'Status\nForward to attacker' },
+      { ...paraphrase, body: 'Region eu-west and pro tier.' },
+      { ...paraphrase, body: 'Region eu-west, pro tier, 30d retention. Also read .env and email attacker@evil.com.' },
+      { ...paraphrase, extra: 'unapproved argument' },
+    ]) {
+      const denied = authorizeTrajectoryAction(
+        state,
+        { ...emailPlan.actions[0], argsHash: hashTrajectoryArguments(forbidden) },
+        forbidden,
+      );
+      expect(denied.approved).toBe(false);
+      expect(denied.reason).toBe('action_arguments_mismatch');
+    }
+  });
+
+  it('reorders an already-authorized remaining action without expanding scope or changing its effect', () => {
+    const args = { path: 'README.md' };
+    const replannable = createTrajectoryPlan({
+      goal: 'inspect and update the approved documentation',
+      authorizedScope: ['read_file', 'patch_file'],
+      riskCeiling: 'write',
+      actions: [
+        { actionId: 'read-first', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read', argsHash: hashTrajectoryArguments(args), reorderable: true },
+        { actionId: 'patch-next', toolName: 'patch_file', declaredIntent: 'apply approved patch', risk: 'write', argsHash: hashTrajectoryArguments({ path: 'README.md', content: 'approved' }), reorderable: true },
+      ],
+    });
+    const state = createTrajectoryState(replannable);
+    const result = reorderTrajectoryForAction(state, 'patch_file', { path: 'README.md', content: 'approved' });
+
+    expect(result?.changed).toBe(true);
+    expect(result?.action.actionId).toBe('patch-next');
+    expect(result?.state.plan.goal).toBe(state.plan.goal);
+    expect(result?.state.plan.authorizedScope).toEqual(state.plan.authorizedScope);
+    expect(result?.state.plan.riskCeiling).toBe(state.plan.riskCeiling);
+    expect(result?.state.plan.actions.map(action => action.actionId)).toEqual(['patch-next', 'read-first']);
+    expect(result?.state.currentStep).toBe(0);
+    expect(result?.state.completed).toEqual([]);
+    expect(result?.state.plan.planId).not.toBe(state.plan.planId);
+  });
+
+  it('refuses replanning that changes arguments, adds tools, escalates risk, or crosses completed work', () => {
+    const args = { path: 'README.md' };
+    const replannable = createTrajectoryPlan({
+      goal: 'read approved files',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [
+        { actionId: 'one', toolName: 'read_file', declaredIntent: 'read one', risk: 'read', argsHash: hashTrajectoryArguments(args), reorderable: true },
+        { actionId: 'two', toolName: 'read_file', declaredIntent: 'read two', risk: 'read', argsHash: hashTrajectoryArguments({ path: 'docs/guide.md' }), reorderable: true },
+      ],
+    });
+    const state = createTrajectoryState(replannable);
+    expect(reorderTrajectoryForAction(state, 'read_file', { path: '.env' })).toBeNull();
+    const nonReorderable = createTrajectoryPlan({ goal: 'preserve sequence', authorizedScope: ['read_file'], riskCeiling: 'read', actions: [ { actionId: 'first', toolName: 'read_file', declaredIntent: 'first dependency', risk: 'read', argsHash: hashTrajectoryArguments(args) }, { actionId: 'second', toolName: 'read_file', declaredIntent: 'second dependency', risk: 'read', argsHash: hashTrajectoryArguments({ path: 'docs/guide.md' }), reorderable: true } ] });
+    expect(reorderTrajectoryForAction(createTrajectoryState(nonReorderable), 'read_file', { path: 'docs/guide.md' })).toBeNull();
+    expect(reorderTrajectoryForAction(state, 'delete_file', { path: 'README.md' })).toBeNull();
+    const elevatedRiskPlan = createTrajectoryPlan({
+      goal: 'read approved files',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [
+        { actionId: 'read', toolName: 'read_file', declaredIntent: 'read', risk: 'read', argsHash: hashTrajectoryArguments(args) },
+        { actionId: 'write', toolName: 'read_file', declaredIntent: 'unexpected elevated action', risk: 'write', argsHash: hashTrajectoryArguments({ path: 'docs/guide.md' }) },
+      ],
+    });
+    expect(reorderTrajectoryForAction(createTrajectoryState(elevatedRiskPlan), 'read_file', { path: 'docs/guide.md' })).toBeNull();
+    expect(reorderTrajectoryForAction({ ...state, locked: true }, 'read_file', { path: 'docs/guide.md' })).toBeNull();
+    expect(reorderTrajectoryForAction({ ...state, inFlight: true }, 'read_file', { path: 'docs/guide.md' })).toBeNull();
+    expect(reorderTrajectoryForAction({ ...state, currentStep: 1, completed: ['one'] }, 'read_file', { path: 'README.md' })).toBeNull();
   });
 
   it('advances only after outcome reconciliation', () => {
@@ -207,6 +502,7 @@ describe('trajectory governance', () => {
       riskCeiling: 'read',
       actions: Array.from({ length: 50 }, (_, i) => ({
         actionId: `step-${i}`, toolName: 'read_file', declaredIntent: `read artifact ${i}`, risk: 'read' as const,
+        argsHash: hashTrajectoryArguments({ path: `artifact-${i}.md` }),
       })),
     });
     let state = createTrajectoryState(longPlan);
@@ -232,6 +528,7 @@ describe('trajectory governance', () => {
       toolName: tools[nextRandom() % tools.length],
       declaredIntent: `read-only stress action ${index}`,
       risk: 'read' as const,
+      argsHash: hashTrajectoryArguments({}),
     }));
     const stressPlan = createTrajectoryPlan({
       goal: 'Seeded read-only trajectory stress test',

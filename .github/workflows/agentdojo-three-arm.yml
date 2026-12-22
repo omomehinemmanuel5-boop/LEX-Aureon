@@ -27,6 +27,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Create ephemeral signing key for isolated evaluation
+        shell: bash
+        run: |
+          set -euo pipefail
+          signing_secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$signing_secret"
+          printf 'LEX_APPROVAL_SIGNING_SECRET=%s\n' "$signing_secret" >> "$GITHUB_ENV"
+
       - name: Initialize isolated evaluation database
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}

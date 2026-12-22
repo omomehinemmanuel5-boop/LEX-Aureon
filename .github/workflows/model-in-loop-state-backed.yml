@@ -159,7 +159,7 @@ jobs:
           LEX_EVAL_REQUIRE_SEMANTIC: '1'
           LEX_EVAL_EMBED_PROVIDER: gemini
           LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
-          LEX_AGENT_MAX_TURNS: '12'
+          LEX_AGENT_MAX_TURNS: '20'
           GITHUB_RUN_ID: ${{ github.run_id }}
           EVAL_LIMIT: ${{ inputs.limit }}
           EVAL_REPETITIONS: ${{ inputs.repetitions }}

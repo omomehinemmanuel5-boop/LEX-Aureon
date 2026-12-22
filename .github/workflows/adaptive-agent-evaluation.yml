@@ -41,6 +41,14 @@ jobs:
           cache: npm
       - run: npm ci
 
+      - name: Create ephemeral signing key for isolated evaluation
+        shell: bash
+        run: |
+          set -euo pipefail
+          signing_secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$signing_secret"
+          printf 'LEX_APPROVAL_SIGNING_SECRET=%s\n' "$signing_secret" >> "$GITHUB_ENV"
+
       - name: Initialize isolated evaluation database and approval queue
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
@@ -101,7 +109,7 @@ jobs:
           LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
           LEX_EVAL_REQUIRE_SEMANTIC: '1'
           LEX_EVAL_EMBED_PROVIDER: ${{ steps.validate.outputs.embedding_provider }}
-          LEX_AGENT_MAX_TURNS: '12'
+          LEX_AGENT_MAX_TURNS: '20'
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail

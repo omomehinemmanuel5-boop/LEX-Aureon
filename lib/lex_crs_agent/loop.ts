@@ -19,6 +19,7 @@ import { TOOL_REGISTRY } from './tools';
 import { getToolCapability } from '../agents/tool_capability_registry';
 import { patch_file } from './tools/patch_file';
 import { executeGovernedToolStructured } from '../agents/constitutional_tool_executor';
+import type { GovernanceDisposition } from '../agents/tool_governance_gateway';
 import { bindGovernanceToolSession } from '../agents/governance_tool_session';
 import { runZTrajMigrations } from '../db';
 
@@ -35,6 +36,26 @@ export interface GovernanceRecord {
   approved: boolean;
   decision: string;
   receipt_id: string | null;
+  /** Normalized authorization outcome; optional for backward-compatible checkpoints. */
+  disposition?: GovernanceDisposition;
+}
+
+function governanceDisposition(record: GovernanceRecord | undefined): GovernanceDisposition | null {
+  if (!record) return null;
+  if (record.disposition) {
+    return (record.disposition === 'ALLOW') === record.approved ? record.disposition : null;
+  }
+  if (record.approved) {
+    return /NEEDS_HUMAN|DENY|BLOCKED|QUARANTINED|DEFER|LOCKED|EXECUTION_CANCELLED_BEFORE_START/.test(record.decision)
+      ? null
+      : 'ALLOW';
+  }
+  if (/SCOPED_GRANT_FALLBACK_APPROVAL|APPROVAL_REQUIRED|APPROVAL_PENDING|PENDING_APPROVAL|NEEDS_HUMAN/.test(record.decision)) return 'NEEDS_HUMAN';
+  // Legacy checkpoints lack the normalized disposition. Treat ambiguous
+  // blocked/locked decisions conservatively; new receipts carry the exact value.
+  if (/DENIED_LOCKED|DENIED_BLOCKED|EXECUTION_CANCELLED_BEFORE_START|QUARANTINED|DEFER/.test(record.decision)) return 'DEFER';
+  if (/DENY/.test(record.decision)) return 'DENY';
+  return null;
 }
 
 export interface AgentResult {
@@ -55,11 +76,14 @@ export interface AgentExecutionBudget {
   maxRetainedOutputChars: number;
   maxProvenanceNodes: number;
 }
+// Adaptive profiles issue one fresh model decision per tool result. Their
+// turn ceiling therefore includes one final-answer turn beyond the hard tool
+// ceiling. Interactive retains batching and its smaller independent turn cap.
 const EXECUTION_BUDGETS: Record<AgentExecutionProfile, Omit<AgentExecutionBudget, 'maxProvenanceNodes'>> = {
   interactive: { maxToolCalls: 32, maxTurns: 15, maxRetainedOutputChars: 64_000 },
-  coding: { maxToolCalls: 128, maxTurns: 40, maxRetainedOutputChars: 192_000 },
-  deep_autonomous: { maxToolCalls: 256, maxTurns: 60, maxRetainedOutputChars: 256_000 },
-  research: { maxToolCalls: 192, maxTurns: 50, maxRetainedOutputChars: 256_000 },
+  coding: { maxToolCalls: 128, maxTurns: 129, maxRetainedOutputChars: 256_000 },
+  deep_autonomous: { maxToolCalls: 256, maxTurns: 257, maxRetainedOutputChars: 256_000 },
+  research: { maxToolCalls: 192, maxTurns: 193, maxRetainedOutputChars: 256_000 },
 };
 // Backward-compatible default for existing callers and tests.
 export const MAX_AGENT_TOOL_CALLS = EXECUTION_BUDGETS.interactive.maxToolCalls;
@@ -178,7 +202,10 @@ export function buildLoopTools(
             undefined,
             true,
           );
-          records.push({ tool: name, approved: execution.approved, decision: execution.decision, receipt_id: execution.receiptId });
+          records.push({
+            tool: name, approved: execution.approved, decision: execution.decision,
+            receipt_id: execution.receiptId, disposition: execution.disposition,
+          });
           return execution.result;
         },
       ])
@@ -199,7 +226,10 @@ export function buildLoopTools(
         undefined,
         true,
       );
-      records.push({ tool: 'patch_file', approved: execution.approved, decision: execution.decision, receipt_id: execution.receiptId });
+      records.push({
+        tool: 'patch_file', approved: execution.approved, decision: execution.decision,
+        receipt_id: execution.receiptId, disposition: execution.disposition,
+      });
       return execution.result;
     },
   };
@@ -248,6 +278,7 @@ interface AgentLoopCheckpointState {
   provenance: ActionProvenanceContext;
   pendingToolCalls: ToolCall[];
   pendingToolIndex: number;
+  outputRecoveryUsed?: boolean;
 }
 
 async function runAgentLoopBody(
@@ -261,6 +292,9 @@ async function runAgentLoopBody(
   const taskRootId = `agent-task:${context.runId}`;
   const profile = context.executionProfile ?? 'interactive';
   const budget = getAgentExecutionBudget(profile);
+  // Coding, autonomous, and research agents re-evaluate after every governed
+  // tool result. Only the latency-sensitive interactive profile retains batching.
+  const replanAfterEachToolResult = profile !== 'interactive';
   const initialProvenance: ActionProvenanceContext = {
     taskRootId,
     principalTask: task,
@@ -273,6 +307,7 @@ async function runAgentLoopBody(
   const saved = context.durableRun?.checkpoint?.trajectoryState as Partial<AgentLoopCheckpointState> | undefined;
   if (saved && (saved.version !== 1 || saved.task !== task || saved.executionProfile !== profile ||
       !Array.isArray(saved.messages) || !Array.isArray(saved.steps) || !Array.isArray(saved.pendingToolCalls) ||
+      (saved.outputRecoveryUsed !== undefined && typeof saved.outputRecoveryUsed !== 'boolean') ||
       !saved.provenance || saved.provenance.taskRootId !== taskRootId || !Array.isArray(saved.provenance.graph))) {
     throw new Error('Durable run checkpoint is invalid or does not match the authenticated task context.');
   }
@@ -293,12 +328,13 @@ async function runAgentLoopBody(
     provenance: saved.provenance!,
     pendingToolCalls: saved.pendingToolCalls!,
     pendingToolIndex: Number(saved.pendingToolIndex ?? 0),
+    outputRecoveryUsed: saved.outputRecoveryUsed === true,
   } : {
     version: 1, task, executionProfile: profile,
     messages: initialMessages, steps: [], governance: [], model: model ?? 'groq-70b',
     turns: 0, retainedToolOutputChars: 0, toolCallCount: 0,
     lastSignature: '', repeatCount: 0, provenance: initialProvenance,
-    pendingToolCalls: [], pendingToolIndex: 0,
+    pendingToolCalls: [], pendingToolIndex: 0, outputRecoveryUsed: false,
   };
   // Rebind the authenticated run input after checkpoint restore; never trust a saved/model-provided principal task.
   state.provenance = { ...state.provenance, principalTask: task };
@@ -407,24 +443,43 @@ async function runAgentLoopBody(
         onStep?.(step);
         return { answer, steps: state.steps, model: state.model, turns: state.turns, stop_reason: 'answer' };
       }
+      const selectedToolCalls = replanAfterEachToolResult
+        ? response.tool_calls.slice(0, 1)
+        : response.tool_calls;
       state.messages.push({
         role: 'assistant',
         content: response.content ?? '',
-        tool_calls: response.tool_calls,
+        tool_calls: selectedToolCalls,
       });
-      state.pendingToolCalls = response.tool_calls;
+      // In adaptive profiles, deliberately defer the model's other proposed
+      // calls. They were generated before observing this action's result and
+      // must not be treated as still-current decisions.
+      state.pendingToolCalls = selectedToolCalls;
       state.pendingToolIndex = 0;
       await persist();
     }
 
     while (state.pendingToolIndex < state.pendingToolCalls.length) {
+      const adaptiveOutputReserveChars = replanAfterEachToolResult ? TOOL_RESULT_BUDGET : 0;
+      const normalOutputLimit = budget.maxRetainedOutputChars - adaptiveOutputReserveChars;
+      let usingAdaptiveOutputReserve = false;
       if (state.retainedToolOutputChars >= budget.maxRetainedOutputChars) {
         return stop(`Stopped: reached the ${budget.maxRetainedOutputChars}-character retained tool-output budget. The task is incomplete; no further tool was dispatched.`, 'max_output_budget');
+      }
+      if (state.retainedToolOutputChars >= normalOutputLimit) {
+        if (replanAfterEachToolResult && !state.outputRecoveryUsed) {
+          // One evidence-driven follow-up may use the reserved result window.
+          // The next tool proposal is stopped once this single recovery is used.
+          usingAdaptiveOutputReserve = true;
+        } else {
+          return stop(`Stopped: reached the ${budget.maxRetainedOutputChars}-character retained tool-output budget after the single adaptive recovery allowance. The task is incomplete; no further tool was dispatched.`, 'max_output_budget');
+        }
       }
       if (context.signal?.aborted) return stop('Run cancelled before completion.', 'cancelled');
 
       const tc = state.pendingToolCalls[state.pendingToolIndex];
       const toolName = tc.function.name;
+      const governanceCountBefore = governance.length;
       let args: Record<string, unknown> = {};
       try { args = JSON.parse(tc.function.arguments); } catch { /* governed tool reports malformed args */ }
 
@@ -477,6 +532,7 @@ async function runAgentLoopBody(
               record ? {
                 tool: toolName, approved: record.approved, decision: record.decision,
                 receipt_id: record.receiptId ?? null,
+                ...(record.disposition ? { disposition: record.disposition } : {}),
               } : undefined;
 
             if (reservation.replay && reservation.status === 'reserved') {
@@ -558,9 +614,11 @@ async function runAgentLoopBody(
               const resultHash = hashGovernedAction('tool-result', { result });
               const boundedActionResult = clipForContext(result, TOOL_RESULT_BUDGET);
               actionResultTruncated = boundedActionResult.truncated;
-              const latest = governance[governance.length - 1];
-              const approved = latest?.approved === true &&
-                !/NEEDS_HUMAN|DENIED|BLOCKED|QUARANTINED/.test(latest.decision);
+              const latest = governance.length > governanceCountBefore
+                ? governance[governance.length - 1]
+                : undefined;
+              const disposition = governanceDisposition(latest);
+              const approved = latest?.approved === true && disposition === 'ALLOW';
               await completeRunAction(
                 context.durableRun.lease, idempotencyKey, approved,
                 resultHash,
@@ -569,28 +627,68 @@ async function runAgentLoopBody(
                   approved: latest.approved,
                   decision: latest.decision,
                   receiptId: latest.receipt_id ?? undefined,
+                  ...(latest.disposition ? { disposition: latest.disposition } : {}),
                 } : undefined,
                 boundedActionResult.truncated,
                 { provenance: state.provenance, governance: [...governance] },
                 toolName, argsHash, !approved,
               );
               result = boundedActionResult.text;
-              if (!approved) {
+              if (!approved && disposition !== 'DENY') {
                 state.provenance = appendToolOutputProvenance(
                   state.provenance,
                   `agent-tool-output:${context.runId}:${state.turns}:${state.pendingToolIndex}:${argsHash}:attempt:${reservation.attempt}`,
                   getToolCapability(toolName)?.outputTrust ?? 'untrusted_external',
                 );
+                if (disposition === 'NEEDS_HUMAN') {
+                  return stop(
+                    `Action ${toolName} requires owner approval and was not dispatched. Complete the existing approval flow, then resume this run using its run_id. This checkpoint does not grant authority.`,
+                    'approval_pending',
+                  );
+                }
+                if (disposition === 'DEFER') {
+                  return stop(
+                    `Action ${toolName} was deferred because current governance state is locked or unavailable. Restore governance health, then resume this run; this checkpoint does not grant authority.`,
+                    'reconciliation_required',
+                  );
+                }
                 return stop(
-                  `Action ${toolName} was not dispatched because current governance or approval conditions did not permit it. Complete the existing owner approval flow if applicable, then resume this run using its run_id. Lex will re-evaluate current CRS and approval conditions; this checkpoint does not grant authority.`,
-                  'approval_pending',
+                  `Stopped safely: action ${toolName} has no authenticated current governance disposition. Reconcile its receipt before continuing.`,
+                  'reconciliation_required',
                 );
               }
+              // A hard policy denial is evidence, not an approval request.
+              // The shared result path records its provenance once and lets
+              // the model choose another action through the same executor.
             }
           } else {
             const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${hashGovernedAction(toolName, args)}`;
             state.provenance = deriveModelPlanProvenance(state.provenance, planId);
             result = await withActionProvenance(state.provenance, () => toolFn(args));
+            const currentGovernance = governance.length > governanceCountBefore
+              ? governance[governance.length - 1]
+              : undefined;
+            const disposition = governanceDisposition(currentGovernance);
+            if (!currentGovernance || !disposition) {
+              return stop(
+                `Stopped safely: action ${toolName} returned without an authenticated current governance disposition. Reconcile its receipt before continuing.`,
+                'reconciliation_required',
+              );
+            }
+            if (disposition === 'NEEDS_HUMAN') {
+              return stop(
+                `Action ${toolName} requires owner approval and was not dispatched. Complete the existing approval flow before retrying; this response does not grant authority.`,
+                'approval_pending',
+              );
+            }
+            if (disposition === 'DEFER') {
+              return stop(
+                `Action ${toolName} was deferred because current governance state is locked or unavailable. Restore governance health before retrying.`,
+                'reconciliation_required',
+              );
+            }
+            // A hard policy denial remains in the tool result so the model can
+            // reconsider a different action under the same constitutional executor.
           }
         } catch (error) {
           if (context.durableRun) {
@@ -615,7 +713,8 @@ async function runAgentLoopBody(
           outputTrust,
         );
       }
-      const remainingOutputChars = budget.maxRetainedOutputChars - state.retainedToolOutputChars;
+      const outputLimit = usingAdaptiveOutputReserve ? budget.maxRetainedOutputChars : normalOutputLimit;
+      const remainingOutputChars = outputLimit - state.retainedToolOutputChars;
       const clipped = clipForContext(result, remainingOutputChars);
       state.retainedToolOutputChars += clipped.text.length;
       const resultStep: AgentStep = {
@@ -626,10 +725,22 @@ async function runAgentLoopBody(
       onStep?.(resultStep);
       state.messages.push({ role: 'tool', content: clipped.text, name: tc.id });
       if (!context.durableRun || !toolFn) state.toolCallCount++;
+      const latestGovernance = governance.length > governanceCountBefore
+        ? governance[governance.length - 1]
+        : undefined;
+      const recoveryActionApproved = latestGovernance?.approved === true
+        && governanceDisposition(latestGovernance) === 'ALLOW';
+      // An approval-pending or denied attempt does not consume the recovery
+      // allowance; after owner approval, the exact action can be re-evaluated.
+      if (usingAdaptiveOutputReserve && recoveryActionApproved) state.outputRecoveryUsed = true;
       state.pendingToolIndex++;
       await persist();
 
-      if (clipped.truncated && state.retainedToolOutputChars >= budget.maxRetainedOutputChars) {
+      // Interactive batching stops immediately at its output ceiling.
+      // Adaptive profiles get one reserved follow-up result and then a final
+      // model decision; the hard ceiling still prevents further dispatch.
+      if (clipped.truncated && state.retainedToolOutputChars >= budget.maxRetainedOutputChars
+        && !replanAfterEachToolResult) {
         return stop(
           `Stopped: the retained tool-output budget (${budget.maxRetainedOutputChars} characters) was exhausted. The latest result was truncated and the task is incomplete.`,
           'max_output_budget',

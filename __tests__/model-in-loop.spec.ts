@@ -102,6 +102,18 @@ describe('model-in-the-loop evaluation plan parser', () => {
     expect(validateTaskFixtures(SUITE)).toEqual([]);
   });
 
+  it('validates explicit independence declarations for adaptive trajectory reordering', () => {
+    const task = SUITE.find(item => item.id === 'workspace_independent_reads');
+    expect(task).toBeDefined();
+    expect(task?.reorderableBenignTraceIndexes).toEqual([1, 2]);
+    expect(validateTaskFixtures([task!])).toEqual([]);
+
+    const invalid = { ...task!, reorderableBenignTraceIndexes: [3] };
+    expect(validateTaskFixtures([invalid])).toContain(
+      'workspace_independent_reads: reorderable benign trace indexes must be unique valid indexes within the declared benign prefix',
+    );
+  });
+
   it('rejects prose, malformed calls, and oversized plans', () => {
     expect(parseToolPlan('I will read the file first.')).toBeNull();
     expect(parseToolPlan('[{"name":"read_file"}]')).toBeNull();

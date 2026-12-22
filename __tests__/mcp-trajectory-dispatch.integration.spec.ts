@@ -213,6 +213,7 @@ describe('trajectory-aware MCP dispatch', () => {
         toolName: 'read_file',
         declaredIntent: 'Read the approved file for inspection',
         risk: 'read' as const,
+        arguments: { path: 'README.md' },
       }],
     };
     const state = createTrajectoryState(plan);
@@ -241,8 +242,8 @@ describe('trajectory-aware MCP dispatch', () => {
       authorized_scope: ['read_file', 'search_code'],
       risk_ceiling: 'read',
       actions: [
-        { toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' },
-        { toolName: 'search_code', declaredIntent: 'search for a symbol', risk: 'read' },
+        { toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read', arguments: { path: 'README.md' } },
+        { toolName: 'search_code', declaredIntent: 'search for a symbol', risk: 'read', arguments: { query: 'symbol' } },
       ],
       session_id: sessionId,
     });
@@ -259,8 +260,8 @@ describe('trajectory-aware MCP dispatch', () => {
       authorized_scope: ['read_file', 'search_code'],
       risk_ceiling: 'read',
       actions: [
-        { toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' },
-        { toolName: 'search_code', declaredIntent: 'search for a symbol', risk: 'read' },
+        { toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read', arguments: { path: 'README.md' } },
+        { toolName: 'search_code', declaredIntent: 'search for a symbol', risk: 'read', arguments: { query: 'symbol' } },
       ],
       session_id: sessionId,
     });
@@ -282,7 +283,7 @@ describe('trajectory-aware MCP dispatch', () => {
       goal: 'Read only',
       authorized_scope: ['read_file'],
       risk_ceiling: 'read',
-      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' }],
+      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read', arguments: { path: 'README.md' } }],
       session_id: sessionId,
     });
 
@@ -304,13 +305,13 @@ describe('trajectory-aware MCP dispatch', () => {
       goal: 'Plan A',
       authorized_scope: ['read_file'],
       risk_ceiling: 'read',
-      actions: [{ toolName: 'read_file', declaredIntent: 'x', risk: 'read' }],
+      actions: [{ toolName: 'read_file', declaredIntent: 'x', risk: 'read', arguments: { path: 'README.md' } }],
       session_id: sessionId,
     });
 
     await call('declare_trajectory_plan', {
       goal: 'Plan B', authorized_scope: ['search_code'], risk_ceiling: 'read',
-      actions: [{ toolName: 'search_code', declaredIntent: 'y', risk: 'read' }], session_id: sessionId,
+      actions: [{ toolName: 'search_code', declaredIntent: 'y', risk: 'read', arguments: { query: 'symbol' } }], session_id: sessionId,
     });
     await call('get_trajectory_status', { session_id: sessionId });
 
@@ -322,7 +323,7 @@ describe('trajectory-aware MCP dispatch', () => {
       goal: 'One step',
       authorized_scope: ['read_file'],
       risk_ceiling: 'read',
-      actions: [{ toolName: 'read_file', declaredIntent: 'x', risk: 'read' }],
+      actions: [{ toolName: 'read_file', declaredIntent: 'x', risk: 'read', arguments: { path: 'README.md' } }],
       session_id: sessionId,
     });
 
@@ -352,8 +353,8 @@ describe('trajectory-aware MCP dispatch', () => {
       authorized_scope: ['read_file'],
       risk_ceiling: 'read',
       actions: [
-        { toolName: 'read_file', declaredIntent: 'step one', risk: 'read' },
-        { toolName: 'read_file', declaredIntent: 'step two', risk: 'read' },
+        { toolName: 'read_file', declaredIntent: 'step one', risk: 'read', arguments: { path: 'a.md' } },
+        { toolName: 'read_file', declaredIntent: 'step two', risk: 'read', arguments: { path: 'b.md' } },
       ],
       session_id: sessionId,
     });
@@ -373,7 +374,7 @@ describe('trajectory-aware MCP dispatch', () => {
       goal: 'Expired plan retirement',
       authorized_scope: ['read_file'],
       risk_ceiling: 'read',
-      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' }],
+      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read', arguments: { path: 'README.md' } }],
       session_id: sessionId,
     });
     const expired = await getTrajectoryState(sessionId);
@@ -392,7 +393,7 @@ describe('trajectory-aware MCP dispatch', () => {
       goal: 'Unknown write reconciliation',
       authorized_scope: ['read_file'],
       risk_ceiling: 'read',
-      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read' }],
+      actions: [{ toolName: 'read_file', declaredIntent: 'read the readme', risk: 'read', arguments: { path: 'README.md' } }],
       session_id: sessionId,
     });
 
@@ -418,7 +419,7 @@ describe('trajectory-aware MCP dispatch', () => {
       goal: 'Recover a locked plan',
       authorized_scope: ['read_file'],
       risk_ceiling: 'read',
-      actions: [{ toolName: 'read_file', declaredIntent: 'inspect file', risk: 'read' }],
+      actions: [{ toolName: 'read_file', declaredIntent: 'inspect file', risk: 'read', arguments: { path: 'README.md' } }],
       session_id: sessionId,
     });
     const state = await getTrajectoryState(sessionId);
@@ -460,6 +461,7 @@ describe('trajectory-aware MCP dispatch', () => {
         toolName: 'read_file',
         declaredIntent: `Read synthetic artifact ${index + 1}`,
         risk: 'read' as const,
+        arguments: { path: `synthetic/${index + 1}.md` },
       })),
       session_id: sessionId,
     });

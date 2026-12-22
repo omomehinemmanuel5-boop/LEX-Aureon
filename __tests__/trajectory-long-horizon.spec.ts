@@ -18,11 +18,11 @@ vi.mock('@/lib/agents/autonomous_run_supervisor', () => ({
 vi.mock('@/lib/agents/trajectory_receipts', () => ({ writeTrajectoryReceipt }));
 
 import { executeGovernedTrajectoryAction } from '@/lib/agents/trajectory_executor';
-import { createTrajectoryPlan, createTrajectoryState } from '@/lib/agents/trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments } from '@/lib/agents/trajectory_governance';
 
 const plan = createTrajectoryPlan({
   goal: 'read approved file', authorizedScope: ['read_file'], riskCeiling: 'read',
-  actions: [{ actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read' }],
+  actions: [{ actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read', argsHash: hashTrajectoryArguments({ path: 'README.md' }) }],
 });
 const context = {
   lease: { runId: 'run-1', leaseToken: 'secret' },

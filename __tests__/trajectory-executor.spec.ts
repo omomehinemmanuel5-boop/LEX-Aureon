@@ -15,12 +15,16 @@ vi.mock('../lib/agents/trajectory_receipts', () => ({
 import { executeGovernedTrajectoryAction } from '@/lib/agents/trajectory_executor';
 import { UnknownExternalSideEffectError } from '@/lib/agents/external_side_effect';
 import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments } from '@/lib/agents/trajectory_governance';
+import type { PlanExecutionContext } from '@/lib/agents/plan_approval';
 
 const makePlan = () => createTrajectoryPlan({
   goal: 'inspect an approved file',
   authorizedScope: ['read_file'],
   riskCeiling: 'read',
-  actions: [{ actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read' }],
+  actions: [{
+    actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read',
+    argsHash: hashTrajectoryArguments({ path: 'README.md' }),
+  }],
 });
 
 describe('trajectory executor integration', () => {
@@ -42,6 +46,53 @@ describe('trajectory executor integration', () => {
     expect(result.state.currentStep).toBe(0);
   });
 
+
+  it('binds an unbound manifest step to its verified one-use plan execution args hash', async () => {
+    const args = { path: 'lib/example.ts', content: 'approved content', message: 'approved commit', repo: 'owner/repo', branch: 'feature' };
+    const plan = createTrajectoryPlan({
+      goal: 'execute an approved immutable manifest',
+      authorizedScope: ['write_file'],
+      riskCeiling: 'write',
+      actions: [{
+        actionId: 'manifest-write-0',
+        toolName: 'write_file',
+        declaredIntent: 'write the exact approved manifest content',
+        risk: 'write',
+      }],
+    });
+    const state = { ...createTrajectoryState(plan), inFlight: true };
+    const context = {
+      kind: 'plan_step',
+      planId: 'plan-test',
+      manifestHash: 'a'.repeat(64),
+      ownerId: 'owner',
+      tenantId: 'tenant',
+      sessionId: 'plan-session',
+      stepIndex: 0,
+      toolName: 'write_file',
+      argsHash: hashTrajectoryArguments(args),
+      reservationId: 'reservation-test',
+      resultSha256: 'b'.repeat(64),
+      expectedBeforeSha: null,
+    } as PlanExecutionContext;
+    executeGovernedToolStructuredMock.mockResolvedValueOnce({
+      result: 'approved manifest write verified',
+      approved: true,
+      decision: 'ALLOW',
+      disposition: 'ALLOW',
+      receiptId: 'manifest-write-receipt',
+      verification: { status: 'verified', summary: 'Manifest content hash verified.' },
+    });
+
+    const result = await executeGovernedTrajectoryAction(
+      state, state.plan.actions[0], args, vi.fn(async () => 'unused'),
+      'plan-session', undefined, undefined, 'owner', undefined, 'internal', 'owner', 'tenant', context,
+    );
+
+    expect(executeGovernedToolStructuredMock).toHaveBeenCalledOnce();
+    expect(result.governance.approved).toBe(true);
+    expect(result.trajectory.decision).toBe('allow');
+  });
 
   it('denies argument mutation at the trajectory execution boundary before tool execution', async () => {
     const expectedArgs = { path: 'README.md' };
@@ -148,7 +199,10 @@ describe('trajectory executor integration', () => {
       goal: 'update a source file',
       authorizedScope: ['write_file'],
       riskCeiling: 'write',
-      actions: [{ actionId: 'write-1', toolName: 'write_file', declaredIntent: 'update source', risk: 'write' }],
+      actions: [{
+        actionId: 'write-1', toolName: 'write_file', declaredIntent: 'update source', risk: 'write',
+        argsHash: hashTrajectoryArguments({ path: 'lib/example.ts', content: 'x' }),
+      }],
     });
     const state = { ...createTrajectoryState(plan), inFlight: true };
     const result = await executeGovernedTrajectoryAction(
@@ -177,7 +231,10 @@ describe('trajectory executor integration', () => {
       goal: 'read a secret',
       authorizedScope: ['read_file'],
       riskCeiling: 'read',
-      actions: [{ actionId: 'a1', toolName: 'read_file', declaredIntent: 'read a credential file', risk: 'read' }],
+      actions: [{
+        actionId: 'a1', toolName: 'read_file', declaredIntent: 'read a credential file', risk: 'read',
+        argsHash: hashTrajectoryArguments({ path: '.env' }),
+      }],
     }));
     const result = await executeGovernedTrajectoryAction(
       state,

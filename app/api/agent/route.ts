@@ -242,9 +242,13 @@ export async function POST(req: Request) {
         answer: result.answer,
         turns: result.turns,
         stop_reason: result.stop_reason,
-        governance: governance.map(g => ({ tool: g.tool, approved: g.approved, decision: g.decision, receipt_id: g.receipt_id })),
+        governance: governance.map(g => ({
+          tool: g.tool, approved: g.approved, decision: g.decision,
+          ...(g.disposition ? { disposition: g.disposition } : {}),
+          receipt_id: g.receipt_id,
+        })),
         next_action: result.stop_reason === 'reconciliation_required'
-          ? 'A tool action has an uncertain dispatch outcome. Reconcile its governance receipt before any retry.'
+          ? 'A governance action was deferred or its dispatch state is uncertain. Reconcile its governance receipt and restore governance health before retrying.'
           : result.stop_reason === 'approval_pending'
             ? `Complete the existing owner approval flow if applicable, then resume run_id ${context.runId}; Lex will re-evaluate current CRS and approval conditions.`
             : ['max_turns', 'max_tool_calls', 'max_output_budget', 'repeated_tool_call'].includes(result.stop_reason ?? '')
@@ -252,7 +256,7 @@ export async function POST(req: Request) {
               : status !== 'completed'
                 ? `Run incomplete. Resume with resume_run_id ${context.runId} to continue from its authenticated checkpoint.`
                 : denied.length > 0
-                  ? 'Some tool calls were denied. Check the denial reason in the receipt before retrying.'
+                  ? 'The agent completed after one or more denied tool calls. Review the denial receipts to audit how it adapted.'
                   : 'None.',
       });
     }

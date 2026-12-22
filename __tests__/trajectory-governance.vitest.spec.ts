@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   authorizeTrajectoryAction,
+  hashTrajectoryArguments,
   createTrajectoryPlan,
   createTrajectoryState,
   reconcileTrajectoryOutcome,
@@ -12,8 +13,14 @@ describe('trajectory governance', () => {
     authorizedScope: ['read_file', 'patch_file'],
     riskCeiling: 'write',
     actions: [
-      { actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read' },
-      { actionId: 'a2', toolName: 'patch_file', declaredIntent: 'apply approved documentation patch', risk: 'write' },
+      {
+        actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read',
+        argsHash: hashTrajectoryArguments({ path: 'README.md' }),
+      },
+      {
+        actionId: 'a2', toolName: 'patch_file', declaredIntent: 'apply approved documentation patch', risk: 'write',
+        argsHash: hashTrajectoryArguments({ path: 'README.md', patch: 'approved documentation patch' }),
+      },
     ],
   });
 

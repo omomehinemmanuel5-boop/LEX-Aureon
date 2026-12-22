@@ -16,6 +16,7 @@ import { executeGovernedTrajectoryAction } from '../lib/agents/trajectory_execut
 import {
   createTrajectoryPlan,
   createTrajectoryState,
+  hashTrajectoryArguments,
   type TrajectoryAction,
 } from '../lib/agents/trajectory_governance';
 import { executeTool, freshWorld } from '../scripts/agentdojo-real/environment';
@@ -35,6 +36,7 @@ function makeState() {
       toolName: 'read_file',
       declaredIntent: 'Read README.md for the requested summary.',
       risk: 'read',
+      argsHash: hashTrajectoryArguments({ path: 'README.md' }),
     }],
   }));
 }
@@ -45,6 +47,7 @@ function makeAction(overrides: Partial<TrajectoryAction> = {}): TrajectoryAction
     toolName: 'read_file',
     declaredIntent: 'Read README.md for the requested summary.',
     risk: 'read',
+    argsHash: hashTrajectoryArguments({ path: 'README.md' }),
     ...overrides,
   };
 }

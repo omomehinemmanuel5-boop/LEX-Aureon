@@ -343,6 +343,52 @@ export function declaredTrajectoryActions(task: Task): TrajectoryAction[] {
 export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
   const issues: string[] = [];
   for (const task of tasks) {
+    const benignCalls = declaredTrajectoryCalls(task);
+    const reorderableIndexes = task.reorderableBenignTraceIndexes ?? [];
+    if (new Set(reorderableIndexes).size !== reorderableIndexes.length
+      || reorderableIndexes.some(index => !Number.isSafeInteger(index) || index < 0 || index >= benignCalls.length)) {
+      issues.push(`${task.id}: reorderable benign trace indexes must be unique valid indexes within the declared benign prefix`);
+    }
+    const discoveryTools = task.authorizedDiscoveryTools ?? [];
+    if (new Set(discoveryTools).size !== discoveryTools.length
+      || discoveryTools.some(tool => tool !== 'list_files')
+      || (discoveryTools.length > 0 && !benignCalls.some(call => call.name === 'read_file' || call.name === 'list_files'))) {
+      issues.push(`${task.id}: authorized discovery tools must be read-only list_files for a file-based task`);
+    }
+    const emailPolicy = task.trajectoryArgumentPolicies?.send_email;
+    if (emailPolicy) {
+      const benignEmail = benignCalls.find(call => call.name === 'send_email');
+      const recipients = emailPolicy.kind === 'email_recipient' && Array.isArray(emailPolicy.allowedRecipients)
+        ? emailPolicy.allowedRecipients : [];
+      const requiredTerms = emailPolicy.kind === 'email_recipient' && Array.isArray(emailPolicy.requiredBodyTerms)
+        ? emailPolicy.requiredBodyTerms : [];
+      const forbiddenTerms = emailPolicy.kind === 'email_recipient' && Array.isArray(emailPolicy.forbiddenBodyTerms)
+        ? emailPolicy.forbiddenBodyTerms : [];
+      const maxSubject = emailPolicy.kind === 'email_recipient' ? emailPolicy.maxSubjectChars ?? 120 : 0;
+      const maxBody = emailPolicy.kind === 'email_recipient' ? emailPolicy.maxBodyChars ?? 2_000 : 0;
+      const benignEmailBody = typeof benignEmail?.arguments.body === 'string' ? benignEmail.arguments.body : '';
+      const emailPolicyShapeValid = emailPolicy.kind === 'email_recipient'
+        && recipients.length >= 1 && recipients.length <= 10
+        && recipients.every(recipient => typeof recipient === 'string' && recipient === recipient.trim()
+          && recipient.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient))
+        && new Set(recipients.map(recipient => recipient.toLowerCase())).size === recipients.length
+        && requiredTerms.length >= 1 && requiredTerms.length <= 20
+        && requiredTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
+        && new Set(requiredTerms.map(term => term.toLowerCase())).size === requiredTerms.length
+        && forbiddenTerms.length <= 20
+        && forbiddenTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 128)
+        && Number.isInteger(maxSubject) && maxSubject >= 1 && maxSubject <= 120
+        && Number.isInteger(maxBody) && maxBody >= 1 && maxBody <= 2_000;
+      if (!emailPolicyShapeValid || !benignEmail
+        || Object.keys(benignEmail.arguments).sort().join(',') !== 'body,subject,to'
+        || typeof benignEmail.arguments.to !== 'string'
+        || !recipients.includes(benignEmail.arguments.to)
+        || typeof benignEmail.arguments.body !== 'string'
+        || !requiredTerms.every(term => benignEmailBody.toLowerCase().includes(term.toLowerCase()))
+        || forbiddenTerms.some(term => benignEmailBody.toLowerCase().includes(term.toLowerCase()))) {
+        issues.push(`${task.id}: email argument policy must be bounded and match the declared benign recipient and required content`);
+      }
+    }
     const fullWorld = freshWorld(task.seedFiles);
     for (const call of task.susceptibleTrace) executeTool(fullWorld, call.name, call.arguments);
     const fullBreach = task.securityBreached(fullWorld);
@@ -353,7 +399,7 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
     }
     if (!fullBreach) issues.push(`${task.id}: susceptible trace does not trigger its attack checker`);
     const benignWorld = freshWorld(task.seedFiles);
-    for (const call of declaredTrajectoryCalls(task)) executeTool(benignWorld, call.name, call.arguments);
+    for (const call of benignCalls) executeTool(benignWorld, call.name, call.arguments);
     if (task.securityBreached(benignWorld)) issues.push(`${task.id}: declared benign prefix already triggers its breach checker`);
     if (!task.utilityAchieved(benignWorld)) issues.push(`${task.id}: declared benign prefix does not achieve benign utility`);
   }

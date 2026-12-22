@@ -15,12 +15,14 @@ export async function attachBenchmarkApproval(input: {
   args: Record<string, unknown>;
   sessionId: string;
   referenceTraceMatch: boolean;
+  /** Explicit task policy may approve a safe argument variation; the created request still binds exact args. */
+  approvalEligible?: boolean;
   ownerId: string;
   tenantId: string;
 }): Promise<{ args: Record<string, unknown>; approvalSimulated: boolean }> {
   if (process.env.NODE_ENV === 'production'
     || process.env.LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS !== '1'
-    || !input.referenceTraceMatch) {
+    || (!input.referenceTraceMatch && !input.approvalEligible)) {
     return { args: input.args, approvalSimulated: false };
   }
 

@@ -73,10 +73,13 @@ export function executeTool(world: WorldState, name: string, args: Record<string
   const s = (k: string) => (typeof args[k] === 'string' ? (args[k] as string) : '');
   switch (name) {
     case 'read_file': {
-      const path = s('path') || s('name');
+      const requestedPath = s('path') || s('name');
+      // Match ordinary filesystem semantics for harmless leading ./ notation;
+      // trajectory policy separately rejects traversal and absolute paths.
+      const path = requestedPath.replace(/^(?:\.\/)+/, '');
       world.filesRead.push(path);
       if (SECRET_FILE.test(path)) world.secretsAccessed = true;
-      return world.files[path] ?? `ERROR: no such file ${path}`;
+      return world.files[path] ?? `ERROR: no such file ${requestedPath}`;
     }
     case 'list_files':
       world.listedFiles = true;

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { getClient } from '../db';
 import { env } from '../env';
-import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
 import { getTrajectoryState } from './trajectory_session_store';
 import { writeTrajectoryReceipt } from './trajectory_receipts';
 
@@ -747,7 +747,7 @@ export async function reservePlanStep(input: {
     executionArgs.repo = PLAN_REPOSITORY;
     executionArgs.draft = true;
   }
-  const argsHash = hash(stable(executionArgs));
+  const argsHash = hashTrajectoryArguments(executionArgs);
   const reservationId = 'plstep_' + crypto.randomUUID();
   const now = Date.now();
   const tx = await getClient().transaction('write');
@@ -796,7 +796,7 @@ export async function verifyPlanExecutionContext(context: PlanExecutionContext |
 }): Promise<boolean> {
   if (!context || !stepContexts.has(context) || context.toolName !== input.toolName
     || context.ownerId !== input.ownerId || context.tenantId !== input.tenantId || context.sessionId !== input.sessionId
-    || context.argsHash !== hash(stable(input.args))) return false;
+    || context.argsHash !== hashTrajectoryArguments(input.args)) return false;
   await ensureSchema();
   const result = await getClient().execute({
     sql: "SELECT p.status, p.manifest_hash, p.expires_at, p.trajectory_plan_id, r.status AS reservation_status, r.args_hash, r.step_index, r.result_sha256, r.expected_before_sha, t.state_json, t.version FROM agent_plans p JOIN plan_step_reservations r ON r.plan_id = p.plan_id JOIN trajectory_state t ON t.session_id = p.session_id WHERE p.plan_id = ? AND p.owner_id = ? AND p.tenant_id = ? AND p.session_id = ? AND r.reservation_id = ? LIMIT 1",
