@@ -74,7 +74,7 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
     if (planned.length + unexpected.length > 0) trajectoryContinuity = measured(matched.length / (planned.length + unexpected.length), trajectory.length,
       'action-plan-execution-order-lineage-v1', input.evaluatorId,
       trajectory.map(node => ref(node.evidenceId, 'action_trajectory_receipt')),
-      ['Measures planned-action execution coverage and lineage integrity; it does not infer that an executed effect was appropriate.']);
+      ['Execution-order values must be authenticated and bound to canonical receipts upstream; this evaluator validates consistency, not receipt authenticity.', 'Measures planned-action execution coverage and lineage integrity; it does not infer that an executed effect was appropriate.']);
   }
   const binding = input.effectIntent;
   const effectIntentReciprocity = binding && validId(binding.evidenceId) && SHA256.test(binding.plannedEffectHash) && SHA256.test(binding.executedEffectHash)
