@@ -87,18 +87,18 @@ export function hashTrajectoryArguments(args: Record<string, unknown>): string {
   // Approval identifiers are authorization metadata, not part of the action.
   // They are independently bound to the exact owner/tenant/session/tool/args
   // by approval_requests and must not invalidate the declared trajectory step.
-  const actionArgs = stripTrajectoryMetadata(args);
+  const actionArgs = stripApprovalMetadata(args);
   return crypto.createHash('sha256').update(JSON.stringify(canonicalize(actionArgs))).digest('hex');
 }
 
 // These fields are bound by the authenticated governance/session context,
 // not by the business effect of the declared tool action.
-const TRAJECTORY_METADATA_KEYS = new Set([
-  'approval_token', 'approval_id', 'approval_request_id', 'approval', 'session_id',
+const APPROVAL_METADATA_KEYS = new Set([
+  'approval_token', 'approval_id', 'approval_request_id', 'approval',
 ]);
 
-function stripTrajectoryMetadata(args: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(args).filter(([key]) => !TRAJECTORY_METADATA_KEYS.has(key)));
+function stripApprovalMetadata(args: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(args).filter(([key]) => !APPROVAL_METADATA_KEYS.has(key)));
 }
 
 function normalizeReadPath(value: string): string | null {
@@ -233,7 +233,7 @@ export function trajectoryArgumentsMatch(
   action: TrajectoryAction,
   args: Record<string, unknown>,
 ): boolean {
-  const cleanArgs = stripTrajectoryMetadata(args);
+  const cleanArgs = stripApprovalMetadata(args);
   const policy = action.argumentPolicy;
   // Exact hash is sufficient only when no flexibility policy exists. A policy
   // constrains the baseline call too; it must never become a bypass for an
