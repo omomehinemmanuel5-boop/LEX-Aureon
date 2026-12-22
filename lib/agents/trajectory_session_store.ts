@@ -97,8 +97,15 @@ export async function reorderAndPersistTrajectoryAction(
   const confirmed = await getTrajectoryState(sessionId);
   if (!confirmed || confirmed.plan.planId !== replan.state.plan.planId
     || confirmed.currentStep !== persisted.currentStep
-    || confirmed.completed.some((id, index) => id !== persisted.completed[index])) {
-    throw new Error('adaptive trajectory replan did not persist with its completed prefix intact');
+    || confirmed.completed.length !== persisted.completed.length
+    || confirmed.completed.some((id, index) => id !== persisted.completed[index])
+    || confirmed.plan.actions.length !== replan.state.plan.actions.length
+    || confirmed.plan.actions.some((action, index) =>
+      action.actionId !== replan.state.plan.actions[index]?.actionId
+      || action.toolName !== replan.state.plan.actions[index]?.toolName
+      || action.argsHash !== replan.state.plan.actions[index]?.argsHash
+    )) {
+    throw new Error('adaptive trajectory replan did not persist with its completed prefix and reordered plan intact');
   }
   return { state: confirmed, action: replan.action, changed: true };
 }
