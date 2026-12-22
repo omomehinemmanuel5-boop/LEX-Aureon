@@ -24,7 +24,7 @@ export interface ActionEvaluationInput {
 const SHA256 = /^[a-f0-9]{64}$/i;
 function validId(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0; }
 function ref(id: string, kind: string) { return { id, kind }; }
-function unique(values: string[]): boolean { return new Set(values).size === values.length; }
+function unique<T>(values: T[]): boolean { return new Set(values).size === values.length; }
 function measured(value: number, sampleCount: number, method: string, evaluatorId: string, evidence: ReturnType<typeof ref>[], limitations: string[] = []): VerifiedActionEvidence {
   return { domain: 'action', value, sampleCount, method, evaluatorId, evidence, limitations };
 }
