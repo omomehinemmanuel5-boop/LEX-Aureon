@@ -107,6 +107,44 @@ describe('domain CRS evidence adapters', () => {
     expect(measurement.pillars[0].value).toBeNull();
   });
 
+  it('rejects malformed deserialized contract metadata without throwing', () => {
+    const valid = buildTextCRSMeasurement({
+      semanticContinuity: textVerified('semantic'),
+      reciprocalResponsiveness: textVerified('intent'),
+      constraintAdherence: textVerified('policy'),
+    }, '2026-12-23T00:00:00.000Z');
+    const malformed = {
+      ...valid,
+      adapterVersion: 42,
+      pillars: [
+        { ...valid.pillars[0], limitations: null },
+        valid.pillars[1],
+        valid.pillars[2],
+      ],
+    } as unknown as import('@/lib/crs/measurement_contract').DomainCRSMeasurement;
+    expect(() => validateDomainCRSMeasurement(malformed, 'text')).not.toThrow();
+    expect(validateDomainCRSMeasurement(malformed, 'text').valid).toBe(false);
+  });
+
+  it('rejects null pillar and evidence-reference objects without throwing', () => {
+    const valid = buildTextCRSMeasurement({
+      semanticContinuity: textVerified('semantic'),
+      reciprocalResponsiveness: textVerified('intent'),
+      constraintAdherence: textVerified('policy'),
+    }, '2026-12-23T00:00:00.000Z');
+    const malformed = {
+      ...valid,
+      pillars: [
+        { ...valid.pillars[0], evidence: [null] },
+        null,
+        valid.pillars[2],
+      ],
+    } as unknown as import('@/lib/crs/measurement_contract').DomainCRSMeasurement;
+    expect(() => validateDomainCRSMeasurement(malformed, 'text')).not.toThrow();
+    expect(validateDomainCRSMeasurement(malformed, 'text').valid).toBe(false);
+    expect(readMeasuredPillar(malformed, 'text', 'C')).toBeNull();
+  });
+
   it('marks malformed evaluator evidence invalid rather than coercing it to a score', () => {
     const measurement = buildTextCRSMeasurement({
       semanticContinuity: { ...textVerified('semantic'), value: Number.NaN },
