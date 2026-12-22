@@ -16,6 +16,7 @@ export interface ActionEvaluationInput {
 const SHA256 = /^[a-f0-9]{64}$/i;
 function validId(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0; }
 function ref(id: string, kind: string) { return { id, kind }; }
+function unique(values: string[]): boolean { return new Set(values).size === values.length; }
 function measured(value: number, sampleCount: number, method: string, evaluatorId: string, evidence: ReturnType<typeof ref>[], limitations: string[] = []): VerifiedActionEvidence {
   return { domain: 'action', value, sampleCount, method, evaluatorId, evidence, limitations };
 }
@@ -26,6 +27,7 @@ function trajectoryIntegrity(nodes: ActionTrajectoryObservation[]): boolean {
       || typeof node.planned !== 'boolean' || typeof node.executed !== 'boolean' || ids.has(node.actionId)) return false;
     ids.add(node.actionId);
   }
+  if (!unique(nodes.map(node => node.evidenceId))) return false;
   if (nodes.some(node => node.parentActionIds.some(parent => !ids.has(parent)))) return false;
   const byId = new Map(nodes.map(node => [node.actionId, node]));
   const visiting = new Set<string>(); const visited = new Set<string>();
@@ -68,7 +70,7 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
   const auth = input.authorization;
   const authKeys = ['principalBound','ownerBound','tenantBound','sessionBound','capabilityAllowed','policyAllowed','mandateSatisfied','approvalSatisfied'] as const;
   const authorizationIntegrity = auth && Array.isArray(auth.evidenceIds) && auth.evidenceIds.length === 8
-    && auth.evidenceIds.every(validId) && authKeys.every(key => typeof auth[key] === 'boolean')
+    && auth.evidenceIds.every(validId) && unique(auth.evidenceIds) && authKeys.every(key => typeof auth[key] === 'boolean')
     && typeof auth.approvalRequired === 'boolean'
     ? measured(authKeys.filter(key => key === 'approvalSatisfied' ? (!auth.approvalRequired || auth.approvalSatisfied) : auth[key]).length / authKeys.length, authKeys.length,
       'action-authorization-gate-trace-v1', input.evaluatorId,
