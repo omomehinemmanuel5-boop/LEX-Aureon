@@ -134,7 +134,7 @@ vi.mock('@/lib/agents/trajectory_executor', async (importOriginal) => {
 // invoke the real toolFn it's given.
 import { declare_trajectory_plan, simulate_agent_plan } from '../lib/lex_crs_agent/tools';
 import { getTrajectoryState, clearTrajectoryState, setTrajectoryState } from '../lib/agents/trajectory_session_store';
-import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments } from '../lib/agents/trajectory_governance';
+import { createTrajectoryState } from '../lib/agents/trajectory_governance';
 import { POST } from '../app/api/mcp/route';
 
 describe('simulation risk summary', () => {
