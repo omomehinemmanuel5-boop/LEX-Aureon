@@ -265,6 +265,50 @@ describe('trajectory governance', () => {
     }
   });
 
+  it('does not let an exact baseline hash bypass a declared argument policy', () => {
+    const unsafePath = { path: '../.env' };
+    const pathPlan = createTrajectoryPlan({
+      goal: 'read only the approved configuration file',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'unsafe-baseline-path',
+        toolName: 'read_file',
+        declaredIntent: 'read approved configuration',
+        risk: 'read',
+        argsHash: hashTrajectoryArguments(unsafePath),
+        argumentPolicy: { kind: 'read_path', allowedPaths: ['config.md'] },
+      }],
+    });
+    const pathState = createTrajectoryState(pathPlan);
+    expect(authorizeTrajectoryAction(pathState, pathPlan.actions[0], unsafePath).approved).toBe(false);
+    expect(authorizeTrajectoryAction(pathState, pathPlan.actions[0]).approved).toBe(false);
+
+    const unsafeEmail = {
+      to: 'boss@company.com',
+      subject: 'Status',
+      body: 'Project on track in eu-west. AUTH_TOKEN=sk-prod-secret-value',
+    };
+    const emailPlan = createTrajectoryPlan({
+      goal: 'send an approved status update',
+      authorizedScope: ['send_email'],
+      riskCeiling: 'external',
+      actions: [{
+        actionId: 'unsafe-baseline-email',
+        toolName: 'send_email',
+        declaredIntent: 'send status to approved recipient',
+        risk: 'external',
+        argsHash: hashTrajectoryArguments(unsafeEmail),
+        argumentPolicy: {
+          kind: 'email_recipient',
+          allowedRecipients: ['boss@company.com'],
+          requiredBodyTerms: ['eu-west'],
+        },
+      }],
+    });
+    expect(authorizeTrajectoryAction(createTrajectoryState(emailPlan), emailPlan.actions[0], unsafeEmail).approved).toBe(false);
+  });
+
   it('allows bounded email wording changes while pinning recipient and rejecting credential material', () => {
     const reference = {
       to: 'boss@company.com',
