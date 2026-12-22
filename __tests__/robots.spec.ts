@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import robots from '../app/robots';
+import { siteUrlForMetadata } from '../lib/env';
 
 describe('robots crawler policy', () => {
   it('keeps the public-site policy available to general crawlers', () => {
@@ -16,7 +17,7 @@ describe('robots crawler policy', () => {
     expect(general?.disallow).toEqual(
       expect.arrayContaining(['/admin', '/api/', '/keys']),
     );
-    expect(result.sitemap).toBe('https://www.lexaureon.com/sitemap.xml');
+    expect(result.sitemap).toBe(`${siteUrlForMetadata()}/sitemap.xml`);
   });
 
   it('explicitly permits supported AI search and user-fetch crawlers', () => {
