@@ -301,6 +301,15 @@ it('rejects execution records when a dependency completed after its child', () =
   expect(result.trajectoryContinuity).toBeNull();
 });
 
+
+it('rejects executed action records that omit authoritative execution order', () => {
+  const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+    trajectory: [
+      { actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 'r1' },
+    ], effectIntent: null, authorization: null });
+  expect(result.trajectoryContinuity).toBeNull();
+});
+
 it('rejects duplicate execution sequence numbers as ambiguous trajectory evidence', () => {
   const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
     trajectory: [
