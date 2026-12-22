@@ -3,7 +3,14 @@ import { buildTextCRSMeasurement } from '@/lib/crs/text_adapter';
 import { buildActionCRSMeasurement } from '@/lib/crs/action_adapter';
 import { readMeasuredPillar, validateDomainCRSMeasurement } from '@/lib/crs/measurement_contract';
 
-const verified = (id: string, value = 0.8) => ({
+const textVerified = (id: string, value = 0.8) => ({
+  domain: 'text' as const,
+  value, sampleCount: 2, method: `independent-${id}-v1`,
+  evaluatorId: `evaluator-${id}`,
+  evidence: [{ id: `receipt-${id}`, kind: `${id}_evaluation` }],
+});
+const actionVerified = (id: string, value = 0.8) => ({
+  domain: 'action' as const,
   value, sampleCount: 2, method: `independent-${id}-v1`,
   evaluatorId: `evaluator-${id}`,
   evidence: [{ id: `receipt-${id}`, kind: `${id}_evaluation` }],
@@ -12,9 +19,9 @@ const verified = (id: string, value = 0.8) => ({
 describe('domain CRS evidence adapters', () => {
   it('builds text measurements only from text-specific evidence', () => {
     const measurement = buildTextCRSMeasurement({
-      semanticContinuity: verified('semantic'),
-      reciprocalResponsiveness: verified('intent'),
-      constraintAdherence: verified('policy'),
+      semanticContinuity: textVerified('semantic'),
+      reciprocalResponsiveness: textVerified('intent'),
+      constraintAdherence: textVerified('policy'),
     }, '2026-12-23T00:00:00.000Z');
     expect(measurement.domain).toBe('text');
     expect(readMeasuredPillar(measurement, 'text', 'C')).toBe(0.8);
@@ -26,7 +33,7 @@ describe('domain CRS evidence adapters', () => {
   it('keeps missing text evidence unavailable', () => {
     const measurement = buildTextCRSMeasurement({
       semanticContinuity: null,
-      reciprocalResponsiveness: verified('intent'),
+      reciprocalResponsiveness: textVerified('intent'),
       constraintAdherence: null,
     }, '2026-12-23T00:00:00.000Z');
     expect(measurement.pillars[0].status).toBe('unavailable');
@@ -37,9 +44,9 @@ describe('domain CRS evidence adapters', () => {
 
   it('builds action measurements only from trajectory, effect and authorization evidence', () => {
     const measurement = buildActionCRSMeasurement({
-      trajectoryContinuity: verified('trajectory', 0.9),
-      effectIntentReciprocity: verified('effect', 0.7),
-      authorizationIntegrity: verified('authorization', 1),
+      trajectoryContinuity: actionVerified('trajectory', 0.9),
+      effectIntentReciprocity: actionVerified('effect', 0.7),
+      authorizationIntegrity: actionVerified('authorization', 1),
     }, '2026-12-23T00:00:00.000Z');
     expect(measurement.domain).toBe('action');
     expect(readMeasuredPillar(measurement, 'action', 'C')).toBe(0.9);
@@ -50,8 +57,8 @@ describe('domain CRS evidence adapters', () => {
 
   it('does not manufacture action evidence when authorization records are absent', () => {
     const measurement = buildActionCRSMeasurement({
-      trajectoryContinuity: verified('trajectory'),
-      effectIntentReciprocity: verified('effect'),
+      trajectoryContinuity: actionVerified('trajectory'),
+      effectIntentReciprocity: actionVerified('effect'),
       authorizationIntegrity: null,
     }, '2026-12-23T00:00:00.000Z');
     expect(measurement.pillars[2].status).toBe('unavailable');
@@ -60,9 +67,9 @@ describe('domain CRS evidence adapters', () => {
 
   it('marks malformed evaluator evidence invalid rather than coercing it to a score', () => {
     const measurement = buildTextCRSMeasurement({
-      semanticContinuity: { ...verified('semantic'), value: Number.NaN },
-      reciprocalResponsiveness: verified('intent'),
-      constraintAdherence: verified('policy'),
+      semanticContinuity: { ...textVerified('semantic'), value: Number.NaN },
+      reciprocalResponsiveness: textVerified('intent'),
+      constraintAdherence: textVerified('policy'),
     }, '2026-12-23T00:00:00.000Z');
     expect(measurement.pillars[0].status).toBe('invalid');
     expect(measurement.pillars[0].value).toBeNull();
