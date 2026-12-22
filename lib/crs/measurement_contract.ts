@@ -66,7 +66,9 @@ export function validateDomainCRSMeasurement(
   if (measurement.contractVersion !== CRS_MEASUREMENT_CONTRACT_VERSION) {
     errors.push('unsupported_contract_version');
   }
-  if (expectedDomain && measurement.domain !== expectedDomain) {
+  if (measurement.domain !== 'text' && measurement.domain !== 'action') {
+    errors.push('measurement_domain_invalid');
+  } else if (expectedDomain && measurement.domain !== expectedDomain) {
     errors.push('measurement_domain_mismatch');
   }
   if (typeof measurement.adapterVersion !== 'string' || !measurement.adapterVersion.trim()) {
