@@ -278,6 +278,84 @@ describe('trajectory-aware MCP dispatch', () => {
     expect(passedAction.declaredIntent).toBe('read the readme');
   });
 
+  it('durably reorders an explicitly independent remaining action selected by the agent', async () => {
+    const declared = await declare_trajectory_plan({
+      goal: 'Read the project and inspect a related symbol',
+      authorized_scope: ['read_file', 'search_code'],
+      risk_ceiling: 'read',
+      actions: [
+        {
+          toolName: 'read_file', declaredIntent: 'Read the README first', risk: 'read',
+          arguments: { path: 'README.md' }, reorderable: true,
+        },
+        {
+          toolName: 'search_code', declaredIntent: 'Search for the named symbol', risk: 'read',
+          arguments: { query: 'symbol' }, reorderable: true,
+        },
+      ],
+      session_id: sessionId,
+    });
+    expect(declared).toContain('Trajectory plan declared');
+    const original = await getTrajectoryState(sessionId);
+    expect(original?.plan.actions.map(action => action.reorderable)).toEqual([true, true]);
+    const selectedActionId = original!.plan.actions[1].actionId;
+
+    await call('search_code', { query: 'symbol', session_id: sessionId });
+
+    expect(executeGovernedTrajectoryAction).toHaveBeenCalledTimes(1);
+    const [passedState, passedAction] = executeGovernedTrajectoryAction.mock.calls[0];
+    expect(passedState.plan.actions.map((action: { toolName: string }) => action.toolName))
+      .toEqual(['search_code', 'read_file']);
+    expect(passedAction.actionId).toBe(selectedActionId);
+    expect(passedState.currentStep).toBe(0);
+    const persisted = await getTrajectoryState(sessionId);
+    expect(persisted?.currentStep).toBe(1);
+    expect(persisted?.completed).toEqual([selectedActionId]);
+    expect(persisted?.plan.actions.map(action => action.toolName)).toEqual(['search_code', 'read_file']);
+  });
+
+  it('does not reorder across a remaining action that was not marked independent', async () => {
+    await declare_trajectory_plan({
+      goal: 'Preserve the required dependency',
+      authorized_scope: ['read_file', 'search_code'],
+      risk_ceiling: 'read',
+      actions: [
+        {
+          toolName: 'read_file', declaredIntent: 'Read the source before searching', risk: 'read',
+          arguments: { path: 'README.md' }, reorderable: false,
+        },
+        {
+          toolName: 'search_code', declaredIntent: 'Search after reading the source', risk: 'read',
+          arguments: { query: 'symbol' }, reorderable: true,
+        },
+      ],
+      session_id: sessionId,
+    });
+    const original = await getTrajectoryState(sessionId);
+    const laterActionId = original!.plan.actions[1].actionId;
+    executeGovernedTrajectoryAction.mockImplementationOnce(async (state, action) => ({
+      state: { ...state, inFlight: false },
+      result: 'Trajectory denied: trajectory_step_mismatch',
+      action,
+      governance: { result: 'Trajectory denied', approved: false, decision: 'TRAJECTORY_DENIED', receiptId: null },
+      trajectory: {
+        decision: 'deny', reason: 'trajectory_step_mismatch', planId: state.plan.planId, sessionId,
+        stepBefore: state.currentStep, stepAfter: state.currentStep, driftScore: state.driftScore,
+        executionStatus: 'not_executed',
+      },
+    }));
+
+    await call('search_code', { query: 'symbol', session_id: sessionId });
+
+    const [passedState, passedAction] = executeGovernedTrajectoryAction.mock.calls[0];
+    expect(passedState.plan.actions.map((action: { toolName: string }) => action.toolName))
+      .toEqual(['read_file', 'search_code']);
+    expect(passedAction.actionId).not.toBe(laterActionId);
+    const persisted = await getTrajectoryState(sessionId);
+    expect(persisted?.currentStep).toBe(0);
+    expect(persisted?.completed).toEqual([]);
+  });
+
   it('a call to a tool NOT matching the next declared step still routes through the trajectory gate (which will deny it), not the bare path', async () => {
     await declare_trajectory_plan({
       goal: 'Read only',

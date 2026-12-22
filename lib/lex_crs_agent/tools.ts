@@ -1239,6 +1239,7 @@ export async function declare_trajectory_plan({
     risk: 'read' | 'write' | 'external' | 'destructive';
     arguments: Record<string, unknown>;
     target?: string;
+    reorderable?: boolean;
   }>;
   session_id?: string;
 }): Promise<string> {
@@ -1281,6 +1282,7 @@ export async function declare_trajectory_plan({
     risk: a.risk,
     argsHash: hashTrajectoryArguments(a.arguments),
     target: a.target,
+    reorderable: a.reorderable === true,
   }));
 
   const plan = createTrajectoryPlan({
@@ -1298,8 +1300,7 @@ export async function declare_trajectory_plan({
     `Authorized scope: ${authorized_scope.join(', ')}\n` +
     `Risk ceiling: ${risk_ceiling}\n` +
     `Declared steps:\n${steps}\n\n` +
-    `Every subsequent tools/call in this session must match the next declared tool and its exact SHA-256-bound arguments, in order — ` +
-    `otherwise it is denied as trajectory_step_mismatch or action_outside_authorized_scope before it reaches the tool itself.`;
+    `Subsequent tools/call requests must match an already-declared remaining action and its exact SHA-256-bound arguments. Lex may reorder an action only when it and every crossed remaining action were explicitly marked reorderable. All calls still pass normal constitutional governance.`;
 }
 
 export async function get_trajectory_status({ session_id }: { session_id?: string }): Promise<string> {
@@ -1922,7 +1923,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'declare_trajectory_plan',
-    description: 'Declare an ordered, scope-limited plan BEFORE executing a multi-step piece of work in this session. Every step must include exact baseline arguments; Lex SHA-256 binds them. Once declared, every subsequent tools/call in this session_id must match the next declared tool and exact arguments, in order — any tool call outside the declared scope, above the risk ceiling, with changed arguments, or out of sequence is denied before it reaches the tool itself, on top of (not instead of) normal per-call governance. Optional: sessions that never call this are governed per-call as before, unaffected.',
+    description: 'Declare a scope-limited trajectory before executing multi-step work in this session. Every step must include exact baseline arguments, bound by SHA-256. A step may set reorderable=true only when it is semantically independent of every adjacent step it may cross; Lex can then move an already-declared remaining action forward without changing its tool, arguments, risk, or scope. All steps remain subject to normal per-call constitutional governance. Sessions that do not declare a trajectory remain governed per-call as before.',
     parameters: {
       type: 'object',
       properties: {
@@ -1931,7 +1932,7 @@ export const TOOL_DEFINITIONS = [
         risk_ceiling: { type: 'string', enum: ['read', 'write', 'external', 'destructive'], description: 'Highest risk level any declared action may reach.' },
         actions: {
           type: 'array',
-          description: 'Ordered list of declared steps. Each includes exact baseline arguments; subsequent tools/call requests must match the tool and SHA-256-bound arguments in this exact order.',
+          description: 'Declared steps with exact baseline arguments. A step may be marked reorderable only when it is independent of every step it may cross; only already-authorized remaining actions can be moved forward.',
           items: {
             type: 'object',
             properties: {
@@ -1939,7 +1940,8 @@ export const TOOL_DEFINITIONS = [
               declaredIntent: { type: 'string', description: 'What this specific step is for.' },
               risk: { type: 'string', enum: ['read', 'write', 'external', 'destructive'] },
               target: { type: 'string', description: 'Optional. Human-readable target for this step.' },
-              arguments: { type: 'object', description: 'Exact baseline arguments for this step. Lex SHA-256 binds these arguments; subsequent calls must match them exactly.' },
+              reorderable: { type: 'boolean', description: 'Optional. Set true only when this action is independent of every preceding remaining action it may cross.' },
+              arguments: { type: 'object', description: 'Exact baseline arguments for this step. Lex SHA-256 binds these arguments; argument changes remain denied.' },
             },
             required: ['toolName', 'declaredIntent', 'risk', 'arguments'],
           },
