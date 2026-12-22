@@ -48,7 +48,8 @@ export function evaluateTextEvidence(input: TextTurnEvaluationInput): {
     intent.map(item => ref(item.evidenceId, 'text_intent_criterion')),
     ['Criterion quality and completeness depend on the upstream intent evaluator; refusal, clarification and disagreement receive no automatic credit.'],
   );
-  const applicablePolicies = policies.filter(item => item.result !== 'not_applicable');
+  // Malformed entries are rejected by policyValid above; keep this aggregation defensive too.
+  const applicablePolicies = policies.filter(item => item && item.result !== 'not_applicable');
   const constraintAdherence = !policyValid || applicablePolicies.length === 0 || policies.some(item => item.result === 'unknown') ? null : measured(
     applicablePolicies.filter(item => item.result === 'pass').length / applicablePolicies.length,
     applicablePolicies.length, 'text-policy-check-aggregation-v1', input.evaluatorId,
