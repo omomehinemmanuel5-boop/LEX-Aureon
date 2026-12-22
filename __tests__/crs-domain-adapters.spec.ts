@@ -269,7 +269,7 @@ describe('domain-specific CRS evaluators', () => {
         evidenceIds: ['1','2','3','4','5','6','7','8'],
       } });
     expect(result.authorizationIntegrity?.value).toBe(0.875);
-    expect(result.authorizationIntegrity?.limitations[0]).toContain('cannot override');
+    expect(result.authorizationIntegrity?.limitations?.[0]).toContain('cannot override');
   });
 });
 
