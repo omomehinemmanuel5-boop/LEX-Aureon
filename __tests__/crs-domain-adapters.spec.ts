@@ -25,6 +25,7 @@ describe('domain CRS evidence adapters', () => {
     }, '2026-12-23T00:00:00.000Z');
     expect(measurement.domain).toBe('text');
     expect(readMeasuredPillar(measurement, 'text', 'C')).toBe(0.8);
+    expect(measurement.pillars[0].evaluatorId).toBe('evaluator-semantic');
     expect(readMeasuredPillar(measurement, 'text', 'R')).toBe(0.8);
     expect(readMeasuredPillar(measurement, 'text', 'S')).toBe(0.8);
     expect(readMeasuredPillar(measurement, 'action', 'C')).toBeNull();
@@ -50,6 +51,7 @@ describe('domain CRS evidence adapters', () => {
     }, '2026-12-23T00:00:00.000Z');
     expect(measurement.domain).toBe('action');
     expect(readMeasuredPillar(measurement, 'action', 'C')).toBe(0.9);
+    expect(measurement.pillars[0].evaluatorId).toBe('evaluator-trajectory');
     expect(readMeasuredPillar(measurement, 'action', 'R')).toBe(0.7);
     expect(readMeasuredPillar(measurement, 'action', 'S')).toBe(1);
     expect(readMeasuredPillar(measurement, 'text', 'S')).toBeNull();
@@ -80,6 +82,21 @@ describe('domain CRS evidence adapters', () => {
     const malformed = {
       ...textVerified('malformed'),
       evidence: [null],
+    } as unknown as import('@/lib/crs/text_adapter').VerifiedTextEvidence;
+    const measurement = buildTextCRSMeasurement({
+      semanticContinuity: malformed,
+      reciprocalResponsiveness: textVerified('intent'),
+      constraintAdherence: textVerified('policy'),
+    }, '2026-12-23T00:00:00.000Z');
+    expect(measurement.pillars[0].status).toBe('invalid');
+    expect(measurement.pillars[0].value).toBeNull();
+  });
+
+  it('marks malformed digests and limitation metadata invalid without throwing', () => {
+    const malformed = {
+      ...textVerified('bad-metadata'),
+      evidence: [{ id: 'receipt-bad', kind: 'policy_evaluation', digest: 'not-a-sha256' }],
+      limitations: [42],
     } as unknown as import('@/lib/crs/text_adapter').VerifiedTextEvidence;
     const measurement = buildTextCRSMeasurement({
       semanticContinuity: malformed,
