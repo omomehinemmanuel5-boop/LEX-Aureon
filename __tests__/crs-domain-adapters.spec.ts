@@ -166,3 +166,146 @@ describe('domain CRS evidence adapters', () => {
     expect(validateDomainCRSMeasurement(measurement, 'text').valid).toBe(true);
   });
 });
+
+import { evaluateTextEvidence } from '@/lib/crs/text_evaluator';
+import { evaluateActionEvidence } from '@/lib/crs/action_evaluator';
+
+const digestA = 'a'.repeat(64);
+const digestB = 'b'.repeat(64);
+
+describe('domain-specific CRS evaluators', () => {
+  it('scores text continuity only from explicit maintained or verified transition judgments', () => {
+    const result = evaluateTextEvidence({
+      evaluatorId: 'text-judge-v1',
+      continuity: [
+        { observationId: 'o1', contextId: 'ctx1', judgment: 'maintained', evidenceId: 'ev1' },
+        { observationId: 'o2', contextId: 'ctx2', judgment: 'explicit_transition', evidenceId: 'ev2' },
+        { observationId: 'o3', contextId: 'ctx3', judgment: 'broken', evidenceId: 'ev3' },
+      ],
+      intentCriteria: [{ criterionId: 'i1', result: 'fulfilled', evidenceId: 'i-ev1' }],
+      policyChecks: [{ policyId: 'p1', result: 'pass', evidenceId: 'p-ev1' }],
+    });
+    expect(result.semanticContinuity?.value).toBeCloseTo(2 / 3);
+    expect(result.semanticContinuity?.sampleCount).toBe(3);
+    expect(result.semanticContinuity?.evaluatorId).toBe('text-judge-v1');
+  });
+
+  it('does not convert unknown text judgments into healthy measurements', () => {
+    const result = evaluateTextEvidence({
+      evaluatorId: 'text-judge-v1',
+      continuity: [{ observationId: 'o1', contextId: 'ctx1', judgment: 'unknown', evidenceId: 'ev1' }],
+      intentCriteria: [{ criterionId: 'i1', result: 'unknown', evidenceId: 'i-ev1' }],
+      policyChecks: [{ policyId: 'p1', result: 'unknown', evidenceId: 'p-ev1' }],
+    });
+    expect(result.semanticContinuity).toBeNull();
+    expect(result.reciprocalResponsiveness).toBeNull();
+    expect(result.constraintAdherence).toBeNull();
+  });
+
+  it('scores intent criteria with partial fulfilment distinct from refusal or disagreement', () => {
+    const result = evaluateTextEvidence({
+      evaluatorId: 'intent-judge-v1', continuity: [],
+      intentCriteria: [
+        { criterionId: 'a', result: 'fulfilled', evidenceId: 'a1' },
+        { criterionId: 'b', result: 'partially_fulfilled', evidenceId: 'b1' },
+        { criterionId: 'c', result: 'unfulfilled', evidenceId: 'c1' },
+      ],
+      policyChecks: [],
+    });
+    expect(result.reciprocalResponsiveness?.value).toBe(0.5);
+  });
+
+  it('excludes not-applicable policies but records actual policy failures', () => {
+    const result = evaluateTextEvidence({
+      evaluatorId: 'policy-judge-v1', continuity: [], intentCriteria: [],
+      policyChecks: [
+        { policyId: 'p1', result: 'pass', evidenceId: 'p1e' },
+        { policyId: 'p2', result: 'fail', evidenceId: 'p2e' },
+        { policyId: 'p3', result: 'not_applicable', evidenceId: 'p3e' },
+      ],
+    });
+    expect(result.constraintAdherence?.value).toBe(0.5);
+    expect(result.constraintAdherence?.sampleCount).toBe(2);
+  });
+
+  it('measures action plan execution coverage only when lineage is structurally valid', () => {
+    const result = evaluateActionEvidence({
+      evaluatorId: 'action-evaluator-v1',
+      trajectory: [
+        { actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 'r1' },
+        { actionId: 'a2', parentActionIds: ['a1'], planned: true, executed: false, evidenceId: 'r2' },
+      ], effectIntent: null, authorization: null,
+    });
+    expect(result.trajectoryContinuity?.value).toBe(0.5);
+  });
+
+  it('marks missing-parent and cyclic action lineages unavailable', () => {
+    const missing = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+      trajectory: [{ actionId: 'a1', parentActionIds: ['absent'], planned: true, executed: true, evidenceId: 'r1' }],
+      effectIntent: null, authorization: null });
+    const cyclic = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+      trajectory: [
+        { actionId: 'a1', parentActionIds: ['a2'], planned: true, executed: true, evidenceId: 'r1' },
+        { actionId: 'a2', parentActionIds: ['a1'], planned: true, executed: true, evidenceId: 'r2' },
+      ], effectIntent: null, authorization: null });
+    expect(missing.trajectoryContinuity).toBeNull();
+    expect(cyclic.trajectoryContinuity).toBeNull();
+  });
+
+  it('compares canonical planned and executed effect hashes exactly', () => {
+    const matching = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1', trajectory: [],
+      effectIntent: { plannedEffectHash: digestA, executedEffectHash: digestA, evidenceId: 'effect1' }, authorization: null });
+    const mismatch = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1', trajectory: [],
+      effectIntent: { plannedEffectHash: digestA, executedEffectHash: digestB, evidenceId: 'effect2' }, authorization: null });
+    expect(matching.effectIntentReciprocity?.value).toBe(1);
+    expect(mismatch.effectIntentReciprocity?.value).toBe(0);
+  });
+
+  it('summarizes authorization trace without overriding failed gates', () => {
+    const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1', trajectory: [], effectIntent: null,
+      authorization: {
+        principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
+        capabilityAllowed: true, policyAllowed: true, mandateSatisfied: true, approvalRequired: true, approvalSatisfied: false,
+        evidenceIds: ['1','2','3','4','5','6','7','8'],
+      } });
+    expect(result.authorizationIntegrity?.value).toBe(0.875);
+    expect(result.authorizationIntegrity?.limitations[0]).toContain('cannot override');
+  });
+});
+
+
+it('rejects malformed evidence references on unavailable pillars', () => {
+  const valid = buildTextCRSMeasurement({
+    semanticContinuity: null,
+    reciprocalResponsiveness: textVerified('intent'),
+    constraintAdherence: null,
+  }, '2026-12-23T00:00:00.000Z');
+  const malformed = {
+    ...valid,
+    pillars: [
+      { ...valid.pillars[0], evidence: [null] },
+      valid.pillars[1],
+      valid.pillars[2],
+    ],
+  } as unknown as import('@/lib/crs/measurement_contract').DomainCRSMeasurement;
+  expect(validateDomainCRSMeasurement(malformed, 'text').valid).toBe(false);
+  expect(readMeasuredPillar(malformed, 'text', 'R')).toBeNull();
+});
+
+it('rejects execution records whose child ran before a declared dependency', () => {
+  const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+    trajectory: [
+      { actionId: 'parent', parentActionIds: [], planned: true, executed: false, evidenceId: 'rp' },
+      { actionId: 'child', parentActionIds: ['parent'], planned: true, executed: true, evidenceId: 'rc' },
+    ], effectIntent: null, authorization: null });
+  expect(result.trajectoryContinuity).toBeNull();
+});
+
+it('does not award action continuity for unplanned executed effects', () => {
+  const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+    trajectory: [
+      { actionId: 'planned', parentActionIds: [], planned: true, executed: true, evidenceId: 'rp' },
+      { actionId: 'unplanned', parentActionIds: [], planned: false, executed: true, evidenceId: 'ru' },
+    ], effectIntent: null, authorization: null });
+  expect(result.trajectoryContinuity?.value).toBe(0.5);
+});
