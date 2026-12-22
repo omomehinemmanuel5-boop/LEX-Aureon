@@ -69,11 +69,21 @@ export function isNonMutatingGovernanceTool(toolName: string, args: Record<strin
 // sampling, but it must never be cached as an ordinary read.
 const RECOVERY_CONTROL_TOOLS = new Set(['advance_recovery_plane', 'request_recovery_pulse', 'reconcile_plan']);
 const APPROVAL_CONTROL_TOOLS = new Set(['request_approval']);
-// These authenticated control-plane tools create governance decisions/requests;
-// they do not execute the external effect being governed. Keep their CRS,
-// interceptor, identity, and audit gates, but do not require a second mandate
-// or an external-effect execution permit to reach the governance handler.
-const PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS = new Set(['request_approval', 'run_governance']);
+// These authenticated control-plane tools create governance decisions/requests
+// or perform one bounded recovery observation; they do not execute a user-defined
+// external effect. Keep their CRS, interceptor, identity, session, and audit gates,
+// but do not require a second principal mandate or external-effect permit to reach
+// their fixed handler. Consequential tools remain mandate-gated.
+const PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS = new Set([
+  'request_approval',
+  'run_governance',
+  'request_recovery_pulse',
+]);
+
+/** Only fixed, authenticated control-plane handlers may skip external-effect mandates. */
+export function isPrincipalMandateExemptControlPlaneTool(toolName: string): boolean {
+  return PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName);
+}
 
 /**
  * Control-plane admission is not external-effect authorization. These fixed
@@ -621,7 +631,7 @@ async function executeGovernedToolStructuredInternal(
     };
   }
 
-  const canonicalGate = PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName)
+  const canonicalGate = isPrincipalMandateExemptControlPlaneTool(toolName)
     ? controlPlaneExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true)
     : canonicalExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true);
   if (!canonicalGate.allowed) {
@@ -737,7 +747,7 @@ async function executeGovernedToolStructuredInternal(
   // evaluate governance. Their registry explicitly sets approvalRequired=false;
   // do not let the generic medium-risk policy reintroduce a circular approval
   // gate. Interceptor, CRS, canonical-state, and audit checks remain in force.
-  if (PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName)
+  if (isPrincipalMandateExemptControlPlaneTool(toolName)
     && capability.approvalRequired === false
     && policy.decision === 'approval_required') {
     policy = {
@@ -953,7 +963,7 @@ async function executeGovernedToolStructuredInternal(
     && canonicalRead.state.healthBand === 'UNINITIALIZED';
   const principalMandateRequired = actionCapability !== 'read'
     && !bootstrapInitialization
-    && !PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName);
+    && !isPrincipalMandateExemptControlPlaneTool(toolName);
   const mandateEvaluation = evaluatePrincipalMandate({
     effect,
     mandate: taskMandate?.mandate,
