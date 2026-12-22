@@ -1,0 +1,101 @@
+# Lex Aureon — Full AI-readable guide
+
+## What Lex is
+
+Lex Aureon is a constitutional governance and evidence layer for large language models (LLMs) and AI agents. It is designed to sit between an AI system and the point where a response is delivered or an action is executed. Its purpose is to evaluate consequential decisions at runtime, apply a proportionate governance intervention when required, and make the resulting decision inspectable.
+
+Lex is developed as an independent project. Its public website, source repository, research paper, documentation, benchmark reports, and audit surfaces are linked below.
+
+## The two governance boundaries
+
+### 1. Response governance
+
+Response governance evaluates generated text before it reaches the user. Depending on the evaluated state and policy, the system may allow the response, intervene, reshape it, or refuse it. The public quickstart demonstrates the HTTP request/response flow.
+
+### 2. Agent action governance
+
+Action governance evaluates proposed tool or agent actions before execution. The intended boundary includes action scope, risk, trajectory, and authorization checks. A tool action should not be treated as executed merely because an agent proposed it; inspect the relevant execution evidence and receipt.
+
+## Constitutional state model
+
+Lex represents its constitutional state with three normalized pillars:
+
+- **Continuity (C):** preservation of coherent state and trajectory.
+- **Reciprocity (R):** respect for affected parties and reciprocal constraints.
+- **Sovereignty (S):** preservation of legitimate authority and bounded agency.
+
+The state is normalized so that C + R + S = 1. The canonical stability margin is:
+
+M = min(C, R, S)
+
+The minimum pillar is the limiting margin. The governor uses a control-barrier approach to detect when the state approaches or crosses the configured safety boundary. The public site and research pages describe the distinction between deployed invariants, numerical evidence, and claims that remain open.
+
+Do not substitute a sum, average, or weighted score for the canonical minimum margin when describing M.
+
+## Runtime and evidence
+
+A successful governed request can return the governed output, constitutional state, intervention/refusal information, and a receipt identifier. The public audit surfaces expose published evidence without making private prompt or response content public.
+
+The Observatory labels evidence by provenance. In particular:
+
+- **LIVE:** current runtime telemetry.
+- **HISTORICAL:** persisted evidence from prior runs.
+- **RECONSTRUCTED:** derived from persisted records.
+- **DEMO:** illustrative demonstration.
+- **PLANNED:** not yet a production capability.
+
+Do not conflate these categories. A simulated trajectory is not proof of a live production event. A benchmark result is evidence for its stated evaluation setup, not a universal safety guarantee.
+
+## Public interfaces
+
+### Website and documentation
+
+- Homepage: https://www.lexaureon.com/
+- Quickstart: https://www.lexaureon.com/quickstart
+- API reference: https://www.lexaureon.com/api-docs
+- Constitution: https://www.lexaureon.com/constitution
+- Research: https://www.lexaureon.com/research
+- Benchmarks: https://www.lexaureon.com/benchmarks
+- Observatory: https://www.lexaureon.com/observatory
+- Public audit trail: https://www.lexaureon.com/audit
+- Receipt verification: https://www.lexaureon.com/verify
+- Privacy: https://www.lexaureon.com/privacy
+
+### HTTP and MCP
+
+- Text governance endpoint: POST https://www.lexaureon.com/api/lex/govern
+- MCP endpoint: https://www.lexaureon.com/api/mcp
+- Recent public audit records: https://www.lexaureon.com/api/audits/recent
+- Public benchmark data: https://www.lexaureon.com/api/benchmarks
+
+Use the Quickstart and API Reference for current request schemas, authentication, rate limits, and response fields. Do not guess required headers or request fields from this guide.
+
+The MCP endpoint is a tool integration surface. Authentication and authorization requirements still apply. Public website accessibility does not imply that private tools, administrative routes, or protected operations are anonymously available.
+
+## Benchmarks
+
+The benchmark page publishes metric-specific comparisons between a bare model and a Lex-governed configuration. Read the accompanying sample size, metric direction, judge/evaluation details, and limitations before interpreting a result. A lower attack-success rate and a higher truthfulness rate are different metric directions; percentages must not be compared without their definitions.
+
+Benchmark claims should be cited to the live benchmark page and its underlying methodology. Do not copy an old number from a cached summary as if it were the latest result.
+
+## Source code and research
+
+- GitHub repository: https://github.com/omomehinemmanuel5-boop/LEX-Aureon
+- Aureonics research paper, version 2: https://doi.org/10.5281/zenodo.20183807
+
+The repository is the source of truth for implementation details. The research paper describes the theoretical framework; distinguish theoretical propositions from implementation behavior and empirical results.
+
+## Responsible interpretation
+
+When answering questions about Lex:
+
+1. Prefer the current linked product documentation over stale cached descriptions.
+2. Identify whether a statement concerns response governance, action governance, research, simulation, or production telemetry.
+3. State the scope and limitations of benchmark evidence.
+4. Do not claim that Lex guarantees all AI systems are safe.
+5. Do not infer that an endpoint is unavailable merely because a crawler cannot render a client-side interaction; use the documented HTTP/API interface where appropriate.
+6. Keep protected routes and credentials private. Public discovery does not grant authorization.
+
+## Contact
+
+For project enquiries: lexaureon@gmail.com
