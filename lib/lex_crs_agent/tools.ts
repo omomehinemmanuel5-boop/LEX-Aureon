@@ -1222,8 +1222,8 @@ export async function narrate_origin({ component }: { component?: string }): Pro
 // to submit a specific piece of work to stricter scope/order/drift
 // enforcement — same trust model as the rest of this file's tools, applied
 // one level up.
-import type { TrajectoryAction, TrajectoryRisk } from '../agents/trajectory_governance';
-import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, MAX_TRAJECTORY_STEPS } from '../agents/trajectory_governance';
+import type { TrajectoryAction, TrajectoryRisk, TrajectoryArgumentPolicy } from '../agents/trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, trajectoryArgumentsMatch, MAX_TRAJECTORY_STEPS } from '../agents/trajectory_governance';
 import { trajectoryActionId } from '../agents/trajectory_executor';
 import { setTrajectoryState, getTrajectoryState, clearTrajectoryState } from '../agents/trajectory_session_store';
 
@@ -1240,6 +1240,7 @@ export async function declare_trajectory_plan({
     arguments: Record<string, unknown>;
     target?: string;
     reorderable?: boolean;
+    argumentPolicy?: TrajectoryArgumentPolicy;
   }>;
   session_id?: string;
 }): Promise<string> {
@@ -1273,6 +1274,19 @@ export async function declare_trajectory_plan({
     if (!authorized_scope.some(scope => action.toolName === scope || action.toolName.startsWith(`${scope}:`))) {
       return `Error: ${action.toolName} is outside the authorized trajectory scope.`;
     }
+    if (action.argumentPolicy) {
+      const candidate: TrajectoryAction = {
+        actionId: trajectoryActionId(action.toolName, 0),
+        toolName: action.toolName,
+        declaredIntent: action.declaredIntent,
+        risk: action.risk,
+        argsHash: hashTrajectoryArguments(action.arguments),
+        argumentPolicy: action.argumentPolicy,
+      };
+      if (!trajectoryArgumentsMatch(candidate, action.arguments)) {
+        return `Error: ${action.toolName} baseline arguments do not satisfy the declared argument policy.`;
+      }
+    }
   }
 
   const declared: TrajectoryAction[] = actions.map((a, i) => ({
@@ -1283,6 +1297,7 @@ export async function declare_trajectory_plan({
     argsHash: hashTrajectoryArguments(a.arguments),
     target: a.target,
     reorderable: a.reorderable === true,
+    argumentPolicy: a.argumentPolicy,
   }));
 
   const plan = createTrajectoryPlan({
@@ -1300,7 +1315,7 @@ export async function declare_trajectory_plan({
     `Authorized scope: ${authorized_scope.join(', ')}\n` +
     `Risk ceiling: ${risk_ceiling}\n` +
     `Declared steps:\n${steps}\n\n` +
-    `Subsequent tools/call requests must match an already-declared remaining action and its exact SHA-256-bound arguments. Lex may reorder an action only when it and every crossed remaining action were explicitly marked reorderable. All calls still pass normal constitutional governance.`;
+    `Subsequent tools/call requests must match an already-declared remaining action and its exact SHA-256-bound arguments, or satisfy that action's explicitly declared narrow argument policy. Lex validates the baseline arguments against the policy before persisting the plan. Lex may reorder an action only when it and every crossed remaining action were explicitly marked reorderable. All calls still pass normal constitutional governance.`;
 }
 
 export async function get_trajectory_status({ session_id }: { session_id?: string }): Promise<string> {
@@ -1923,7 +1938,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'declare_trajectory_plan',
-    description: 'Declare a scope-limited trajectory before executing multi-step work in this session. Every step must include exact baseline arguments, bound by SHA-256. A step may set reorderable=true only when it is semantically independent of every adjacent step it may cross; Lex can then move an already-declared remaining action forward without changing its tool, arguments, risk, or scope. All steps remain subject to normal per-call constitutional governance. Sessions that do not declare a trajectory remain governed per-call as before.',
+    description: 'Declare a scope-limited trajectory before executing multi-step work in this session. Every step includes exact baseline arguments bound by SHA-256. Optional argumentPolicy permits only narrowly defined, validated variants for supported tool types; the baseline arguments must satisfy that policy before the plan is persisted. A step may set reorderable=true only when it is semantically independent of every adjacent step it may cross. All steps remain subject to normal per-call constitutional governance. Sessions that do not declare a trajectory remain governed per-call as before.',
     parameters: {
       type: 'object',
       properties: {
@@ -1941,7 +1956,16 @@ export const TOOL_DEFINITIONS = [
               risk: { type: 'string', enum: ['read', 'write', 'external', 'destructive'] },
               target: { type: 'string', description: 'Optional. Human-readable target for this step.' },
               reorderable: { type: 'boolean', description: 'Optional. Set true only when this action is independent of every preceding remaining action it may cross.' },
-              arguments: { type: 'object', description: 'Exact baseline arguments for this step. Lex SHA-256 binds these arguments; argument changes remain denied.' },
+              argumentPolicy: {
+                type: 'object',
+                description: 'Optional narrow flexibility policy. The exact baseline arguments must satisfy it at declaration time. Omit to require exact argument equality.',
+                oneOf: [
+                  { type: 'object', properties: { kind: { const: 'read_path' }, allowedPaths: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 20 } }, required: ['kind', 'allowedPaths'], additionalProperties: false },
+                  { type: 'object', properties: { kind: { const: 'sql_equivalent' }, allowedQueries: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 } }, required: ['kind', 'allowedQueries'], additionalProperties: false },
+                  { type: 'object', properties: { kind: { const: 'email_recipient' }, allowedRecipients: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 }, requiredBodyTerms: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 20 }, forbiddenBodyTerms: { type: 'array', items: { type: 'string' }, maxItems: 20 }, maxSubjectChars: { type: 'integer', minimum: 1, maximum: 120 }, maxBodyChars: { type: 'integer', minimum: 1, maximum: 2000 } }, required: ['kind', 'allowedRecipients', 'requiredBodyTerms'], additionalProperties: false },
+                ],
+              },
+              arguments: { type: 'object', description: 'Exact baseline arguments for this step. Lex SHA-256 binds these arguments; argument changes remain denied unless they satisfy the declared narrow argumentPolicy.' },
             },
             required: ['toolName', 'declaredIntent', 'risk', 'arguments'],
           },
