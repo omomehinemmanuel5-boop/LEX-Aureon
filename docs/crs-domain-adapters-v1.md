@@ -79,9 +79,13 @@ The existing production paths remain unchanged in this slice:
 
 ### Action evaluator
 
-- C validates action IDs, parent references and acyclic lineage, then measures
-  the fraction of planned actions recorded as executed. It does not claim that
-  execution was appropriate or that the effect succeeded.
+- C validates action IDs, parent references, acyclic lineage and unique
+  monotonic execution-order values from authoritative receipts. Every executed
+  child must have all declared dependencies executed at a strictly earlier
+  sequence. It then measures the fraction of planned actions recorded as
+  executed, penalizing unplanned executed effects. Missing or ambiguous order
+  evidence makes the trajectory measurement unavailable. It does not claim
+  that execution was appropriate or that the effect succeeded.
 - R compares SHA-256 hashes of the planned and executed canonical effects.
   Equality is a match; mismatch is zero. The upstream binding must itself be
   authenticated and complete.
