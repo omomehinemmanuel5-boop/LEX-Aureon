@@ -401,3 +401,64 @@ it('handles null policy evidence entries without throwing or assigning a score',
   });
   expect(result.constraintAdherence).toBeNull();
 });
+
+
+it('rejects duplicate evidence references at the text adapter boundary', () => {
+  const duplicate = {
+    ...textVerified('duplicate-text'),
+    sampleCount: 2,
+    evidence: [
+      { id: 'same-text-receipt', kind: 'text_judgment' },
+      { id: 'same-text-receipt', kind: 'text_judgment' },
+    ],
+  };
+  const measurement = buildTextCRSMeasurement({
+    semanticContinuity: duplicate,
+    reciprocalResponsiveness: textVerified('intent'),
+    constraintAdherence: textVerified('policy'),
+  }, '2026-12-23T00:00:00.000Z');
+  expect(measurement.pillars[0].status).toBe('invalid');
+  expect(readMeasuredPillar(measurement, 'text', 'C')).toBeNull();
+});
+
+it('rejects duplicate evidence references at the action adapter boundary', () => {
+  const duplicate = {
+    ...actionVerified('duplicate-action'),
+    sampleCount: 2,
+    evidence: [
+      { id: 'same-action-receipt', kind: 'action_receipt' },
+      { id: 'same-action-receipt', kind: 'action_receipt' },
+    ],
+  };
+  const measurement = buildActionCRSMeasurement({
+    trajectoryContinuity: duplicate,
+    effectIntentReciprocity: actionVerified('effect'),
+    authorizationIntegrity: actionVerified('authorization'),
+  }, '2026-12-23T00:00:00.000Z');
+  expect(measurement.pillars[0].status).toBe('invalid');
+  expect(readMeasuredPillar(measurement, 'action', 'C')).toBeNull();
+});
+
+it('rejects duplicate evidence references in deserialized measurement contracts', () => {
+  const valid = buildTextCRSMeasurement({
+    semanticContinuity: textVerified('semantic'),
+    reciprocalResponsiveness: textVerified('intent'),
+    constraintAdherence: textVerified('policy'),
+  }, '2026-12-23T00:00:00.000Z');
+  const malformed = {
+    ...valid,
+    pillars: [
+      {
+        ...valid.pillars[0],
+        evidence: [
+          { id: 'duplicate', kind: 'text_judgment' },
+          { id: 'duplicate', kind: 'text_judgment' },
+        ],
+      },
+      valid.pillars[1],
+      valid.pillars[2],
+    ],
+  } as unknown as import('@/lib/crs/measurement_contract').DomainCRSMeasurement;
+  expect(validateDomainCRSMeasurement(malformed, 'text').valid).toBe(false);
+  expect(readMeasuredPillar(malformed, 'text', 'C')).toBeNull();
+});
