@@ -85,6 +85,10 @@ export function isPrincipalMandateExemptControlPlaneTool(toolName: string): bool
   return PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName);
 }
 
+// Only these existing governance-decision tools suppress generic medium-risk
+// approval prompts. Recovery still passes its own action-CRS and canonical gates.
+const GENERIC_APPROVAL_EXEMPT_CONTROL_PLANE_TOOLS = new Set(['request_approval', 'run_governance']);
+
 /**
  * Control-plane admission is not external-effect authorization. These fixed
  * handlers may create an approval request or evaluate governance while the
@@ -747,7 +751,7 @@ async function executeGovernedToolStructuredInternal(
   // Their registry explicitly sets approvalRequired=false; do not let generic
   // medium-risk policy reintroduce a circular approval gate. Interceptor, CRS,
   // canonical-state, identity/session, and audit checks remain in force.
-  if (isPrincipalMandateExemptControlPlaneTool(toolName)
+  if (GENERIC_APPROVAL_EXEMPT_CONTROL_PLANE_TOOLS.has(toolName)
     && capability.approvalRequired === false
     && policy.decision === 'approval_required') {
     policy = {
