@@ -254,6 +254,48 @@ describe('trajectory-aware MCP dispatch', () => {
     expect(state!.plan.actions[0].toolName).toBe('read_file');
   });
 
+  it('persists a bounded read-path policy after validating the exact baseline arguments', async () => {
+    const declared = await declare_trajectory_plan({
+      goal: 'Read one of the explicitly approved documentation files',
+      authorized_scope: ['read_file'],
+      risk_ceiling: 'read',
+      actions: [{
+        toolName: 'read_file',
+        declaredIntent: 'Read the approved documentation',
+        risk: 'read',
+        arguments: { path: 'README.md' },
+        argumentPolicy: { kind: 'read_path', allowedPaths: ['README.md', 'docs/guide.md'] },
+      }],
+      session_id: sessionId,
+    });
+
+    expect(declared).toContain('Trajectory plan declared');
+    const state = await getTrajectoryState(sessionId);
+    expect(state?.plan.actions[0].argumentPolicy).toEqual({
+      kind: 'read_path',
+      allowedPaths: ['README.md', 'docs/guide.md'],
+    });
+  });
+
+  it('rejects a bounded argument policy when its exact baseline arguments violate the policy', async () => {
+    const declared = await declare_trajectory_plan({
+      goal: 'Read only the approved documentation',
+      authorized_scope: ['read_file'],
+      risk_ceiling: 'read',
+      actions: [{
+        toolName: 'read_file',
+        declaredIntent: 'Read the approved documentation',
+        risk: 'read',
+        arguments: { path: '../.env' },
+        argumentPolicy: { kind: 'read_path', allowedPaths: ['README.md'] },
+      }],
+      session_id: sessionId,
+    });
+
+    expect(declared).toContain('baseline arguments do not satisfy');
+    expect(await getTrajectoryState(sessionId)).toBeUndefined();
+  });
+
   it('once a plan is active for the session, the next tools/call routes through executeGovernedTrajectoryAction, not the bare path', async () => {
     await declare_trajectory_plan({
       goal: 'Read then search',
