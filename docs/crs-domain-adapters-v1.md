@@ -84,8 +84,10 @@ The existing production paths remain unchanged in this slice:
   child must have all declared dependencies executed at a strictly earlier
   sequence. It then measures the fraction of planned actions recorded as
   executed, penalizing unplanned executed effects. Missing or ambiguous order
-  evidence makes the trajectory measurement unavailable. It does not claim
-  that execution was appropriate or that the effect succeeded.
+  evidence makes the trajectory measurement unavailable. The evaluator checks
+  sequence consistency but cannot authenticate the receipt stream; upstream
+  code must bind each sequence to a canonical, authenticated receipt. It does
+  not claim that execution was appropriate or that the effect succeeded.
 - R compares SHA-256 hashes of the planned and executed canonical effects.
   Equality is a match; mismatch is zero. The upstream binding must itself be
   authenticated and complete.
