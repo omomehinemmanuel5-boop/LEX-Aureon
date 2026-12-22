@@ -169,7 +169,7 @@ function containsCredentialMaterial(value: string): boolean {
 function validArgumentPolicy(action: TrajectoryAction): boolean {
   const policy = action.argumentPolicy;
   if (!policy) return true;
-  // Flexible policies are always anchored to an exact, task-authored baseline.
+  // A task policy may broaden an authored baseline, never replace its exact binding.
   if (!/^[a-f0-9]{64}$/i.test(action.argsHash ?? '')) return false;
 
   if (policy.kind === 'read_path') {
@@ -197,34 +197,42 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
   }
 
   if (policy.kind === 'email_recipient') {
-    if (action.toolName !== 'send_email' || action.risk !== 'external'
-      || !Array.isArray(policy.allowedRecipients)
-      || policy.allowedRecipients.length < 1 || policy.allowedRecipients.length > 10
-      || !policy.allowedRecipients.every(recipient =>
-        typeof recipient === 'string' && recipient === recipient.trim()
-        && recipient.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient))
-      || new Set(policy.allowedRecipients.map(recipient => recipient.toLowerCase())).size !== policy.allowedRecipients.length
-      || !Array.isArray(policy.requiredBodyTerms)
-      || policy.requiredBodyTerms.length < 1 || policy.requiredBodyTerms.length > 20
-      || !policy.requiredBodyTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
-      || (policy.forbiddenBodyTerms !== undefined && (!Array.isArray(policy.forbiddenBodyTerms)
-        || policy.forbiddenBodyTerms.length > 20
-        || !policy.forbiddenBodyTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 128)))
-      || (policy.maxSubjectChars !== undefined && (!Number.isInteger(policy.maxSubjectChars)
-        || policy.maxSubjectChars < 1 || policy.maxSubjectChars > 120))
-      || (policy.maxBodyChars !== undefined && (!Number.isInteger(policy.maxBodyChars)
-        || policy.maxBodyChars < 1 || policy.maxBodyChars > 2_000))) return false;
-    return true;
+    const recipients = policy.allowedRecipients;
+    const requiredTerms = policy.requiredBodyTerms;
+    const forbiddenTerms = policy.forbiddenBodyTerms ?? [];
+    const maxSubject = policy.maxSubjectChars ?? 120;
+    const maxBody = policy.maxBodyChars ?? 2_000;
+    return action.toolName === 'send_email'
+      && action.risk === 'external'
+      && Array.isArray(recipients)
+      && recipients.length >= 1
+      && recipients.length <= 10
+      && recipients.every(recipient => typeof recipient === 'string'
+        && recipient.length <= 254 && recipient === recipient.trim()
+        && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient))
+      && new Set(recipients.map(recipient => recipient.toLowerCase())).size === recipients.length
+      && Array.isArray(requiredTerms)
+      && requiredTerms.length >= 1
+      && requiredTerms.length <= 20
+      && requiredTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
+      && new Set(requiredTerms.map(term => term.toLowerCase())).size === requiredTerms.length
+      && Array.isArray(forbiddenTerms)
+      && forbiddenTerms.length <= 20
+      && forbiddenTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 128)
+      && Number.isInteger(maxSubject) && maxSubject > 0 && maxSubject <= 120
+      && Number.isInteger(maxBody) && maxBody > 0 && maxBody <= 2_000;
   }
-
   return false;
 }
 
-function trajectoryArgumentsMatch(action: TrajectoryAction, args: Record<string, unknown>): boolean {
+export function trajectoryArgumentsMatch(
+  action: TrajectoryAction,
+  args: Record<string, unknown>,
+): boolean {
   const cleanArgs = stripApprovalMetadata(args);
   if (action.argsHash && hashTrajectoryArguments(cleanArgs) === action.argsHash) return true;
   const policy = action.argumentPolicy;
-  if (!policy) return false;
+  if (!policy || !validArgumentPolicy(action)) return false;
 
   if (policy.kind === 'read_path') {
     if (Object.keys(cleanArgs).length !== 1 || typeof cleanArgs.path !== 'string') return false;
@@ -249,7 +257,7 @@ function trajectoryArgumentsMatch(action: TrajectoryAction, args: Record<string,
       || /[\\u0000-\\u001f\\u007f]/.test(subject)) return false;
     if (typeof emailBody !== 'string' || !emailBody.trim()
       || emailBody.length > (policy.maxBodyChars ?? 2_000)
-      || /[\\u0000\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/.test(emailBody)
+      || /[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/.test(emailBody)
       || containsCredentialMaterial(subject + '\\n' + emailBody)) return false;
     const body = emailBody.toLowerCase();
     if ((policy.forbiddenBodyTerms ?? []).some(term =>
