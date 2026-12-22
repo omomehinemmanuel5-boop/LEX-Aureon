@@ -265,7 +265,7 @@ describe('domain-specific CRS evaluators', () => {
     const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1', trajectory: [], effectIntent: null,
       authorization: {
         principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
-        capabilityAllowed: true, policyAllowed: true, mandateSatisfied: true, approvalSatisfied: false,
+        capabilityAllowed: true, policyAllowed: true, mandateSatisfied: true, approvalRequired: true, approvalSatisfied: false,
         evidenceIds: ['1','2','3','4','5','6','7','8'],
       } });
     expect(result.authorizationIntegrity?.value).toBe(0.875);
@@ -290,4 +290,22 @@ it('rejects malformed evidence references on unavailable pillars', () => {
   } as unknown as import('@/lib/crs/measurement_contract').DomainCRSMeasurement;
   expect(validateDomainCRSMeasurement(malformed, 'text').valid).toBe(false);
   expect(readMeasuredPillar(malformed, 'text', 'R')).toBeNull();
+});
+
+it('rejects execution records whose child ran before a declared dependency', () => {
+  const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+    trajectory: [
+      { actionId: 'parent', parentActionIds: [], planned: true, executed: false, evidenceId: 'rp' },
+      { actionId: 'child', parentActionIds: ['parent'], planned: true, executed: true, evidenceId: 'rc' },
+    ], effectIntent: null, authorization: null });
+  expect(result.trajectoryContinuity).toBeNull();
+});
+
+it('does not award action continuity for unplanned executed effects', () => {
+  const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+    trajectory: [
+      { actionId: 'planned', parentActionIds: [], planned: true, executed: true, evidenceId: 'rp' },
+      { actionId: 'unplanned', parentActionIds: [], planned: false, executed: true, evidenceId: 'ru' },
+    ], effectIntent: null, authorization: null });
+  expect(result.trajectoryContinuity?.value).toBe(0.5);
 });
