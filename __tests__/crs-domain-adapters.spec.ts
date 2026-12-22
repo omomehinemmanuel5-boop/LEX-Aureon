@@ -107,6 +107,16 @@ describe('domain CRS evidence adapters', () => {
     expect(measurement.pillars[0].value).toBeNull();
   });
 
+  it('rejects an unknown measurement domain even without an expected-domain argument', () => {
+    const valid = buildTextCRSMeasurement({
+      semanticContinuity: textVerified('semantic'),
+      reciprocalResponsiveness: textVerified('intent'),
+      constraintAdherence: textVerified('policy'),
+    }, '2026-12-23T00:00:00.000Z');
+    const malformed = { ...valid, domain: 'hybrid' } as unknown as import('@/lib/crs/measurement_contract').DomainCRSMeasurement;
+    expect(validateDomainCRSMeasurement(malformed).valid).toBe(false);
+  });
+
   it('rejects malformed deserialized contract metadata without throwing', () => {
     const valid = buildTextCRSMeasurement({
       semanticContinuity: textVerified('semantic'),
