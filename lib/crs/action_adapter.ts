@@ -8,6 +8,7 @@ import {
 
 /** Action-only evidence supplied by execution/provenance evaluators. */
 export interface VerifiedActionEvidence {
+  domain: 'action';
   value: number;
   sampleCount: number;
   method: string;
@@ -29,7 +30,8 @@ function pillar(name: 'C' | 'R' | 'S', evidence: VerifiedActionEvidence | null, 
     limitations: ['required independent action evidence was not supplied'],
   };
 
-  const validShape = Number.isFinite(evidence.value)
+  const validShape = evidence.domain === 'action'
+    && Number.isFinite(evidence.value)
     && evidence.value >= 0 && evidence.value <= 1
     && Number.isInteger(evidence.sampleCount) && evidence.sampleCount > 0
     && typeof evidence.evaluatorId === 'string' && evidence.evaluatorId.trim().length > 0
