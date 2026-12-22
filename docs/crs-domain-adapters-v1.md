@@ -59,3 +59,40 @@ The existing production paths remain unchanged in this slice:
 4. Run both adapters in shadow mode and report coverage, unavailable rates,
    invalid rates and domain-isolation failures.
 5. Only then propose a separate change to the shared state-transition input.
+
+
+## Deterministic evaluator slice
+
+### Text evaluator
+
+- C aggregates explicit `maintained`, `explicit_transition` and `broken`
+  judgments. An explicit topic transition counts as continuity only when the
+  upstream evaluator has verified it. Unknown judgments make the pillar
+  unavailable.
+- R aggregates per-criterion intent outcomes: fulfilled = 1, partially
+  fulfilled = 0.5, unfulfilled = 0. Unknown criteria make the pillar
+  unavailable. Refusal, clarification and disagreement receive no automatic
+  credit; the criterion evaluator must judge actual fulfilment.
+- S aggregates applicable policy checks. Not-applicable checks are excluded;
+  pass/fail checks contribute to the ratio; unknown checks make the pillar
+  unavailable. This is not a replacement for runtime enforcement.
+
+### Action evaluator
+
+- C validates action IDs, parent references and acyclic lineage, then measures
+  the fraction of planned actions recorded as executed. It does not claim that
+  execution was appropriate or that the effect succeeded.
+- R compares SHA-256 hashes of the planned and executed canonical effects.
+  Equality is a match; mismatch is zero. The upstream binding must itself be
+  authenticated and complete.
+- S aggregates eight explicit gate outcomes: principal, owner, tenant, session,
+  capability, policy, mandate and approval. The score is descriptive only.
+  Any failed authoritative gate remains binding in the executor.
+
+### Calibration boundary
+
+These are deterministic aggregation mechanisms, not a validated semantic
+judge, intent model or policy oracle. Before production use, upstream evidence
+producers must be tested for coverage, inter-rater agreement, false-positive
+and false-negative rates, adversarial manipulation, and missing/ambiguous
+inputs. No evaluator is connected to live state transitions in this PR.
