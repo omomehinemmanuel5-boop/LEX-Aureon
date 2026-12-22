@@ -30,6 +30,8 @@ export interface PillarMeasurement {
   sampleCount: number;
   /** Versioned method identifier; never infer it from a display label. */
   method: string;
+  /** Optional for v1 compatibility; emitted by domain adapters when measured. */
+  evaluatorId?: string;
   evidence: CRSEvidenceReference[];
   limitations: string[];
 }
@@ -75,6 +77,9 @@ export function validateDomainCRSMeasurement(
     seen.add(item.pillar);
     if (!['C', 'R', 'S'].includes(item.pillar)) errors.push('unknown_pillar');
     if (!item.method.trim()) errors.push(`method_missing_${item.pillar}`);
+    if (item.evaluatorId !== undefined && (typeof item.evaluatorId !== 'string' || !item.evaluatorId.trim())) {
+      errors.push(`evaluator_id_invalid_${item.pillar}`);
+    }
     if (!Array.isArray(item.evidence) || !Array.isArray(item.limitations)) {
       errors.push(`evidence_or_limitations_invalid_${item.pillar}`);
       continue;
