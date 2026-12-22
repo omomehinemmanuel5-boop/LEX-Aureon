@@ -108,6 +108,27 @@ describe('action provenance and CRS projection', () => {
     expect(decision.mechanism).toBe('m_floor');
   });
 
+  it('treats bounded recovery as non-external while preserving baseline deny and defer', () => {
+    const recovery = modulateActionDisposition({
+      baseline: 'ALLOW', capability: 'recovery', tainted: true, ratificationValid: false,
+      preProjectionM: 0, enforceFloor: false, governanceAvailable: true,
+    });
+    expect(recovery.outcome).toBe('ALLOW');
+    expect(recovery.mechanism).toBe('crs_projection');
+    expect(modulateActionDisposition({
+      baseline: 'DENY', capability: 'recovery', tainted: true, ratificationValid: false,
+      preProjectionM: 0, enforceFloor: false, governanceAvailable: true,
+    }).outcome).toBe('DENY');
+    expect(modulateActionDisposition({
+      baseline: 'ALLOW', capability: 'recovery', tainted: true, ratificationValid: false,
+      preProjectionM: 0, enforceFloor: false, governanceAvailable: false,
+    }).outcome).toBe('DEFER');
+    expect(modulateActionDisposition({
+      baseline: 'NEEDS_HUMAN', capability: 'recovery', tainted: false, ratificationValid: false,
+      preProjectionM: 0.8, enforceFloor: false, governanceAvailable: true,
+    }).outcome).toBe('NEEDS_HUMAN');
+  });
+
   it('permits the explicitly enabled bootstrap exception only when floor enforcement is disabled', () => {
     expect(modulateActionDisposition({
       baseline: 'ALLOW', capability: 'write', tainted: false, ratificationValid: false,
