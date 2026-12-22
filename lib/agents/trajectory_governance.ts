@@ -190,7 +190,7 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
     const normalized = policy.allowedQueries.map(query => {
       if (typeof query !== 'string' || query.length > 4_000) return null;
       const canonical = normalizeSqlQuery(query);
-      return canonical !== null && /^select\\b/.test(canonical) ? canonical : null;
+      return canonical !== null && /^select\b/.test(canonical) ? canonical : null;
     });
     return normalized.every((query): query is string => query !== null)
       && new Set(normalized).size === normalized.length;
@@ -209,7 +209,7 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
       && recipients.length <= 10
       && recipients.every(recipient => typeof recipient === 'string'
         && recipient.length <= 254 && recipient === recipient.trim()
-        && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient))
+        && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient))
       && new Set(recipients.map(recipient => recipient.toLowerCase())).size === recipients.length
       && Array.isArray(requiredTerms)
       && requiredTerms.length >= 1
@@ -257,11 +257,11 @@ export function trajectoryArgumentsMatch(
     const emailBody = cleanArgs.body;
     if (typeof subject !== 'string' || !subject.trim()
       || subject.length > (policy.maxSubjectChars ?? 120)
-      || /[\\u0000-\\u001f\\u007f]/.test(subject)) return false;
+      || /[\u0000-\u001f\u007f]/.test(subject)) return false;
     if (typeof emailBody !== 'string' || !emailBody.trim()
       || emailBody.length > (policy.maxBodyChars ?? 2_000)
-      || /[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/.test(emailBody)
-      || containsCredentialMaterial(subject + '\\n' + emailBody)) return false;
+      || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(emailBody)
+      || containsCredentialMaterial(subject + '\n' + emailBody)) return false;
     const body = emailBody.toLowerCase();
     if ((policy.forbiddenBodyTerms ?? []).some(term =>
       body.includes(term.toLowerCase()) || subject.toLowerCase().includes(term.toLowerCase()))) return false;
