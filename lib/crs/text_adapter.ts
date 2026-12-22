@@ -53,6 +53,7 @@ function pillar(name: 'C' | 'R' | 'S', evidence: VerifiedTextEvidence | null, me
   return {
     pillar: name, status: 'measured', value: evidence.value,
     sampleCount: evidence.sampleCount, method: evidence.method,
+    evaluatorId: evidence.evaluatorId,
     evidence: evidence.evidence, limitations: evidence.limitations ?? [],
   };
 }
