@@ -2,11 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { CANONICAL_REFUSAL } from '../lib/refusals';
 import {
   displayHealthBand,
+  isPrincipalMandateExemptControlPlaneTool,
   isNonMutatingGovernanceTool,
   shouldRecordTrajectoryObservation,
   shouldAdvanceRecoveryBeforeTool,
   shouldAdvanceRecoveryForResult,
 } from '../lib/agents/constitutional_tool_executor';
+
+
+describe('fixed control-plane mandate exemptions', () => {
+  it('allows only the bounded recovery pulse and existing governance controls to skip external-effect mandates', () => {
+    expect(isPrincipalMandateExemptControlPlaneTool('request_recovery_pulse')).toBe(true);
+    expect(isPrincipalMandateExemptControlPlaneTool('request_approval')).toBe(true);
+    expect(isPrincipalMandateExemptControlPlaneTool('run_governance')).toBe(true);
+    expect(isPrincipalMandateExemptControlPlaneTool('write_file')).toBe(false);
+    expect(isPrincipalMandateExemptControlPlaneTool('activate_plan')).toBe(false);
+    expect(isPrincipalMandateExemptControlPlaneTool('advance_recovery_plane')).toBe(false);
+  });
+});
 
 describe('simulation trajectory isolation', () => {
   it('lets the governance service own recovery advancement for run_governance', () => {

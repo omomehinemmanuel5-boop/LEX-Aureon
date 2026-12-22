@@ -180,7 +180,7 @@ export function requiresActionCRSRatification(decision: {
 /** CRS only escalates a baseline; it can never turn a structural denial into ALLOW. */
 export function modulateActionDisposition(input: {
   baseline: ActionCRSOutcome;
-  capability: 'read' | 'write' | 'external' | 'delegate' | 'execute' | 'financial' | 'identity' | 'destructive';
+  capability: 'read' | 'recovery' | 'write' | 'external' | 'delegate' | 'execute' | 'financial' | 'identity' | 'destructive';
   tainted: boolean;
   ratificationValid: boolean;
   preProjectionM: number;
@@ -190,7 +190,9 @@ export function modulateActionDisposition(input: {
 }): { outcome: ActionCRSOutcome; mechanism: string; reason: string } {
   if (!input.governanceAvailable || input.baseline === 'DEFER') return { outcome: 'DEFER', mechanism: 'dependency', reason: 'governance_dependency_unavailable' };
   if (input.baseline === 'DENY') return { outcome: 'DENY', mechanism: 'registry_or_policy', reason: 'structural_denial_preserved' };
-  const consequential = input.capability !== 'read';
+  // Recovery is a fixed internal control-plane mutation, not an external consequential effect.
+  // Its hard floor is enforced by canonical control-plane admission before this projection.
+  const consequential = input.capability !== 'read' && input.capability !== 'recovery';
   // Taint is an additional approval constraint even when baseline policy
   // independently requires a human. A grant may replace baseline approval,
   // but must never replace exact ratification for untrusted-derived actions.
