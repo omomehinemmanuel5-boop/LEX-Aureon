@@ -15,7 +15,7 @@ import { executeGovernedTrajectoryAction, trajectoryActionId } from '@/lib/agent
 import { UnknownExternalSideEffectError } from '@/lib/agents/external_side_effect';
 import { bindGovernanceToolSession } from '@/lib/agents/governance_tool_session';
 import type { TrajectoryAction } from '@/lib/agents/trajectory_governance';
-import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState, isTrajectoryActive, isTrajectoryExpired } from '@/lib/agents/trajectory_session_store';
+import { getTrajectoryState, setTrajectoryState, clearTrajectoryState, claimTrajectoryState, compareAndSetTrajectoryState, lockTrajectoryState, reorderAndPersistTrajectoryAction, isTrajectoryActive, isTrajectoryExpired } from '@/lib/agents/trajectory_session_store';
 import { getAutonomousRun } from '@/lib/agents/autonomous_run_supervisor';
 import type { AutonomousRunContext } from '@/lib/agents/trajectory_executor';
 import { validateApiKey, validateAndConsumeKey, consumeApiKeyById, getApiKeyById } from '@/lib/api_keys';
@@ -1895,6 +1895,24 @@ async function handlePost(req: Request) {
       }
 
       if (trajectoryState && isTrajectoryActive(trajectoryState)) {
+        // Ordinary declared trajectories may reorder only an already-authorized
+        // remaining action whose plan author explicitly marked every crossed
+        // action independent. Durable manifest plans retain their immutable
+        // manifest order and must never be reordered here.
+        let replannedAction: TrajectoryAction | undefined;
+        if (!sessionPlan) {
+          try {
+            const replanned = await reorderAndPersistTrajectoryAction(sessionId, dispatchToolName, toolArgs);
+            trajectoryState = replanned.state;
+            replannedAction = replanned.action;
+          } catch {
+            return NextResponse.json({
+              jsonrpc: '2.0',
+              error: { code: -32043, message: 'Trajectory replan could not be committed or verified; no action was dispatched.' },
+              id,
+            }, { status: 409 });
+          }
+        }
         const claimedState = await claimTrajectoryState(sessionId, trajectoryState.version ?? 0);
         if (!claimedState) {
           return NextResponse.json({
@@ -1974,15 +1992,17 @@ async function handlePost(req: Request) {
         }
         const expected = claimedState.plan.actions[claimedState.currentStep];
         const attemptedCapability = getToolCapability(dispatchToolName);
-        const attemptedAction: TrajectoryAction = {
-          actionId: expected?.toolName === dispatchToolName
-            ? expected.actionId
-            : trajectoryActionId(dispatchToolName, claimedState.currentStep),
-          toolName: dispatchToolName,
-          declaredIntent: expected?.toolName === dispatchToolName ? expected.declaredIntent : `Undeclared call to ${dispatchToolName}`,
-          risk: expected?.toolName === dispatchToolName ? expected.risk : trajectoryRiskForCapability(attemptedCapability?.capability),
-          target: expected?.target,
-        };
+        const attemptedAction: TrajectoryAction = replannedAction
+          ? replannedAction
+          : {
+              actionId: expected?.toolName === dispatchToolName
+                ? expected.actionId
+                : trajectoryActionId(dispatchToolName, claimedState.currentStep),
+              toolName: dispatchToolName,
+              declaredIntent: expected?.toolName === dispatchToolName ? expected.declaredIntent : `Undeclared call to ${dispatchToolName}`,
+              risk: expected?.toolName === dispatchToolName ? expected.risk : trajectoryRiskForCapability(attemptedCapability?.capability),
+              target: expected?.target,
+            };
 
         const trajectoryController = new AbortController();
         const trajectoryOutcome = await withDeadline(executeGovernedTrajectoryAction(
