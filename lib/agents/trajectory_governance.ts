@@ -230,9 +230,12 @@ export function trajectoryArgumentsMatch(
   args: Record<string, unknown>,
 ): boolean {
   const cleanArgs = stripApprovalMetadata(args);
-  if (action.argsHash && hashTrajectoryArguments(cleanArgs) === action.argsHash) return true;
   const policy = action.argumentPolicy;
-  if (!policy || !validArgumentPolicy(action)) return false;
+  // Exact hash is sufficient only when no flexibility policy exists. A policy
+  // constrains the baseline call too; it must never become a bypass for an
+  // unsafe exact baseline (for example a traversal path or credential-bearing email).
+  if (!policy) return Boolean(action.argsHash && hashTrajectoryArguments(cleanArgs) === action.argsHash);
+  if (!validArgumentPolicy(action)) return false;
 
   if (policy.kind === 'read_path') {
     if (Object.keys(cleanArgs).length !== 1 || typeof cleanArgs.path !== 'string') return false;
@@ -371,7 +374,7 @@ export function authorizeTrajectoryAction(
 
   const argsMatch = args
     ? trajectoryArgumentsMatch(expected, args)
-    : Boolean(expected.argsHash && action.argsHash === expected.argsHash);
+    : !expected.argumentPolicy && Boolean(expected.argsHash && action.argsHash === expected.argsHash);
   if (!argsMatch) {
     return { approved: false, reason: 'action_arguments_mismatch', driftScore: state.driftScore + 0.25 };
   }
