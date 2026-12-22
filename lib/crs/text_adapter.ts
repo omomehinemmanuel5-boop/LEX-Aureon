@@ -37,7 +37,8 @@ function pillar(name: 'C' | 'R' | 'S', evidence: VerifiedTextEvidence | null, me
     && Number.isInteger(evidence.sampleCount) && evidence.sampleCount > 0
     && typeof evidence.evaluatorId === 'string' && evidence.evaluatorId.trim().length > 0
     && typeof evidence.method === 'string' && evidence.method.trim().length > 0
-    && (evidence.limitations === undefined || Array.isArray(evidence.limitations))
+    && (evidence.limitations === undefined || (Array.isArray(evidence.limitations)
+      && evidence.limitations.every(item => typeof item === 'string')))
     && Array.isArray(evidence.evidence) && evidence.evidence.length > 0
     && evidence.evidence.every(ref => typeof ref === 'object' && ref !== null
       && typeof ref.id === 'string' && ref.id.trim().length > 0
