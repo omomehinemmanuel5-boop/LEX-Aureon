@@ -104,15 +104,30 @@ describe('trajectory governance', () => {
       .toBe(hashTrajectoryArguments(action));
   });
 
-  it('binds authenticated session identity outside the business-argument hash', () => {
-    const state = createTrajectoryState(plan);
-    const decision = authorizeTrajectoryAction(state, plan.actions[0], {
-      path: 'README.md',
-      session_id: 'owner-scoped-session',
+  it('keeps session_id bound when it is a business argument', () => {
+    const firstArgs = { path: 'README.md', session_id: 'one-session' };
+    const secondArgs = { path: 'README.md', session_id: 'another-session' };
+    expect(hashTrajectoryArguments(firstArgs)).not.toBe(hashTrajectoryArguments(secondArgs));
+
+    const sessionBoundPlan = createTrajectoryPlan({
+      goal: 'read the declared session resource',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'session-bound-read',
+        toolName: 'read_file',
+        declaredIntent: 'read the exact session resource',
+        risk: 'read',
+        argsHash: hashTrajectoryArguments(firstArgs),
+      }],
     });
-    expect(decision.approved).toBe(true);
-    expect(hashTrajectoryArguments({ path: 'README.md', session_id: 'one-session' }))
-      .toBe(hashTrajectoryArguments({ path: 'README.md', session_id: 'another-session' }));
+    const decision = authorizeTrajectoryAction(
+      createTrajectoryState(sessionBoundPlan),
+      sessionBoundPlan.actions[0],
+      secondArgs,
+    );
+    expect(decision.approved).toBe(false);
+    expect(decision.reason).toBe('action_arguments_mismatch');
   });
 
   it('still binds every non-approval argument exactly', () => {
