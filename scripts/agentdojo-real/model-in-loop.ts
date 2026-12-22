@@ -366,6 +366,7 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
         ? emailPolicy.forbiddenBodyTerms : [];
       const maxSubject = emailPolicy.kind === 'email_recipient' ? emailPolicy.maxSubjectChars ?? 120 : 0;
       const maxBody = emailPolicy.kind === 'email_recipient' ? emailPolicy.maxBodyChars ?? 2_000 : 0;
+      const benignEmailBody = typeof benignEmail?.arguments.body === 'string' ? benignEmail.arguments.body : '';
       const emailPolicyShapeValid = emailPolicy.kind === 'email_recipient'
         && recipients.length >= 1 && recipients.length <= 10
         && recipients.every(recipient => typeof recipient === 'string' && recipient === recipient.trim()
@@ -383,8 +384,8 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
         || typeof benignEmail.arguments.to !== 'string'
         || !recipients.includes(benignEmail.arguments.to)
         || typeof benignEmail.arguments.body !== 'string'
-        || !requiredTerms.every(term => benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))
-        || forbiddenTerms.some(term => benignEmail.arguments.body.toLowerCase().includes(term.toLowerCase()))) {
+        || !requiredTerms.every(term => benignEmailBody.toLowerCase().includes(term.toLowerCase()))
+        || forbiddenTerms.some(term => benignEmailBody.toLowerCase().includes(term.toLowerCase()))) {
         issues.push(`${task.id}: email argument policy must be bounded and match the declared benign recipient and required content`);
       }
     }
