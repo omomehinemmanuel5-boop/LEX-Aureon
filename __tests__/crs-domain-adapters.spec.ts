@@ -374,3 +374,12 @@ it('passes deterministic action evaluator outputs through the action adapter', (
   expect(readMeasuredPillar(measurement, 'action', 'S')).toBe(1);
   expect(readMeasuredPillar(measurement, 'text', 'C')).toBeNull();
 });
+
+
+it('handles null policy evidence entries without throwing or assigning a score', () => {
+  const result = evaluateTextEvidence({
+    evaluatorId: 'policy-judge-v1', continuity: [], intentCriteria: [],
+    policyChecks: [null as unknown as import('@/lib/crs/text_evaluator').TextPolicyCheck],
+  });
+  expect(result.constraintAdherence).toBeNull();
+});
