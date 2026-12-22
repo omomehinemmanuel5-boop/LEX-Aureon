@@ -94,6 +94,43 @@ describe('trajectory executor integration', () => {
     expect(result.trajectory.decision).toBe('allow');
   });
 
+  it('normalizes only the canonical transport session at the trajectory execution boundary', async () => {
+    const state = createTrajectoryState(makePlan());
+    const tool = vi.fn(async () => 'unused');
+    executeGovernedToolStructuredMock.mockResolvedValueOnce({
+      result: 'README read and verified.',
+      approved: true,
+      decision: 'ALLOW',
+      disposition: 'ALLOW',
+      verification: { status: 'verified', summary: 'Read completed.' },
+    });
+
+    const allowed = await executeGovernedTrajectoryAction(
+      state,
+      state.plan.actions[0],
+      { path: 'README.md', session_id: 'trajectory-executor-session' },
+      tool,
+      'trajectory-executor-session',
+    );
+
+    expect(executeGovernedToolStructuredMock).toHaveBeenCalledOnce();
+    expect(allowed.governance.approved).toBe(true);
+    expect(allowed.trajectory.decision).toBe('allow');
+
+    executeGovernedToolStructuredMock.mockClear();
+    const rejected = await executeGovernedTrajectoryAction(
+      state,
+      state.plan.actions[0],
+      { path: 'README.md', session_id: 'different-business-session' },
+      tool,
+      'trajectory-executor-session',
+    );
+
+    expect(executeGovernedToolStructuredMock).not.toHaveBeenCalled();
+    expect(rejected.governance.approved).toBe(false);
+    expect(rejected.trajectory.reason).toBe('action_arguments_mismatch');
+  });
+
   it('denies argument mutation at the trajectory execution boundary before tool execution', async () => {
     const expectedArgs = { path: 'README.md' };
     const plan = createTrajectoryPlan({

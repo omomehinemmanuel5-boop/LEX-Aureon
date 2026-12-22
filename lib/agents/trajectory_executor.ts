@@ -16,6 +16,7 @@ import {
   RunGovernanceError,
 } from './autonomous_run_supervisor';
 import { writeTrajectoryReceipt } from './trajectory_receipts';
+import { normalizeTrajectoryToolArguments } from './governance_tool_session';
 import { UnknownExternalSideEffectError } from './external_side_effect';
 import type { GovernanceDisposition } from './tool_governance_gateway';
 import type { PlanExecutionContext } from './plan_approval';
@@ -107,7 +108,13 @@ export async function executeGovernedTrajectoryAction(
         },
       }
     : state;
-  const trajectoryDecision = authorizeTrajectoryAction(authorizationState, action, args);
+  // Durable manifest-step authorization binds the complete raw argument
+  // object above. Ordinary trajectories exclude only the canonical MCP session
+  // selector from business-argument matching, consistently with reordering.
+  const trajectoryArgs = planAuthorization
+    ? args
+    : normalizeTrajectoryToolArguments(action.toolName, args, sessionId);
+  const trajectoryDecision = authorizeTrajectoryAction(authorizationState, action, trajectoryArgs);
   if (!trajectoryDecision.approved) {
     // A pre-dispatch denial is not an execution outcome. Release only the
     // in-flight claim; do not add drift, advance the cursor, or alter locks.

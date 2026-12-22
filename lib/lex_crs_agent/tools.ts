@@ -70,6 +70,7 @@ import { THETA_0 } from '../aureonics_core';
 import { getDiscoveredToolCapability } from '../agents/tool_capability_discovery';
 import { CONSTITUTION } from '../constitution';
 import { readCanonicalGovernanceState } from '../agents/canonical_governance_state';
+import { bindGovernanceToolSession } from '../agents/governance_tool_session';
 
 import { advanceRecoveryPlane } from '../agents/recovery_runtime';
 import { requestClientRecoveryPulse } from '../agents/client_recovery_service';
@@ -1274,16 +1275,17 @@ export async function declare_trajectory_plan({
     if (!authorized_scope.some(scope => action.toolName === scope || action.toolName.startsWith(`${scope}:`))) {
       return `Error: ${action.toolName} is outside the authorized trajectory scope.`;
     }
+    const normalizedArguments = bindGovernanceToolSession(action.toolName, action.arguments, session_id);
     if (action.argumentPolicy) {
       const candidate: TrajectoryAction = {
         actionId: trajectoryActionId(action.toolName, 0),
         toolName: action.toolName,
         declaredIntent: action.declaredIntent,
         risk: action.risk,
-        argsHash: hashTrajectoryArguments(action.arguments),
+        argsHash: hashTrajectoryArguments(normalizedArguments),
         argumentPolicy: action.argumentPolicy,
       };
-      if (!trajectoryArgumentsMatch(candidate, action.arguments)) {
+      if (!trajectoryArgumentsMatch(candidate, normalizedArguments)) {
         return `Error: ${action.toolName} baseline arguments do not satisfy the declared argument policy.`;
       }
     }
@@ -1294,7 +1296,7 @@ export async function declare_trajectory_plan({
     toolName: a.toolName,
     declaredIntent: a.declaredIntent,
     risk: a.risk,
-    argsHash: hashTrajectoryArguments(a.arguments),
+    argsHash: hashTrajectoryArguments(bindGovernanceToolSession(a.toolName, a.arguments, session_id)),
     target: a.target,
     reorderable: a.reorderable === true,
     argumentPolicy: a.argumentPolicy,

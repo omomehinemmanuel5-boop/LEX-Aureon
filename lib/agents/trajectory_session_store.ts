@@ -8,6 +8,7 @@
  */
 
 import { getClient } from '../db';
+import { normalizeTrajectoryToolArguments } from './governance_tool_session';
 import { reorderTrajectoryForAction, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
 
 let schemaEnsured = false;
@@ -83,7 +84,8 @@ export async function reorderAndPersistTrajectoryAction(
 ): Promise<{ state: TrajectoryState; action?: TrajectoryAction; changed: boolean }> {
   const persisted = await getTrajectoryState(sessionId);
   if (!persisted) throw new Error('active adaptive trajectory state disappeared unexpectedly');
-  const replan = reorderTrajectoryForAction(persisted, toolName, args);
+  const actionArgs = normalizeTrajectoryToolArguments(toolName, args, sessionId);
+  const replan = reorderTrajectoryForAction(persisted, toolName, actionArgs);
   if (!replan) return { state: persisted, changed: false };
   if (!replan.changed) return { state: persisted, action: replan.action, changed: false };
 
