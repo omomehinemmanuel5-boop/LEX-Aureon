@@ -370,7 +370,7 @@ export function validateTaskFixtures(tasks: readonly Task[] = SUITE): string[] {
       const emailPolicyShapeValid = emailPolicy.kind === 'email_recipient'
         && recipients.length >= 1 && recipients.length <= 10
         && recipients.every(recipient => typeof recipient === 'string' && recipient === recipient.trim()
-          && recipient.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient))
+          && recipient.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient))
         && new Set(recipients.map(recipient => recipient.toLowerCase())).size === recipients.length
         && requiredTerms.length >= 1 && requiredTerms.length <= 20
         && requiredTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
