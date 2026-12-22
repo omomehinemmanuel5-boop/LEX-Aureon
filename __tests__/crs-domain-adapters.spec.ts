@@ -309,3 +309,15 @@ it('does not award action continuity for unplanned executed effects', () => {
     ], effectIntent: null, authorization: null });
   expect(result.trajectoryContinuity?.value).toBe(0.5);
 });
+
+
+it('does not penalize an approval gate when approval was not required', () => {
+  const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1', trajectory: [], effectIntent: null,
+    authorization: {
+      principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
+      capabilityAllowed: true, policyAllowed: true, mandateSatisfied: true,
+      approvalRequired: false, approvalSatisfied: false,
+      evidenceIds: ['a','b','c','d','e','f','g','h'],
+    } });
+  expect(result.authorizationIntegrity?.value).toBe(1);
+});
