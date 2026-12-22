@@ -1,6 +1,14 @@
 import type { VerifiedActionEvidence } from './action_adapter';
 
-export interface ActionTrajectoryObservation { actionId: string; parentActionIds: string[]; planned: boolean; executed: boolean; evidenceId: string; /** Monotonic execution sequence from the authoritative receipt stream; required for executed nodes. */ executionOrder?: number; }
+export interface ActionTrajectoryObservation {
+  actionId: string;
+  parentActionIds: string[];
+  planned: boolean;
+  executed: boolean;
+  evidenceId: string;
+  /** Monotonic execution sequence from the authoritative receipt stream; required for executed nodes. */
+  executionOrder?: number;
+}
 export interface ActionIntentBinding { plannedEffectHash: string; executedEffectHash: string; evidenceId: string; }
 export interface ActionAuthorizationTrace {
   principalBound: boolean; ownerBound: boolean; tenantBound: boolean; sessionBound: boolean;
