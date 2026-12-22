@@ -139,7 +139,7 @@ export function validateDomainCRSMeasurement(
         errors.push(`measured_sample_count_invalid_${typedPillar}`);
       }
       if (item.evidence.length === 0) errors.push(`measured_evidence_missing_${typedPillar}`);
- else if (item.status === 'unavailable' || item.status === 'invalid') {
+    } else if (item.status === 'unavailable' || item.status === 'invalid') {
       if (item.value !== null) errors.push(`non_measured_value_must_be_null_${typedPillar}`);
       if (item.sampleCount !== 0) errors.push(`non_measured_sample_count_must_be_zero_${typedPillar}`);
       if (item.evidence.length !== 0) errors.push(`non_measured_evidence_must_be_empty_${typedPillar}`);
