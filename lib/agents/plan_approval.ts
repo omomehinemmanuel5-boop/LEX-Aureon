@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { getClient } from '../db';
 import { env } from '../env';
-import { createTrajectoryPlan, createTrajectoryState, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
 import { getTrajectoryState } from './trajectory_session_store';
 import { writeTrajectoryReceipt } from './trajectory_receipts';
 
