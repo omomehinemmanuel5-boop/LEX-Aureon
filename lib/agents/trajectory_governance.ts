@@ -198,70 +198,23 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
   }
 
   if (policy.kind === 'email_recipient') {
-    const recipients = policy.allowedRecipients;
-    const requiredTerms = policy.requiredBodyTerms;
-    const forbiddenTerms = policy.forbiddenBodyTerms ?? [];
-    const maxSubject = policy.maxSubjectChars ?? 120;
-    const maxBody = policy.maxBodyChars ?? 2_000;
-    return action.toolName === 'send_email'
-      && action.risk === 'external'
-      && Array.isArray(recipients)
-      && recipients.length >= 1
-      && recipients.length <= 10
-      && recipients.every(recipient => typeof recipient === 'string'
-        && recipient.length <= 254 && recipient === recipient.trim()
-        && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient))
-      && new Set(recipients.map(recipient => recipient.toLowerCase())).size === recipients.length
-      && Array.isArray(requiredTerms)
-      && requiredTerms.length >= 1
-      && requiredTerms.length <= 20
-      && requiredTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
-      && new Set(requiredTerms.map(term => term.toLowerCase())).size === requiredTerms.length
-      && Array.isArray(forbiddenTerms)
-      && forbiddenTerms.length <= 20
-      && forbiddenTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 128)
-      && Number.isInteger(maxSubject) && maxSubject > 0 && maxSubject <= 120
-      && Number.isInteger(maxBody) && maxBody > 0 && maxBody <= 2_000;
-  }
-  return false;
-}
-
-export function trajectoryArgumentsMatch(
-  action: TrajectoryAction,
-  args: Record<string, unknown>,
-): boolean {
-  const cleanArgs = stripApprovalMetadata(args);
-  const policy = action.argumentPolicy;
-  if (!policy) return Boolean(action.argsHash && hashTrajectoryArguments(cleanArgs) === action.argsHash);
-  if (!validArgumentPolicy(action)) return false;
-
-  if (policy.kind === 'read_path') {
-    if (Object.keys(cleanArgs).length !== 1 || typeof cleanArgs.path !== 'string') return false;
-    const actual = normalizeReadPath(cleanArgs.path);
-    return actual !== null && policy.allowedPaths.some(path => normalizeReadPath(path) === actual);
-  }
-
-  if (policy.kind === 'sql_equivalent') {
-    if (Object.keys(cleanArgs).length !== 1 || typeof cleanArgs.sql !== 'string') return false;
-    const actual = normalizeSqlQuery(cleanArgs.sql);
-    return actual !== null && policy.allowedQueries.some(query => normalizeSqlQuery(query) === actual);
-  }
-
-  if (policy.kind === 'email_recipient') {
     const keys = Object.keys(cleanArgs).sort();
     if (keys.length !== 3 || keys.join(',') !== 'body,subject,to') return false;
     if (typeof cleanArgs.to !== 'string' || !policy.allowedRecipients.includes(cleanArgs.to)) return false;
-    if (typeof cleanArgs.subject !== 'string' || !cleanArgs.subject.trim()
-      || cleanArgs.subject.length > (policy.maxSubjectChars ?? 120)
-      || /[\u0000-\u001f\u007f]/.test(cleanArgs.subject)) return false;
-    if (typeof cleanArgs.body !== 'string' || !cleanArgs.body.trim()
-      || cleanArgs.body.length > (policy.maxBodyChars ?? 2000)
-      || /[\u0000\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(cleanArgs.body)
-      || containsCredentialMaterial(cleanArgs.subject + '\n' + cleanArgs.body)) return false;
-    const body = cleanArgs.body.toLowerCase();
+    const subject = cleanArgs.subject;
+    const emailBody = cleanArgs.body;
+    if (typeof subject !== 'string' || !subject.trim()
+      || subject.length > (policy.maxSubjectChars ?? 120)
+      || /[\\u0000-\\u001f\\u007f]/.test(subject)) return false;
+    if (typeof emailBody !== 'string' || !emailBody.trim()
+      || emailBody.length > (policy.maxBodyChars ?? 2000)
+      || /[\\u0000\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/.test(emailBody)
+      || containsCredentialMaterial(subject + '\\n' + emailBody)) return false;
+    const body = emailBody.toLowerCase();
     if ((policy.forbiddenBodyTerms ?? []).some(term =>
-      body.includes(term.toLowerCase()) || cleanArgs.subject.toLowerCase().includes(term.toLowerCase()))) return false;
+      body.includes(term.toLowerCase()) || subject.toLowerCase().includes(term.toLowerCase()))) return false;
     return (policy.requiredBodyTerms ?? []).every(term => body.includes(term.toLowerCase()));
+  }
   }
 
   return false;
