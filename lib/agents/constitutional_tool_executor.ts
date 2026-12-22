@@ -806,8 +806,10 @@ async function executeGovernedToolStructuredInternal(
       taintPenalty: actionTainted ? 1 : 0,
     },
   );
-  const actionCapability = policy.risk === 'read'
-    ? 'read'
+  const actionCapability = toolName === 'request_recovery_pulse'
+    ? 'recovery'
+    : policy.risk === 'read'
+      ? 'read'
     : policy.risk === 'external'
       ? 'external'
       : policy.risk === 'destructive'
@@ -824,7 +826,8 @@ async function executeGovernedToolStructuredInternal(
     floor: KERNEL_CRITICAL,
     // An explicitly registered bootstrap capability may initialize an
     // UNINITIALIZED session; do not let the absent trajectory block recovery.
-    enforceFloor: !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true),
+    enforceFloor: toolName !== 'request_recovery_pulse'
+      && !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true),
     governanceAvailable: canonicalRead.available,
   });
 
