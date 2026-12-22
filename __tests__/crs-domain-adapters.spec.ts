@@ -321,3 +321,36 @@ it('does not penalize an approval gate when approval was not required', () => {
     } });
   expect(result.authorizationIntegrity?.value).toBe(1);
 });
+
+
+it('rejects duplicated text evidence IDs rather than counting one observation twice', () => {
+  const result = evaluateTextEvidence({ evaluatorId: 'text-judge-v1',
+    continuity: [
+      { observationId: 'o1', contextId: 'ctx', judgment: 'maintained', evidenceId: 'same' },
+      { observationId: 'o2', contextId: 'ctx', judgment: 'maintained', evidenceId: 'same' },
+    ], intentCriteria: [], policyChecks: [] });
+  expect(result.semanticContinuity).toBeNull();
+});
+
+it('rejects duplicated action evidence IDs rather than inflating trajectory samples', () => {
+  const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+    trajectory: [
+      { actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 'same' },
+      { actionId: 'a2', parentActionIds: [], planned: true, executed: true, evidenceId: 'same' },
+    ], effectIntent: null, authorization: null });
+  expect(result.trajectoryContinuity).toBeNull();
+});
+
+it('passes deterministic text evaluator outputs through the text adapter without cross-domain evidence', () => {
+  const evaluated = evaluateTextEvidence({ evaluatorId: 'text-judge-v1',
+    continuity: [{ observationId: 'o1', contextId: 'ctx1', judgment: 'maintained', evidenceId: 'c1' }],
+    intentCriteria: [{ criterionId: 'i1', result: 'fulfilled', evidenceId: 'r1' }],
+    policyChecks: [{ policyId: 'p1', result: 'pass', evidenceId: 's1' }],
+  });
+  const measurement = buildTextCRSMeasurement(evaluated, '2026-12-23T00:00:00.000Z');
+  expect(measurement.domain).toBe('text');
+  expect(readMeasuredPillar(measurement, 'text', 'C')).toBe(1);
+  expect(readMeasuredPillar(measurement, 'text', 'R')).toBe(1);
+  expect(readMeasuredPillar(measurement, 'text', 'S')).toBe(1);
+  expect(readMeasuredPillar(measurement, 'action', 'C')).toBeNull();
+});
