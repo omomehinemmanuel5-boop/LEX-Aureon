@@ -17,3 +17,23 @@ export function bindGovernanceToolSession(
   }
   return args;
 }
+
+/**
+ * Remove only the MCP transport's canonical session selector from trajectory
+ * business-argument matching. Tools whose contract explicitly binds session_id
+ * keep it; a different session_id on other tools remains a business argument.
+ */
+export function normalizeTrajectoryToolArguments(
+  toolName: string,
+  args: Record<string, unknown>,
+  sessionId: string,
+): Record<string, unknown> {
+  const sessionBoundTools = new Set([
+    'run_governance',
+    'get_constitutional_state',
+    'request_recovery_pulse',
+    'activate_plan',
+  ]);
+  if (sessionBoundTools.has(toolName) || args.session_id !== sessionId) return args;
+  return Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'session_id'));
+}
