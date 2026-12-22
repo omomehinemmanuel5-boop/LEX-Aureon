@@ -4,7 +4,12 @@ import robots from '../app/robots';
 describe('robots crawler policy', () => {
   it('keeps the public-site policy available to general crawlers', () => {
     const result = robots();
-    const general = result.rules?.find((rule) => rule.userAgent === '*');
+    const rules = Array.isArray(result.rules)
+      ? result.rules
+      : result.rules
+        ? [result.rules]
+        : [];
+    const general = rules.find((rule) => rule.userAgent === '*');
 
     expect(general?.allow).toContain('/');
     expect(general?.allow).toContain('/api/benchmarks');
@@ -16,7 +21,12 @@ describe('robots crawler policy', () => {
 
   it('explicitly permits supported AI search and user-fetch crawlers', () => {
     const result = robots();
-    const aiGroup = result.rules?.find(
+    const rules = Array.isArray(result.rules)
+      ? result.rules
+      : result.rules
+        ? [result.rules]
+        : [];
+    const aiGroup = rules.find(
       (rule) =>
         Array.isArray(rule.userAgent) &&
         rule.userAgent.includes('OAI-SearchBot'),
