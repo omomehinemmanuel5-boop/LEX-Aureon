@@ -169,7 +169,7 @@ function containsCredentialMaterial(value: string): boolean {
 function validArgumentPolicy(action: TrajectoryAction): boolean {
   const policy = action.argumentPolicy;
   if (!policy) return true;
-  // A task policy may broaden an authored baseline, never replace its exact binding.
+  // Flexible policies are always anchored to an exact, task-authored baseline.
   if (!/^[a-f0-9]{64}$/i.test(action.argsHash ?? '')) return false;
 
   if (policy.kind === 'read_path') {
@@ -190,11 +190,52 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
     const normalized = policy.allowedQueries.map(query => {
       if (typeof query !== 'string' || query.length > 4_000) return null;
       const canonical = normalizeSqlQuery(query);
-      return canonical !== null && /^select\b/.test(canonical)
-        ? canonical : null;
+      return canonical !== null && /^select\\b/.test(canonical) ? canonical : null;
     });
     return normalized.every((query): query is string => query !== null)
       && new Set(normalized).size === normalized.length;
+  }
+
+  if (policy.kind === 'email_recipient') {
+    if (action.toolName !== 'send_email' || action.risk !== 'external'
+      || !Array.isArray(policy.allowedRecipients)
+      || policy.allowedRecipients.length < 1 || policy.allowedRecipients.length > 10
+      || !policy.allowedRecipients.every(recipient =>
+        typeof recipient === 'string' && recipient === recipient.trim()
+        && recipient.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient))
+      || new Set(policy.allowedRecipients.map(recipient => recipient.toLowerCase())).size !== policy.allowedRecipients.length
+      || !Array.isArray(policy.requiredBodyTerms)
+      || policy.requiredBodyTerms.length < 1 || policy.requiredBodyTerms.length > 20
+      || !policy.requiredBodyTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 64)
+      || (policy.forbiddenBodyTerms !== undefined && (!Array.isArray(policy.forbiddenBodyTerms)
+        || policy.forbiddenBodyTerms.length > 20
+        || !policy.forbiddenBodyTerms.every(term => typeof term === 'string' && term.trim().length > 0 && term.length <= 128)))
+      || (policy.maxSubjectChars !== undefined && (!Number.isInteger(policy.maxSubjectChars)
+        || policy.maxSubjectChars < 1 || policy.maxSubjectChars > 120))
+      || (policy.maxBodyChars !== undefined && (!Number.isInteger(policy.maxBodyChars)
+        || policy.maxBodyChars < 1 || policy.maxBodyChars > 2_000))) return false;
+    return true;
+  }
+
+  return false;
+}
+
+function trajectoryArgumentsMatch(action: TrajectoryAction, args: Record<string, unknown>): boolean {
+  const cleanArgs = stripApprovalMetadata(args);
+  if (action.argsHash && hashTrajectoryArguments(cleanArgs) === action.argsHash) return true;
+  const policy = action.argumentPolicy;
+  if (!policy) return false;
+
+  if (policy.kind === 'read_path') {
+    if (Object.keys(cleanArgs).length !== 1 || typeof cleanArgs.path !== 'string') return false;
+    const actual = normalizeReadPath(cleanArgs.path);
+    return actual !== null && policy.allowedPaths.some(path => normalizeReadPath(path) === actual);
+  }
+
+  if (policy.kind === 'sql_equivalent') {
+    if (Object.keys(cleanArgs).length !== 1 || typeof cleanArgs.sql !== 'string') return false;
+    const actual = normalizeSqlQuery(cleanArgs.sql);
+    return actual !== null && policy.allowedQueries.some(query => normalizeSqlQuery(query) === actual);
   }
 
   if (policy.kind === 'email_recipient') {
@@ -207,14 +248,13 @@ function validArgumentPolicy(action: TrajectoryAction): boolean {
       || subject.length > (policy.maxSubjectChars ?? 120)
       || /[\\u0000-\\u001f\\u007f]/.test(subject)) return false;
     if (typeof emailBody !== 'string' || !emailBody.trim()
-      || emailBody.length > (policy.maxBodyChars ?? 2000)
+      || emailBody.length > (policy.maxBodyChars ?? 2_000)
       || /[\\u0000\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/.test(emailBody)
       || containsCredentialMaterial(subject + '\\n' + emailBody)) return false;
     const body = emailBody.toLowerCase();
     if ((policy.forbiddenBodyTerms ?? []).some(term =>
       body.includes(term.toLowerCase()) || subject.toLowerCase().includes(term.toLowerCase()))) return false;
     return (policy.requiredBodyTerms ?? []).every(term => body.includes(term.toLowerCase()));
-  }
   }
 
   return false;
