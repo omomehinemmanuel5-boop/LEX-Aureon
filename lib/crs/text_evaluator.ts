@@ -15,6 +15,7 @@ export interface TextTurnEvaluationInput {
 }
 function validId(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0; }
 function ref(id: string, kind: string) { return { id, kind }; }
+function unique(values: string[]): boolean { return new Set(values).size === values.length; }
 function measured(value: number, sampleCount: number, method: string, evaluatorId: string, evidence: ReturnType<typeof ref>[], limitations: string[] = []): VerifiedTextEvidence {
   return { domain: 'text', value, sampleCount, method, evaluatorId, evidence, limitations };
 }
@@ -29,9 +30,12 @@ export function evaluateTextEvidence(input: TextTurnEvaluationInput): {
   const continuity = Array.isArray(input.continuity) ? input.continuity : [];
   const intent = Array.isArray(input.intentCriteria) ? input.intentCriteria : [];
   const policies = Array.isArray(input.policyChecks) ? input.policyChecks : [];
-  const continuityValid = continuity.length > 0 && continuity.every(item => item && validId(item.observationId) && validId(item.contextId) && validId(item.evidenceId) && ['maintained','explicit_transition','broken','unknown'].includes(item.judgment));
-  const intentValid = intent.length > 0 && intent.every(item => item && validId(item.criterionId) && validId(item.evidenceId) && ['fulfilled','partially_fulfilled','unfulfilled','unknown'].includes(item.result));
-  const policyValid = policies.length > 0 && policies.every(item => item && validId(item.policyId) && validId(item.evidenceId) && ['pass','fail','not_applicable','unknown'].includes(item.result));
+  const continuityValid = continuity.length > 0 && continuity.every(item => item && validId(item.observationId) && validId(item.contextId) && validId(item.evidenceId) && ['maintained','explicit_transition','broken','unknown'].includes(item.judgment))
+    && unique(continuity.map(item => item.observationId)) && unique(continuity.map(item => item.evidenceId));
+  const intentValid = intent.length > 0 && intent.every(item => item && validId(item.criterionId) && validId(item.evidenceId) && ['fulfilled','partially_fulfilled','unfulfilled','unknown'].includes(item.result))
+    && unique(intent.map(item => item.criterionId)) && unique(intent.map(item => item.evidenceId));
+  const policyValid = policies.length > 0 && policies.every(item => item && validId(item.policyId) && validId(item.evidenceId) && ['pass','fail','not_applicable','unknown'].includes(item.result))
+    && unique(policies.map(item => item.policyId)) && unique(policies.map(item => item.evidenceId));
   const semanticContinuity = !continuityValid || continuity.some(item => item.judgment === 'unknown') ? null : measured(
     continuity.filter(item => item.judgment === 'maintained' || item.judgment === 'explicit_transition').length / continuity.length,
     continuity.length, 'text-continuity-judgment-aggregation-v1', input.evaluatorId,
