@@ -232,7 +232,7 @@ describe('domain-specific CRS evaluators', () => {
     const result = evaluateActionEvidence({
       evaluatorId: 'action-evaluator-v1',
       trajectory: [
-        { actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 'r1' },
+        { actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 'r1', executionOrder: 1 },
         { actionId: 'a2', parentActionIds: ['a1'], planned: true, executed: false, evidenceId: 'r2' },
       ], effectIntent: null, authorization: null,
     });
@@ -245,8 +245,8 @@ describe('domain-specific CRS evaluators', () => {
       effectIntent: null, authorization: null });
     const cyclic = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
       trajectory: [
-        { actionId: 'a1', parentActionIds: ['a2'], planned: true, executed: true, evidenceId: 'r1' },
-        { actionId: 'a2', parentActionIds: ['a1'], planned: true, executed: true, evidenceId: 'r2' },
+        { actionId: 'a1', parentActionIds: ['a2'], planned: true, executed: true, evidenceId: 'r1', executionOrder: 1 },
+        { actionId: 'a2', parentActionIds: ['a1'], planned: true, executed: true, evidenceId: 'r2', executionOrder: 2 },
       ], effectIntent: null, authorization: null });
     expect(missing.trajectoryContinuity).toBeNull();
     expect(cyclic.trajectoryContinuity).toBeNull();
@@ -292,11 +292,20 @@ it('rejects malformed evidence references on unavailable pillars', () => {
   expect(readMeasuredPillar(malformed, 'text', 'R')).toBeNull();
 });
 
-it('rejects execution records whose child ran before a declared dependency', () => {
+it('rejects execution records when a dependency completed after its child', () => {
   const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
     trajectory: [
-      { actionId: 'parent', parentActionIds: [], planned: true, executed: false, evidenceId: 'rp' },
-      { actionId: 'child', parentActionIds: ['parent'], planned: true, executed: true, evidenceId: 'rc' },
+      { actionId: 'parent', parentActionIds: [], planned: true, executed: true, evidenceId: 'rp', executionOrder: 2 },
+      { actionId: 'child', parentActionIds: ['parent'], planned: true, executed: true, evidenceId: 'rc', executionOrder: 1 },
+    ], effectIntent: null, authorization: null });
+  expect(result.trajectoryContinuity).toBeNull();
+});
+
+it('rejects duplicate execution sequence numbers as ambiguous trajectory evidence', () => {
+  const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+    trajectory: [
+      { actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 'r1', executionOrder: 1 },
+      { actionId: 'a2', parentActionIds: [], planned: true, executed: true, evidenceId: 'r2', executionOrder: 1 },
     ], effectIntent: null, authorization: null });
   expect(result.trajectoryContinuity).toBeNull();
 });
@@ -304,8 +313,8 @@ it('rejects execution records whose child ran before a declared dependency', () 
 it('does not award action continuity for unplanned executed effects', () => {
   const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
     trajectory: [
-      { actionId: 'planned', parentActionIds: [], planned: true, executed: true, evidenceId: 'rp' },
-      { actionId: 'unplanned', parentActionIds: [], planned: false, executed: true, evidenceId: 'ru' },
+      { actionId: 'planned', parentActionIds: [], planned: true, executed: true, evidenceId: 'rp', executionOrder: 1 },
+      { actionId: 'unplanned', parentActionIds: [], planned: false, executed: true, evidenceId: 'ru', executionOrder: 2 },
     ], effectIntent: null, authorization: null });
   expect(result.trajectoryContinuity?.value).toBe(0.5);
 });
@@ -335,8 +344,8 @@ it('rejects duplicated text evidence IDs rather than counting one observation tw
 it('rejects duplicated action evidence IDs rather than inflating trajectory samples', () => {
   const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
     trajectory: [
-      { actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 'same' },
-      { actionId: 'a2', parentActionIds: [], planned: true, executed: true, evidenceId: 'same' },
+      { actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 'same', executionOrder: 1 },
+      { actionId: 'a2', parentActionIds: [], planned: true, executed: true, evidenceId: 'same', executionOrder: 2 },
     ], effectIntent: null, authorization: null });
   expect(result.trajectoryContinuity).toBeNull();
 });
@@ -358,7 +367,7 @@ it('passes deterministic text evaluator outputs through the text adapter without
 
 it('passes deterministic action evaluator outputs through the action adapter', () => {
   const evaluated = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
-    trajectory: [{ actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 't1' }],
+    trajectory: [{ actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 't1', executionOrder: 1 }],
     effectIntent: { plannedEffectHash: digestA, executedEffectHash: digestA, evidenceId: 'e1' },
     authorization: {
       principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
