@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { bindGovernanceToolSession } from '@/lib/agents/governance_tool_session';
 import {
   authorizeTrajectoryAction,
   hashTrajectoryArguments,
@@ -102,6 +103,27 @@ describe('trajectory governance', () => {
       .toBe(hashTrajectoryArguments(action));
     expect(hashTrajectoryArguments({ ...action, approval_token: 'one-time-token' }))
       .toBe(hashTrajectoryArguments(action));
+  });
+
+  it('normalizes session context only for tools whose contract binds the authenticated session', () => {
+    const runGovernanceArgs = bindGovernanceToolSession(
+      'run_governance',
+      { prompt: 'inspect this request', session_id: 'caller-supplied' },
+      'canonical-owner-session',
+    );
+    expect(runGovernanceArgs.session_id).toBe('canonical-owner-session');
+
+    const businessSessionArgs = bindGovernanceToolSession(
+      'authorize_tool_action',
+      { tool_name: 'read_file', session_id: 'explicit-business-session' },
+      'canonical-owner-session',
+    );
+    expect(businessSessionArgs.session_id).toBe('explicit-business-session');
+    expect(hashTrajectoryArguments(businessSessionArgs))
+      .not.toBe(hashTrajectoryArguments({
+        tool_name: 'read_file',
+        session_id: 'different-business-session',
+      }));
   });
 
   it('keeps session_id bound when it is a business argument', () => {
