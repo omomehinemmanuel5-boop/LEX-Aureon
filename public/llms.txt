@@ -1,12 +1,43 @@
 # Lex Aureon
 
-> Constitutional AI governance layer for LLMs and agents. It models output as a point on a simplex (Continuity, Reciprocity, Sovereignty), enforces a stability margin with a control barrier function, and writes a signed audit receipt for every governed turn.
+> Lex Aureon is a constitutional governance and evidence layer for LLMs and AI agents. It evaluates model responses and agent actions at execution boundaries, applies policy interventions where required, and exposes inspectable audit evidence.
 
-## Key links
+## Start here
 
-- [Live system](https://www.lexaureon.com): product and demo
-- [Repository](https://github.com/omomehinemmanuel5-boop/LEX-Aureon): source code and README
-- [Paper](https://doi.org/10.5281/zenodo.20183807): theory and framework
-- [Benchmarks](https://www.lexaureon.com/benchmarks): bare vs. governed results
-- [Public audit trail](https://www.lexaureon.com/audit)
-- [Research](https://www.lexaureon.com/research)
+- [Homepage and interactive demo](https://www.lexaureon.com/): product overview, text/action governance boundaries, Decision Lab, and evidence summary.
+- [Full AI-readable guide](https://www.lexaureon.com/llms-full.txt): detailed architecture, interfaces, evidence boundaries, and documentation map.
+- [Quickstart](https://www.lexaureon.com/quickstart): first governed request and MCP connection.
+- [API reference](https://www.lexaureon.com/api-docs): HTTP endpoints, authentication, request and response schemas.
+- [Governance Observatory](https://www.lexaureon.com/observatory): runtime state and execution evidence.
+- [Public audit trail](https://www.lexaureon.com/audit): published audit records.
+- [Benchmarks](https://www.lexaureon.com/benchmarks): published bare-model versus governed comparisons and methodology.
+- [Research](https://www.lexaureon.com/research): technical research and evidence boundaries.
+- [Constitution](https://www.lexaureon.com/constitution): constitutional principles and governance model.
+- [Privacy](https://www.lexaureon.com/privacy): privacy information.
+
+## Architecture in brief
+
+Lex operates as a governance layer between an AI model or agent and the point where its response is delivered or its tool action is executed. It has two control points:
+
+1. **Response governance:** evaluate model output before it is returned to a user.
+2. **Action governance:** evaluate proposed agent/tool actions before execution.
+
+The constitutional state uses Continuity (C), Reciprocity (R), and Sovereignty (S), with C + R + S = 1. The canonical stability margin is M = min(C, R, S). The deployed governor uses a control-barrier approach to detect and respond to unsafe state transitions. Governed requests can return state information and an inspectable receipt.
+
+## Integration interfaces
+
+- Public website: https://www.lexaureon.com/
+- Text governance quickstart: https://www.lexaureon.com/quickstart
+- HTTP API reference: https://www.lexaureon.com/api-docs
+- MCP endpoint: https://www.lexaureon.com/api/mcp
+- Source repository: https://github.com/omomehinemmanuel5-boop/LEX-Aureon
+
+## Evidence and limitations
+
+Benchmark pages report metric-specific results with their sample sizes and methodology. Results should be interpreted only within the stated benchmark and evaluation setup; they are not a universal safety guarantee. The Observatory distinguishes live, historical, reconstructed, demo, and planned evidence. Do not describe illustrative simulations or planned capabilities as production telemetry.
+
+## Project and publication
+
+- [Source code](https://github.com/omomehinemmanuel5-boop/LEX-Aureon)
+- [Aureonics research paper, v2](https://doi.org/10.5281/zenodo.20183807)
+- Contact: lexaureon@gmail.com
