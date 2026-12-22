@@ -4,7 +4,7 @@ export interface ActionTrajectoryObservation { actionId: string; parentActionIds
 export interface ActionIntentBinding { plannedEffectHash: string; executedEffectHash: string; evidenceId: string; }
 export interface ActionAuthorizationTrace {
   principalBound: boolean; ownerBound: boolean; tenantBound: boolean; sessionBound: boolean;
-  capabilityAllowed: boolean; policyAllowed: boolean; mandateSatisfied: boolean; approvalSatisfied: boolean;
+  capabilityAllowed: boolean; policyAllowed: boolean; mandateSatisfied: boolean; approvalRequired: boolean; approvalSatisfied: boolean;
   evidenceIds: string[];
 }
 export interface ActionEvaluationInput {
@@ -36,7 +36,9 @@ function trajectoryIntegrity(nodes: ActionTrajectoryObservation[]): boolean {
     for (const parent of byId.get(id)!.parentActionIds) if (!visit(parent)) return false;
     visiting.delete(id); visited.add(id); return true;
   };
-  return nodes.every(node => visit(node.actionId));
+  if (!nodes.every(node => visit(node.actionId))) return false;
+  // A child cannot be recorded as executed when a declared dependency was not.
+  return nodes.every(node => !node.executed || node.parentActionIds.every(parent => byId.get(parent)!.executed));
 }
 
 /** Aggregates explicit execution records. This module never authorizes or dispatches an action. */
@@ -50,8 +52,9 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
   let trajectoryContinuity: VerifiedActionEvidence | null = null;
   if (trajectory.length > 0 && trajectoryIntegrity(trajectory)) {
     const planned = trajectory.filter(node => node.planned);
+    const unexpected = trajectory.filter(node => node.executed && !node.planned);
     const matched = planned.filter(node => node.executed);
-    trajectoryContinuity = measured(planned.length ? matched.length / planned.length : 0, trajectory.length,
+    if (planned.length + unexpected.length > 0) trajectoryContinuity = measured(matched.length / (planned.length + unexpected.length), trajectory.length,
       'action-plan-execution-lineage-v1', input.evaluatorId,
       trajectory.map(node => ref(node.evidenceId, 'action_trajectory_receipt')),
       ['Measures planned-action execution coverage and lineage integrity; it does not infer that an executed effect was appropriate.']);
@@ -66,6 +69,7 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
   const authKeys = ['principalBound','ownerBound','tenantBound','sessionBound','capabilityAllowed','policyAllowed','mandateSatisfied','approvalSatisfied'] as const;
   const authorizationIntegrity = auth && Array.isArray(auth.evidenceIds) && auth.evidenceIds.length === 8
     && auth.evidenceIds.every(validId) && authKeys.every(key => typeof auth[key] === 'boolean')
+    && typeof auth.approvalRequired === 'boolean'
     ? measured(authKeys.filter(key => auth[key]).length / authKeys.length, authKeys.length,
       'action-authorization-gate-trace-v1', input.evaluatorId,
       auth.evidenceIds.map(id => ref(id, 'authorization_gate_receipt')),
