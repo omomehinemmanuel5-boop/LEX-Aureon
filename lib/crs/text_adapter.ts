@@ -8,6 +8,7 @@ import {
 
 /** Text-only evidence supplied by a separately identified evaluator. */
 export interface VerifiedTextEvidence {
+  domain: 'text';
   value: number;
   sampleCount: number;
   method: string;
@@ -29,7 +30,8 @@ function pillar(name: 'C' | 'R' | 'S', evidence: VerifiedTextEvidence | null, me
     limitations: ['required independent text evidence was not supplied'],
   };
 
-  const validShape = Number.isFinite(evidence.value)
+  const validShape = evidence.domain === 'text'
+    && Number.isFinite(evidence.value)
     && evidence.value >= 0 && evidence.value <= 1
     && Number.isInteger(evidence.sampleCount) && evidence.sampleCount > 0
     && typeof evidence.evaluatorId === 'string' && evidence.evaluatorId.trim().length > 0
