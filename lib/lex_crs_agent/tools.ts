@@ -1300,8 +1300,7 @@ export async function declare_trajectory_plan({
     `Authorized scope: ${authorized_scope.join(', ')}\n` +
     `Risk ceiling: ${risk_ceiling}\n` +
     `Declared steps:\n${steps}\n\n` +
-    `Every subsequent tools/call in this session must match the next declared tool and its exact SHA-256-bound arguments, in order — ` +
-    `otherwise it is denied as trajectory_step_mismatch or action_outside_authorized_scope before it reaches the tool itself.`;
+    `Subsequent tools/call requests must match an already-declared remaining action and its exact SHA-256-bound arguments. Lex may reorder an action only when it and every crossed remaining action were explicitly marked reorderable. All calls still pass normal constitutional governance.`;
 }
 
 export async function get_trajectory_status({ session_id }: { session_id?: string }): Promise<string> {
