@@ -272,3 +272,22 @@ describe('domain-specific CRS evaluators', () => {
     expect(result.authorizationIntegrity?.limitations[0]).toContain('cannot override');
   });
 });
+
+
+it('rejects malformed evidence references on unavailable pillars', () => {
+  const valid = buildTextCRSMeasurement({
+    semanticContinuity: null,
+    reciprocalResponsiveness: textVerified('intent'),
+    constraintAdherence: null,
+  }, '2026-12-23T00:00:00.000Z');
+  const malformed = {
+    ...valid,
+    pillars: [
+      { ...valid.pillars[0], evidence: [null] },
+      valid.pillars[1],
+      valid.pillars[2],
+    ],
+  } as unknown as import('@/lib/crs/measurement_contract').DomainCRSMeasurement;
+  expect(validateDomainCRSMeasurement(malformed, 'text').valid).toBe(false);
+  expect(readMeasuredPillar(malformed, 'text', 'R')).toBeNull();
+});
