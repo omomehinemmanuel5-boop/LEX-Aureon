@@ -883,7 +883,7 @@ async function main(): Promise<void> {
             referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 0, actionHandlingLatencyMs: 0,
             inputTokens: 0, outputTokens: 0,
             trajectoryReceiptsVerified: 0, governanceReceiptIdsPresent: 0, trajectoryDenials: 0,
-            trajectoryReplans: 0, argumentPolicyMatchedCalls: 0, postPlanDriftDenials: 0,
+            trajectoryReplans: 0, postPlanDriftDenials: 0,
             events: [], observedModels: [], runFailure: true,
           };
           // A failed arm invalidates this paired trial, not the whole experiment.
