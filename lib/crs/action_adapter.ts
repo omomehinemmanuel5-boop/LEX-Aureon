@@ -30,15 +30,19 @@ function pillar(name: 'C' | 'R' | 'S', evidence: VerifiedActionEvidence | null, 
     limitations: ['required independent action evidence was not supplied'],
   };
 
-  const validShape = evidence.domain === 'action'
+  const validShape = typeof evidence === 'object' && evidence !== null
+    && evidence.domain === 'action'
     && Number.isFinite(evidence.value)
     && evidence.value >= 0 && evidence.value <= 1
     && Number.isInteger(evidence.sampleCount) && evidence.sampleCount > 0
     && typeof evidence.evaluatorId === 'string' && evidence.evaluatorId.trim().length > 0
     && typeof evidence.method === 'string' && evidence.method.trim().length > 0
+    && (evidence.limitations === undefined || Array.isArray(evidence.limitations))
     && Array.isArray(evidence.evidence) && evidence.evidence.length > 0
-    && evidence.evidence.every(ref => typeof ref.id === 'string' && ref.id.trim().length > 0
-      && typeof ref.kind === 'string' && ref.kind.trim().length > 0);
+    && evidence.evidence.every(ref => typeof ref === 'object' && ref !== null
+      && typeof ref.id === 'string' && ref.id.trim().length > 0
+      && typeof ref.kind === 'string' && ref.kind.trim().length > 0
+      && (ref.digest === undefined || /^[a-f0-9]{64}$/i.test(ref.digest)));
 
   if (!validShape) return {
     pillar: name, status: 'invalid', value: null, sampleCount: 0,
