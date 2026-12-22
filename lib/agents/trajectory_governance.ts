@@ -91,8 +91,8 @@ export function hashTrajectoryArguments(args: Record<string, unknown>): string {
   return crypto.createHash('sha256').update(JSON.stringify(canonicalize(actionArgs))).digest('hex');
 }
 
-// These fields are bound by the authenticated governance/session context,
-// not by the business effect of the declared tool action.
+// Approval identifiers are bound independently to the exact owner, tenant,
+// session, tool, and arguments by the approval-request record.
 const APPROVAL_METADATA_KEYS = new Set([
   'approval_token', 'approval_id', 'approval_request_id', 'approval',
 ]);
