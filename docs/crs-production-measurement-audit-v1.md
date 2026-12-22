@@ -136,6 +136,7 @@ Required replacement evidence:
 - parent/dependency existence and graph integrity;
 - completion or failure status for required dependencies;
 - unique monotonic execution sequence from the authoritative receipt stream,
+  cryptographically/structurally bound to canonical authenticated receipts,
   proving each dependency completed before its child;
 - correspondence between planned and executed action nodes;
 - stable graph/effect receipt references.
