@@ -141,6 +141,47 @@ describe('trajectory_session_store (Turso-backed)', () => {
     expect(claimed?.plan.actions[claimed.currentStep]?.actionId).toBe('read-config');
   });
 
+  it('ignores only matching transport session metadata while preserving a distinct business session argument', async () => {
+    const transportPlan = createTrajectoryPlan({
+      goal: 'Read both project files.',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [
+        {
+          actionId: 'read-readme', toolName: 'read_file', declaredIntent: 'read project files',
+          risk: 'read', argsHash: hashTrajectoryArguments({ path: 'README.md' }), reorderable: true,
+        },
+        {
+          actionId: 'read-config', toolName: 'read_file', declaredIntent: 'read project files',
+          risk: 'read', argsHash: hashTrajectoryArguments({ path: 'config.md' }), reorderable: true,
+        },
+      ],
+    });
+    await setTrajectoryState('session-transport', createTrajectoryState(transportPlan));
+    const transportResult = await reorderAndPersistTrajectoryAction(
+      'session-transport', 'read_file', { path: 'config.md', session_id: 'session-transport' },
+    );
+    expect(transportResult.changed).toBe(true);
+    expect(transportResult.action?.actionId).toBe('read-config');
+
+    const businessPlan = createTrajectoryPlan({
+      goal: 'Read the exact business session resource.',
+      authorizedScope: ['read_file'],
+      riskCeiling: 'read',
+      actions: [{
+        actionId: 'business-session-read', toolName: 'read_file',
+        declaredIntent: 'read the exact business session resource', risk: 'read',
+        argsHash: hashTrajectoryArguments({ path: 'README.md', session_id: 'business-session' }),
+      }],
+    });
+    await setTrajectoryState('session-transport-business', createTrajectoryState(businessPlan));
+    const businessResult = await reorderAndPersistTrajectoryAction(
+      'session-transport-business', 'read_file',
+      { path: 'README.md', session_id: 'business-session' },
+    );
+    expect(businessResult.action?.actionId).toBe('business-session-read');
+  });
+
   it('leaves the durable plan unchanged when the proposed action is not explicitly reorderable', async () => {
     const plan = createTrajectoryPlan({
       goal: 'Read both project files.',
