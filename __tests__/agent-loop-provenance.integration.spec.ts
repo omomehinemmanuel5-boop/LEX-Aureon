@@ -34,7 +34,7 @@ beforeEach(() => {
   h.reserveRunAction.mockReset().mockResolvedValue({ replay: false, status: 'reserved', runId: 'run-default', idempotencyKey: 'id-default', actionsUsed: 1, attempt: 1, retry: false });
 });
 
-import { MAX_AGENT_TOOL_CALLS, getAgentExecutionBudget, runAgentLoop } from '@/lib/lex_crs_agent/loop';
+import { getAgentExecutionBudget, runAgentLoop } from '@/lib/lex_crs_agent/loop';
 import { currentActionProvenance, recordExecutorActionProvenance } from '@/lib/agents/action_provenance_context';
 import { hashGovernedAction, propagateActionTaint } from '@/lib/agents/action_provenance_crs';
 
@@ -892,7 +892,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.execute.mockImplementation(async () => ({
       result: 'bounded tool result', approved: true, decision: 'ALLOW', receiptId: 'r-bound',
     }));
-    const toolCalls = Array.from({ length: MAX_AGENT_TOOL_CALLS + 1 }, (_, index) => ({
+    const toolCalls = Array.from({ length: getAgentExecutionBudget('interactive').maxToolCalls + 1 }, (_, index) => ({
       id: `call-${index + 1}`,
       function: { name: 'echo', arguments: JSON.stringify({ query: `unique-${index + 1}` }) },
     }));
@@ -902,8 +902,8 @@ describe('agent-loop executor provenance handoff', () => {
       sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-tool-cap',
     });
 
-    expect(h.execute).toHaveBeenCalledTimes(MAX_AGENT_TOOL_CALLS);
-    expect(result.governance).toHaveLength(MAX_AGENT_TOOL_CALLS);
+    expect(h.execute).toHaveBeenCalledTimes(getAgentExecutionBudget('interactive').maxToolCalls);
+    expect(result.governance).toHaveLength(getAgentExecutionBudget('interactive').maxToolCalls);
     expect(result.stop_reason).toBe('max_tool_calls');
     expect(result.answer).toContain('no further tool was dispatched');
   });
