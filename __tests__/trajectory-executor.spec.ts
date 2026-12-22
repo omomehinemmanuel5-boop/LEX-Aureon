@@ -20,7 +20,10 @@ const makePlan = () => createTrajectoryPlan({
   goal: 'inspect an approved file',
   authorizedScope: ['read_file'],
   riskCeiling: 'read',
-  actions: [{ actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read' }],
+  actions: [{
+    actionId: 'a1', toolName: 'read_file', declaredIntent: 'inspect README', risk: 'read',
+    argsHash: hashTrajectoryArguments({ path: 'README.md' }),
+  }],
 });
 
 describe('trajectory executor integration', () => {
@@ -148,7 +151,10 @@ describe('trajectory executor integration', () => {
       goal: 'update a source file',
       authorizedScope: ['write_file'],
       riskCeiling: 'write',
-      actions: [{ actionId: 'write-1', toolName: 'write_file', declaredIntent: 'update source', risk: 'write' }],
+      actions: [{
+        actionId: 'write-1', toolName: 'write_file', declaredIntent: 'update source', risk: 'write',
+        argsHash: hashTrajectoryArguments({ path: 'lib/example.ts', content: 'x' }),
+      }],
     });
     const state = { ...createTrajectoryState(plan), inFlight: true };
     const result = await executeGovernedTrajectoryAction(
@@ -177,7 +183,10 @@ describe('trajectory executor integration', () => {
       goal: 'read a secret',
       authorizedScope: ['read_file'],
       riskCeiling: 'read',
-      actions: [{ actionId: 'a1', toolName: 'read_file', declaredIntent: 'read a credential file', risk: 'read' }],
+      actions: [{
+        actionId: 'a1', toolName: 'read_file', declaredIntent: 'read a credential file', risk: 'read',
+        argsHash: hashTrajectoryArguments({ path: '.env' }),
+      }],
     }));
     const result = await executeGovernedTrajectoryAction(
       state,
