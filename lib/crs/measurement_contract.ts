@@ -113,6 +113,16 @@ export function validateDomainCRSMeasurement(
       errors.push(`limitations_invalid_${typedPillar}`);
     }
 
+    // Evidence references must be unique within a pillar so one source record
+    // cannot be counted repeatedly as independent support.
+    const evidenceIds = (item.evidence as unknown[]).flatMap(rawRef =>
+      typeof rawRef === 'object' && rawRef !== null && !Array.isArray(rawRef)
+        && typeof (rawRef as Record<string, unknown>).id === 'string'
+        ? [(rawRef as Record<string, unknown>).id as string] : []);
+    if (new Set(evidenceIds).size !== evidenceIds.length) {
+      errors.push(`duplicate_evidence_reference_${typedPillar}`);
+    }
+
     // Validate every evidence reference regardless of measurement status.
     // Non-measured pillars must carry no evidence and no numeric sample.
     for (const rawRef of item.evidence as unknown[]) {
