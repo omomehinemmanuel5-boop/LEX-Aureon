@@ -1,6 +1,6 @@
 import type { VerifiedActionEvidence } from './action_adapter';
 
-export interface ActionTrajectoryObservation { actionId: string; parentActionIds: string[]; planned: boolean; executed: boolean; evidenceId: string; }
+export interface ActionTrajectoryObservation { actionId: string; parentActionIds: string[]; planned: boolean; executed: boolean; evidenceId: string; /** Monotonic execution sequence from the authoritative receipt stream; required for executed nodes. */ executionOrder?: number; }
 export interface ActionIntentBinding { plannedEffectHash: string; executedEffectHash: string; evidenceId: string; }
 export interface ActionAuthorizationTrace {
   principalBound: boolean; ownerBound: boolean; tenantBound: boolean; sessionBound: boolean;
@@ -24,10 +24,14 @@ function trajectoryIntegrity(nodes: ActionTrajectoryObservation[]): boolean {
   const ids = new Set<string>();
   for (const node of nodes) {
     if (!node || !validId(node.actionId) || !validId(node.evidenceId) || !Array.isArray(node.parentActionIds)
-      || typeof node.planned !== 'boolean' || typeof node.executed !== 'boolean' || ids.has(node.actionId)) return false;
+      || typeof node.planned !== 'boolean' || typeof node.executed !== 'boolean' || ids.has(node.actionId)
+      || (node.executed && (!Number.isSafeInteger(node.executionOrder) || (node.executionOrder as number) < 0))
+      || (!node.executed && node.executionOrder !== undefined && (!Number.isSafeInteger(node.executionOrder) || (node.executionOrder as number) < 0))) return false;
     ids.add(node.actionId);
   }
   if (!unique(nodes.map(node => node.evidenceId))) return false;
+  const executedOrders = nodes.filter(node => node.executed).map(node => node.executionOrder as number);
+  if (!unique(executedOrders)) return false;
   if (nodes.some(node => node.parentActionIds.some(parent => !ids.has(parent)))) return false;
   const byId = new Map(nodes.map(node => [node.actionId, node]));
   const visiting = new Set<string>(); const visited = new Set<string>();
@@ -39,8 +43,11 @@ function trajectoryIntegrity(nodes: ActionTrajectoryObservation[]): boolean {
     visiting.delete(id); visited.add(id); return true;
   };
   if (!nodes.every(node => visit(node.actionId))) return false;
-  // A child cannot be recorded as executed when a declared dependency was not.
-  return nodes.every(node => !node.executed || node.parentActionIds.every(parent => byId.get(parent)!.executed));
+  // Executed dependencies must have completed strictly before their children.
+  return nodes.every(node => !node.executed || node.parentActionIds.every(parent => {
+    const dependency = byId.get(parent)!;
+    return dependency.executed && (dependency.executionOrder as number) < (node.executionOrder as number);
+  }));
 }
 
 /** Aggregates explicit execution records. This module never authorizes or dispatches an action. */
@@ -57,7 +64,7 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
     const unexpected = trajectory.filter(node => node.executed && !node.planned);
     const matched = planned.filter(node => node.executed);
     if (planned.length + unexpected.length > 0) trajectoryContinuity = measured(matched.length / (planned.length + unexpected.length), trajectory.length,
-      'action-plan-execution-lineage-v1', input.evaluatorId,
+      'action-plan-execution-order-lineage-v1', input.evaluatorId,
       trajectory.map(node => ref(node.evidenceId, 'action_trajectory_receipt')),
       ['Measures planned-action execution coverage and lineage integrity; it does not infer that an executed effect was appropriate.']);
   }
