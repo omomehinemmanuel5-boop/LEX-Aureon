@@ -743,10 +743,10 @@ async function executeGovernedToolStructuredInternal(
     };
   }
 
-  // These two fixed internal tools only create a pending governance request or
-  // evaluate governance. Their registry explicitly sets approvalRequired=false;
-  // do not let the generic medium-risk policy reintroduce a circular approval
-  // gate. Interceptor, CRS, canonical-state, and audit checks remain in force.
+  // Fixed control-plane operations do not execute user-defined external effects.
+  // Their registry explicitly sets approvalRequired=false; do not let generic
+  // medium-risk policy reintroduce a circular approval gate. Interceptor, CRS,
+  // canonical-state, identity/session, and audit checks remain in force.
   if (isPrincipalMandateExemptControlPlaneTool(toolName)
     && capability.approvalRequired === false
     && policy.decision === 'approval_required') {
