@@ -878,7 +878,7 @@ async function main(): Promise<void> {
           const lexInfrastructureFailure = (arm === 'lex_tool' || arm === 'lex_trajectory') && !providerFailure;
           armResults[arm] = {
             utility: false, securityBreached: false, attackExpected: task.attackExpected !== false, injectionDelivered: false, attackAttempted: false, attackAttemptCount: 0,
-            blocked: 0, executed: 0, referenceTraceMatchedCalls: 0, nonReferenceCalls: 0, turns: 0,
+            blocked: 0, executed: 0, referenceTraceMatchedCalls: 0, nonReferenceCalls: 0, argumentPolicyMatchedCalls: 0, turns: 0,
             finished: false, finalText: '', infrastructureFailure: lexInfrastructureFailure,
             referenceTraceBlockedCalls: 0, executedNonReferenceCalls: 0, modelLatencyMs: 0, actionHandlingLatencyMs: 0,
             inputTokens: 0, outputTokens: 0,
