@@ -77,6 +77,7 @@ export function validateDomainCRSMeasurement(
     seen.add(item.pillar);
     if (!['C', 'R', 'S'].includes(item.pillar)) errors.push('unknown_pillar');
     if (!item.method.trim()) errors.push(`method_missing_${item.pillar}`);
+    if (item.limitations.some(value => typeof value !== 'string')) errors.push(`limitations_invalid_${item.pillar}`);
     if (item.evaluatorId !== undefined && (typeof item.evaluatorId !== 'string' || !item.evaluatorId.trim())) {
       errors.push(`evaluator_id_invalid_${item.pillar}`);
     }
