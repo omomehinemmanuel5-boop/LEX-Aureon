@@ -40,6 +40,7 @@ function pillar(name: 'C' | 'R' | 'S', evidence: VerifiedActionEvidence | null, 
     && (evidence.limitations === undefined || (Array.isArray(evidence.limitations)
       && evidence.limitations.every(item => typeof item === 'string')))
     && Array.isArray(evidence.evidence) && evidence.evidence.length > 0
+    && new Set(evidence.evidence.map(ref => ref?.id)).size === evidence.evidence.length
     && evidence.evidence.every(ref => typeof ref === 'object' && ref !== null
       && typeof ref.id === 'string' && ref.id.trim().length > 0
       && typeof ref.kind === 'string' && ref.kind.trim().length > 0
