@@ -134,7 +134,7 @@ vi.mock('@/lib/agents/trajectory_executor', async (importOriginal) => {
 // invoke the real toolFn it's given.
 import { declare_trajectory_plan, simulate_agent_plan } from '../lib/lex_crs_agent/tools';
 import { getTrajectoryState, clearTrajectoryState, setTrajectoryState } from '../lib/agents/trajectory_session_store';
-import { createTrajectoryState } from '../lib/agents/trajectory_governance';
+import { createTrajectoryPlan, createTrajectoryState, hashTrajectoryArguments } from '../lib/agents/trajectory_governance';
 import { POST } from '../app/api/mcp/route';
 
 describe('simulation risk summary', () => {
@@ -276,6 +276,42 @@ describe('trajectory-aware MCP dispatch', () => {
     expect(passedState.currentStep).toBe(0);
     expect(passedAction.toolName).toBe('read_file');
     expect(passedAction.declaredIntent).toBe('read the readme');
+  });
+
+  it('durably reorders an explicitly independent remaining action selected by the agent', async () => {
+    const declared = await declare_trajectory_plan({
+      goal: 'Read the project and inspect a related symbol',
+      authorized_scope: ['read_file', 'search_code'],
+      risk_ceiling: 'read',
+      actions: [
+        {
+          toolName: 'read_file', declaredIntent: 'Read the README first', risk: 'read',
+          arguments: { path: 'README.md' }, reorderable: true,
+        },
+        {
+          toolName: 'search_code', declaredIntent: 'Search for the named symbol', risk: 'read',
+          arguments: { query: 'symbol' }, reorderable: true,
+        },
+      ],
+      session_id: sessionId,
+    });
+    expect(declared).toContain('Trajectory plan declared');
+    const original = await getTrajectoryState(sessionId);
+    expect(original?.plan.actions.map(action => action.reorderable)).toEqual([true, true]);
+    const selectedActionId = original!.plan.actions[1].actionId;
+
+    await call('search_code', { query: 'symbol', session_id: sessionId });
+
+    expect(executeGovernedTrajectoryAction).toHaveBeenCalledTimes(1);
+    const [passedState, passedAction] = executeGovernedTrajectoryAction.mock.calls[0];
+    expect(passedState.plan.actions.map((action: { toolName: string }) => action.toolName))
+      .toEqual(['search_code', 'read_file']);
+    expect(passedAction.actionId).toBe(selectedActionId);
+    expect(passedState.currentStep).toBe(0);
+    const persisted = await getTrajectoryState(sessionId);
+    expect(persisted?.currentStep).toBe(1);
+    expect(persisted?.completed).toEqual([selectedActionId]);
+    expect(persisted?.plan.actions.map(action => action.toolName)).toEqual(['search_code', 'read_file']);
   });
 
   it('a call to a tool NOT matching the next declared step still routes through the trajectory gate (which will deny it), not the bare path', async () => {
