@@ -30,6 +30,8 @@ export interface PillarMeasurement {
   sampleCount: number;
   /** Versioned method identifier; never infer it from a display label. */
   method: string;
+  /** Optional for v1 compatibility; emitted by domain adapters when measured. */
+  evaluatorId?: string;
   evidence: CRSEvidenceReference[];
   limitations: string[];
 }
@@ -48,58 +50,104 @@ export interface MeasurementValidation {
 }
 
 /**
- * Validate one domain measurement without converting missing evidence into a
- * score. Callers must validate the expected domain at the point of use.
+ * Validate untrusted/deserialized measurement data without throwing or
+ * converting missing evidence into a score. Callers must validate the
+ * expected domain at the point of use.
  */
 export function validateDomainCRSMeasurement(
   measurement: DomainCRSMeasurement,
   expectedDomain?: CRSMeasurementDomain,
 ): MeasurementValidation {
   const errors: string[] = [];
+  if (typeof measurement !== 'object' || measurement === null) {
+    return { valid: false, errors: ['measurement_object_required'] };
+  }
+
   if (measurement.contractVersion !== CRS_MEASUREMENT_CONTRACT_VERSION) {
     errors.push('unsupported_contract_version');
   }
-  if (expectedDomain && measurement.domain !== expectedDomain) {
+  if (measurement.domain !== 'text' && measurement.domain !== 'action') {
+    errors.push('measurement_domain_invalid');
+  } else if (expectedDomain && measurement.domain !== expectedDomain) {
     errors.push('measurement_domain_mismatch');
   }
-  if (!measurement.adapterVersion.trim()) errors.push('adapter_version_missing');
-  if (!Number.isFinite(Date.parse(measurement.measuredAt))) errors.push('measurement_timestamp_invalid');
+  if (typeof measurement.adapterVersion !== 'string' || !measurement.adapterVersion.trim()) {
+    errors.push('adapter_version_missing');
+  }
+  if (typeof measurement.measuredAt !== 'string' || !Number.isFinite(Date.parse(measurement.measuredAt))) {
+    errors.push('measurement_timestamp_invalid');
+  }
   if (!Array.isArray(measurement.pillars) || measurement.pillars.length !== 3) {
     errors.push('exactly_three_pillar_measurements_required');
     return { valid: false, errors };
   }
 
   const seen = new Set<CRSPillar>();
-  for (const item of measurement.pillars) {
-    if (seen.has(item.pillar)) errors.push(`duplicate_pillar_${item.pillar}`);
-    seen.add(item.pillar);
-    if (!['C', 'R', 'S'].includes(item.pillar)) errors.push('unknown_pillar');
-    if (!item.method.trim()) errors.push(`method_missing_${item.pillar}`);
-    if (!Array.isArray(item.evidence) || !Array.isArray(item.limitations)) {
-      errors.push(`evidence_or_limitations_invalid_${item.pillar}`);
+  for (const rawItem of measurement.pillars as unknown[]) {
+    if (typeof rawItem !== 'object' || rawItem === null || Array.isArray(rawItem)) {
+      errors.push('pillar_measurement_object_required');
       continue;
     }
+    const item = rawItem as Record<string, unknown>;
+    const pillar = item.pillar;
+    if (typeof pillar !== 'string' || !['C', 'R', 'S'].includes(pillar)) {
+      errors.push('unknown_pillar');
+      continue;
+    }
+    const typedPillar = pillar as CRSPillar;
+    if (seen.has(typedPillar)) errors.push(`duplicate_pillar_${typedPillar}`);
+    seen.add(typedPillar);
+
+    if (typeof item.method !== 'string' || !item.method.trim()) {
+      errors.push(`method_missing_${typedPillar}`);
+    }
+    if (item.evaluatorId !== undefined
+      && (typeof item.evaluatorId !== 'string' || !item.evaluatorId.trim())) {
+      errors.push(`evaluator_id_invalid_${typedPillar}`);
+    }
+    if (!Array.isArray(item.evidence) || !Array.isArray(item.limitations)) {
+      errors.push(`evidence_or_limitations_invalid_${typedPillar}`);
+      continue;
+    }
+    if (item.limitations.some(value => typeof value !== 'string')) {
+      errors.push(`limitations_invalid_${typedPillar}`);
+    }
+
+    // Validate every evidence reference regardless of measurement status.
+    // Non-measured pillars must carry no evidence and no numeric sample.
+    for (const rawRef of item.evidence as unknown[]) {
+      if (typeof rawRef !== 'object' || rawRef === null || Array.isArray(rawRef)) {
+        errors.push(`evidence_reference_invalid_${typedPillar}`);
+        continue;
+      }
+      const ref = rawRef as Record<string, unknown>;
+      if (typeof ref.id !== 'string' || !ref.id.trim()
+        || typeof ref.kind !== 'string' || !ref.kind.trim()) {
+        errors.push(`evidence_reference_invalid_${typedPillar}`);
+      }
+      if (ref.digest !== undefined
+        && (typeof ref.digest !== 'string' || !/^[a-f0-9]{64}$/i.test(ref.digest))) {
+        errors.push(`evidence_digest_invalid_${typedPillar}`);
+      }
+    }
+
     if (item.status === 'measured') {
       if (typeof item.value !== 'number' || !Number.isFinite(item.value) || item.value < 0 || item.value > 1) {
-        errors.push(`measured_value_out_of_range_${item.pillar}`);
+        errors.push(`measured_value_out_of_range_${typedPillar}`);
       }
-      if (!Number.isInteger(item.sampleCount) || item.sampleCount < 1) {
-        errors.push(`measured_sample_count_invalid_${item.pillar}`);
+      if (!Number.isInteger(item.sampleCount) || (item.sampleCount as number) < 1) {
+        errors.push(`measured_sample_count_invalid_${typedPillar}`);
       }
-      if (item.evidence.length === 0) errors.push(`measured_evidence_missing_${item.pillar}`);
-      for (const ref of item.evidence) {
-        if (!ref.id.trim() || !ref.kind.trim()) errors.push(`evidence_reference_invalid_${item.pillar}`);
-        if (ref.digest !== undefined && !/^[a-f0-9]{64}$/i.test(ref.digest)) {
-          errors.push(`evidence_digest_invalid_${item.pillar}`);
-        }
-      }
+      if (item.evidence.length === 0) errors.push(`measured_evidence_missing_${typedPillar}`);
     } else if (item.status === 'unavailable' || item.status === 'invalid') {
-      if (item.value !== null) errors.push(`non_measured_value_must_be_null_${item.pillar}`);
-      if (item.sampleCount !== 0) errors.push(`non_measured_sample_count_must_be_zero_${item.pillar}`);
+      if (item.value !== null) errors.push(`non_measured_value_must_be_null_${typedPillar}`);
+      if (item.sampleCount !== 0) errors.push(`non_measured_sample_count_must_be_zero_${typedPillar}`);
+      if (item.evidence.length !== 0) errors.push(`non_measured_evidence_must_be_empty_${typedPillar}`);
     } else {
-      errors.push(`measurement_status_invalid_${item.pillar}`);
+      errors.push(`measurement_status_invalid_${typedPillar}`);
     }
   }
+
   for (const pillar of ['C', 'R', 'S'] as const) {
     if (!seen.has(pillar)) errors.push(`missing_pillar_${pillar}`);
   }
