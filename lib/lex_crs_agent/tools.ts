@@ -70,6 +70,7 @@ import { THETA_0 } from '../aureonics_core';
 import { getDiscoveredToolCapability } from '../agents/tool_capability_discovery';
 import { CONSTITUTION } from '../constitution';
 import { readCanonicalGovernanceState } from '../agents/canonical_governance_state';
+import { bindGovernanceToolSession } from '../agents/governance_tool_session';
 
 import { advanceRecoveryPlane } from '../agents/recovery_runtime';
 import { requestClientRecoveryPulse } from '../agents/client_recovery_service';
@@ -1280,7 +1281,7 @@ export async function declare_trajectory_plan({
         toolName: action.toolName,
         declaredIntent: action.declaredIntent,
         risk: action.risk,
-        argsHash: hashTrajectoryArguments(action.arguments),
+        argsHash: hashTrajectoryArguments(bindGovernanceToolSession(action.toolName, action.arguments, session_id)),
         argumentPolicy: action.argumentPolicy,
       };
       if (!trajectoryArgumentsMatch(candidate, action.arguments)) {
