@@ -354,3 +354,23 @@ it('passes deterministic text evaluator outputs through the text adapter without
   expect(readMeasuredPillar(measurement, 'text', 'S')).toBe(1);
   expect(readMeasuredPillar(measurement, 'action', 'C')).toBeNull();
 });
+
+
+it('passes deterministic action evaluator outputs through the action adapter', () => {
+  const evaluated = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1',
+    trajectory: [{ actionId: 'a1', parentActionIds: [], planned: true, executed: true, evidenceId: 't1' }],
+    effectIntent: { plannedEffectHash: digestA, executedEffectHash: digestA, evidenceId: 'e1' },
+    authorization: {
+      principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
+      capabilityAllowed: true, policyAllowed: true, mandateSatisfied: true,
+      approvalRequired: false, approvalSatisfied: false,
+      evidenceIds: ['g1','g2','g3','g4','g5','g6','g7','g8'],
+    },
+  });
+  const measurement = buildActionCRSMeasurement(evaluated, '2026-12-23T00:00:00.000Z');
+  expect(measurement.domain).toBe('action');
+  expect(readMeasuredPillar(measurement, 'action', 'C')).toBe(1);
+  expect(readMeasuredPillar(measurement, 'action', 'R')).toBe(1);
+  expect(readMeasuredPillar(measurement, 'action', 'S')).toBe(1);
+  expect(readMeasuredPillar(measurement, 'text', 'C')).toBeNull();
+});
