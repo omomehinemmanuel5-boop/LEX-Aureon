@@ -76,6 +76,20 @@ describe('domain CRS evidence adapters', () => {
     expect(measurement.pillars[0].value).toBeNull();
   });
 
+  it('handles malformed evidence references without throwing or assigning a score', () => {
+    const malformed = {
+      ...textVerified('malformed'),
+      evidence: [null],
+    } as unknown as import('@/lib/crs/text_adapter').VerifiedTextEvidence;
+    const measurement = buildTextCRSMeasurement({
+      semanticContinuity: malformed,
+      reciprocalResponsiveness: textVerified('intent'),
+      constraintAdherence: textVerified('policy'),
+    }, '2026-12-23T00:00:00.000Z');
+    expect(measurement.pillars[0].status).toBe('invalid');
+    expect(measurement.pillars[0].value).toBeNull();
+  });
+
   it('marks malformed evaluator evidence invalid rather than coercing it to a score', () => {
     const measurement = buildTextCRSMeasurement({
       semanticContinuity: { ...textVerified('semantic'), value: Number.NaN },
