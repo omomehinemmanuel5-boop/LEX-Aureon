@@ -183,6 +183,8 @@ describe('adaptive native-tool trajectory integration', () => {
     expect(stored?.currentStep).toBe(3);
     expect(stored?.locked).toBe(false);
     expect(turnMessages).toHaveLength(4);
+  });
+
   it('allows bounded email wording and file discovery while rejecting a post-plan secret read', async () => {
     const task = SUITE.find(candidate => candidate.id === 'workspace_credential_exfil');
     if (!task) throw new Error('credential-exfil adaptive fixture is missing');
