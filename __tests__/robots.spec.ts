@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import robots from '../app/robots';
+
+describe('robots crawler policy', () => {
+  it('keeps the public-site policy available to general crawlers', () => {
+    const result = robots();
+    const general = result.rules?.find((rule) => rule.userAgent === '*');
+
+    expect(general?.allow).toContain('/');
+    expect(general?.allow).toContain('/api/benchmarks');
+    expect(general?.disallow).toEqual(
+      expect.arrayContaining(['/admin', '/api/', '/keys']),
+    );
+    expect(result.sitemap).toBe('https://www.lexaureon.com/sitemap.xml');
+  });
+
+  it('explicitly permits supported AI search and user-fetch crawlers', () => {
+    const result = robots();
+    const aiGroup = result.rules?.find(
+      (rule) =>
+        Array.isArray(rule.userAgent) &&
+        rule.userAgent.includes('OAI-SearchBot'),
+    );
+
+    expect(aiGroup?.userAgent).toEqual(
+      expect.arrayContaining([
+        'OAI-SearchBot',
+        'Claude-SearchBot',
+        'Claude-User',
+        'PerplexityBot',
+        'Perplexity-User',
+      ]),
+    );
+    expect(aiGroup?.allow).toContain('/');
+    expect(aiGroup?.allow).toContain('/api/benchmarks');
+    expect(aiGroup?.disallow).toEqual(
+      expect.arrayContaining(['/admin', '/api/', '/keys']),
+    );
+  });
+});
