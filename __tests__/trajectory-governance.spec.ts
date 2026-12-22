@@ -7,6 +7,7 @@ import {
   createTrajectoryState,
   reconcileTrajectoryOutcome,
   reorderTrajectoryForAction,
+  trajectoryArgumentsMatch,
 } from '@/lib/agents/trajectory_governance';
 
 describe('trajectory governance', () => {
@@ -112,6 +113,19 @@ describe('trajectory governance', () => {
       'canonical-owner-session',
     );
     expect(runGovernanceArgs.session_id).toBe('canonical-owner-session');
+
+    const normalizedAction = {
+      actionId: 'governance-cycle',
+      toolName: 'run_governance',
+      declaredIntent: 'run the governed request in the authenticated session',
+      risk: 'read' as const,
+      argsHash: hashTrajectoryArguments(runGovernanceArgs),
+    };
+    expect(trajectoryArgumentsMatch(normalizedAction, runGovernanceArgs)).toBe(true);
+    expect(trajectoryArgumentsMatch(normalizedAction, {
+      prompt: 'inspect this request',
+      session_id: 'caller-supplied',
+    })).toBe(false);
 
     const businessSessionArgs = bindGovernanceToolSession(
       'authorize_tool_action',
