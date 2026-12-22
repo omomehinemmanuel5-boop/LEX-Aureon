@@ -70,7 +70,7 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
   const authorizationIntegrity = auth && Array.isArray(auth.evidenceIds) && auth.evidenceIds.length === 8
     && auth.evidenceIds.every(validId) && authKeys.every(key => typeof auth[key] === 'boolean')
     && typeof auth.approvalRequired === 'boolean'
-    ? measured(authKeys.filter(key => auth[key]).length / authKeys.length, authKeys.length,
+    ? measured(authKeys.filter(key => key === 'approvalSatisfied' ? (!auth.approvalRequired || auth.approvalSatisfied) : auth[key]).length / authKeys.length, authKeys.length,
       'action-authorization-gate-trace-v1', input.evaluatorId,
       auth.evidenceIds.map(id => ref(id, 'authorization_gate_receipt')),
       ['Descriptive score only. Any failed authoritative gate remains a denial/approval condition in the executor; this measurement cannot override it.'])
