@@ -1922,7 +1922,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'declare_trajectory_plan',
-    description: 'Declare an ordered, scope-limited plan BEFORE executing a multi-step piece of work in this session. Once declared, every subsequent tools/call in this session_id must match the next declared step exactly, in order — any tool call outside the declared scope, above the risk ceiling, or out of sequence is denied before it reaches the tool itself, on top of (not instead of) normal per-call governance. Optional: sessions that never call this are governed per-call as before, unaffected.',
+    description: 'Declare an ordered, scope-limited plan BEFORE executing a multi-step piece of work in this session. Every step must include exact baseline arguments; Lex SHA-256 binds them. Once declared, every subsequent tools/call in this session_id must match the next declared tool and exact arguments, in order — any tool call outside the declared scope, above the risk ceiling, with changed arguments, or out of sequence is denied before it reaches the tool itself, on top of (not instead of) normal per-call governance. Optional: sessions that never call this are governed per-call as before, unaffected.',
     parameters: {
       type: 'object',
       properties: {
@@ -1931,7 +1931,7 @@ export const TOOL_DEFINITIONS = [
         risk_ceiling: { type: 'string', enum: ['read', 'write', 'external', 'destructive'], description: 'Highest risk level any declared action may reach.' },
         actions: {
           type: 'array',
-          description: 'Ordered list of declared steps. Each subsequent tools/call must match these, in this exact order.',
+          description: 'Ordered list of declared steps. Each includes exact baseline arguments; subsequent tools/call requests must match the tool and SHA-256-bound arguments in this exact order.',
           items: {
             type: 'object',
             properties: {
