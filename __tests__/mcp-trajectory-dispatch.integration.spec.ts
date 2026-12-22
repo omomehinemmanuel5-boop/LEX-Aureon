@@ -213,6 +213,7 @@ describe('trajectory-aware MCP dispatch', () => {
         toolName: 'read_file',
         declaredIntent: 'Read the approved file for inspection',
         risk: 'read' as const,
+        arguments: { path: 'README.md' },
       }],
     };
     const state = createTrajectoryState(plan);
@@ -418,7 +419,7 @@ describe('trajectory-aware MCP dispatch', () => {
       goal: 'Recover a locked plan',
       authorized_scope: ['read_file'],
       risk_ceiling: 'read',
-      actions: [{ toolName: 'read_file', declaredIntent: 'inspect file', risk: 'read' }],
+      actions: [{ toolName: 'read_file', declaredIntent: 'inspect file', risk: 'read', arguments: { path: 'README.md' } }],
       session_id: sessionId,
     });
     const state = await getTrajectoryState(sessionId);
