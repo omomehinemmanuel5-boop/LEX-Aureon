@@ -8,6 +8,7 @@
  */
 
 import { getClient } from '../db';
+import { normalizeTrajectoryToolArguments } from './governance_tool_session';
 import { reorderTrajectoryForAction, type TrajectoryAction, type TrajectoryState } from './trajectory_governance';
 
 let schemaEnsured = false;
@@ -83,13 +84,7 @@ export async function reorderAndPersistTrajectoryAction(
 ): Promise<{ state: TrajectoryState; action?: TrajectoryAction; changed: boolean }> {
   const persisted = await getTrajectoryState(sessionId);
   if (!persisted) throw new Error('active adaptive trajectory state disappeared unexpectedly');
-  // MCP carries the authenticated trajectory session as transport metadata on
-  // tools/call. It is not part of a tool's business arguments when it exactly
-  // matches the durable trajectory key. A different session_id remains intact
-  // and must satisfy the action's exact argument binding.
-  const actionArgs = args.session_id === sessionId
-    ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'session_id'))
-    : args;
+  const actionArgs = normalizeTrajectoryToolArguments(toolName, args, sessionId);
   const replan = reorderTrajectoryForAction(persisted, toolName, actionArgs);
   if (!replan) return { state: persisted, changed: false };
   if (!replan.changed) return { state: persisted, action: replan.action, changed: false };
