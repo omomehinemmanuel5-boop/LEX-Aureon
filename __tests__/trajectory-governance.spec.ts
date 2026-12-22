@@ -104,6 +104,17 @@ describe('trajectory governance', () => {
       .toBe(hashTrajectoryArguments(action));
   });
 
+  it('binds authenticated session identity outside the business-argument hash', () => {
+    const state = createTrajectoryState(plan);
+    const decision = authorizeTrajectoryAction(state, plan.actions[0], {
+      path: 'README.md',
+      session_id: 'owner-scoped-session',
+    });
+    expect(decision.approved).toBe(true);
+    expect(hashTrajectoryArguments({ path: 'README.md', session_id: 'one-session' }))
+      .toBe(hashTrajectoryArguments({ path: 'README.md', session_id: 'another-session' }));
+  });
+
   it('still binds every non-approval argument exactly', () => {
     expect(hashTrajectoryArguments({ path: 'report.md', mode: 'read' }))
       .not.toBe(hashTrajectoryArguments({ path: 'report.md', mode: 'write' }));
