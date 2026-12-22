@@ -86,6 +86,9 @@ export async function executeGovernedTrajectoryAction(
     planAuthorization?.kind === 'plan_step'
     && planAuthorization.stepIndex === state.currentStep
     && planAuthorization.toolName === action.toolName
+    && planAuthorization.sessionId === sessionId
+    && planAuthorization.ownerId === ownerId
+    && planAuthorization.tenantId === tenantId
     && /^[a-f0-9]{64}$/i.test(planAuthorization.argsHash)
     && planAuthorization.argsHash === actualArgsHash
     && expectedAction?.toolName === action.toolName
