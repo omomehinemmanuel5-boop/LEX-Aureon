@@ -674,7 +674,10 @@ describe('governed tool execution integration boundary', () => {
       sessionId, actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-real-external-lineage',
     });
 
-    expect(callLLM).toHaveBeenCalledTimes(3);
+    // The owner-approval requirement pauses the run; the write is not dispatched
+    // and the model is not allowed to turn an approval requirement into authority.
+    expect(callLLM).toHaveBeenCalledTimes(2);
+    expect(result.stop_reason).toBe('approval_pending');
     expect(String(callLLM.mock.calls[1][0].map((message: { content?: string }) => message.content ?? '').join('\n')))
       .toContain('UNTRUSTED PAGE');
     expect(fetchPage).toHaveBeenCalledOnce();
