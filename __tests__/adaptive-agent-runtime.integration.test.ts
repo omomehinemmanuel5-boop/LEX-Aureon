@@ -251,5 +251,4 @@ describe('adaptive native-tool trajectory integration', () => {
     ]);
     expect(stored?.currentStep).toBe(3);
   });
-  });
 });
