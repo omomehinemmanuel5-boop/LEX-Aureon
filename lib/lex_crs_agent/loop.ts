@@ -85,8 +85,6 @@ const EXECUTION_BUDGETS: Record<AgentExecutionProfile, Omit<AgentExecutionBudget
   deep_autonomous: { maxToolCalls: 256, maxTurns: 257, maxRetainedOutputChars: 256_000 },
   research: { maxToolCalls: 192, maxTurns: 193, maxRetainedOutputChars: 256_000 },
 };
-// Backward-compatible default for existing callers and tests.
-export const MAX_AGENT_TOOL_CALLS = EXECUTION_BUDGETS.interactive.maxToolCalls;
 export function getAgentExecutionBudget(profile: AgentExecutionProfile = 'interactive'): AgentExecutionBudget {
   const selected = EXECUTION_BUDGETS[profile] ?? EXECUTION_BUDGETS.interactive;
   // One task root plus at most one plan, action, and output node per tool call.
