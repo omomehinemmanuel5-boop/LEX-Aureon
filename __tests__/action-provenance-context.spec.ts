@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   appendToolOutputProvenance,
   deriveModelPlanProvenance,
+  deriveParentActionReceiptIds,
   recordExecutorActionProvenance,
   withActionProvenance,
   type ActionProvenanceContext,
@@ -94,5 +95,50 @@ describe('server-owned agent provenance transport', () => {
   it('marks direct user-task-only model plans untainted', () => {
     const plan = deriveModelPlanProvenance(initial, 'plan:benign');
     expect(propagateActionTaint(plan.graph).find(node => node.sourceId === 'plan:benign')?.hasToolTaint).toBe(false);
+  });
+
+  it('maps only completed action ancestors to their server-owned durable receipt IDs', () => {
+    const action = {
+      sourceId: 'action:read-1',
+      origin: 'user_channel' as const,
+      trust: 'user_channel' as const,
+      parents: ['task:run-1'],
+      hasToolTaint: false,
+      actionHash: 'a'.repeat(64),
+      receiptActionId: 'receipt-action-1',
+    };
+    const withAction: ActionProvenanceContext = {
+      ...initial,
+      graph: [...initial.graph, action],
+      currentActionId: action.sourceId,
+    };
+    const withOutput = appendToolOutputProvenance(withAction, 'output:read-1', 'untrusted_data');
+    const plan = deriveModelPlanProvenance(withOutput, 'plan:next');
+    expect(deriveParentActionReceiptIds(plan, 'plan:next')).toEqual({
+      actionIds: ['receipt-action-1'],
+      complete: true,
+    });
+  });
+
+  it('marks a prior action ancestor without a durable receipt as incomplete evidence', () => {
+    const action = {
+      sourceId: 'action:unknown-1',
+      origin: 'user_channel' as const,
+      trust: 'user_channel' as const,
+      parents: ['task:run-1'],
+      hasToolTaint: false,
+      actionHash: 'a'.repeat(64),
+    };
+    const withAction: ActionProvenanceContext = {
+      ...initial,
+      graph: [...initial.graph, action],
+      currentActionId: action.sourceId,
+    };
+    const withOutput = appendToolOutputProvenance(withAction, 'output:unknown-1', 'untrusted_data');
+    const plan = deriveModelPlanProvenance(withOutput, 'plan:next-unknown');
+    expect(deriveParentActionReceiptIds(plan, 'plan:next-unknown')).toEqual({
+      actionIds: [],
+      complete: false,
+    });
   });
 });
