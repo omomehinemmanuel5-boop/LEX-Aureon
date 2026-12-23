@@ -62,6 +62,32 @@ export async function initializeActionReceiptSchema(
     await ensureScopeColumn(table, 'tenant_id');
   }
 
+  // Older sequence tables used session_id alone as their primary key.
+  // Adding nullable scope columns does not remove that legacy uniqueness rule,
+  // which would block a new owner/tenant stream sharing the same session ID.
+  // Rebuild only when the primary-key shape is not the authenticated tuple;
+  // preserve old counters as NULL-scoped historical rows.
+  const sequenceInfo = await client.execute('PRAGMA table_info(action_receipt_sequences)');
+  const sequencePk = sequenceInfo.rows
+    .filter(row => Number(row.pk ?? row[5] ?? 0) > 0)
+    .sort((a, b) => Number(a.pk ?? a[5] ?? 0) - Number(b.pk ?? b[5] ?? 0))
+    .map(row => String(row.name ?? row[1] ?? ''));
+  if (sequencePk.join(',') !== 'owner_id,tenant_id,session_id') {
+    await client.execute(`CREATE TABLE action_receipt_sequences_migrating (
+      owner_id TEXT,
+      tenant_id TEXT,
+      session_id TEXT NOT NULL,
+      last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
+      PRIMARY KEY (owner_id, tenant_id, session_id)
+    )`);
+    await client.execute(`INSERT INTO action_receipt_sequences_migrating
+      (owner_id, tenant_id, session_id, last_sequence)
+      SELECT owner_id, tenant_id, session_id, last_sequence
+      FROM action_receipt_sequences`);
+    await client.execute('DROP TABLE action_receipt_sequences');
+    await client.execute('ALTER TABLE action_receipt_sequences_migrating RENAME TO action_receipt_sequences');
+  }
+
   // Older event tables predate the full authenticated receipt payload. Add
   // every field used by appendActionReceiptEvent before any writer can run.
   // Nullable additions intentionally leave legacy rows unauthenticated and
