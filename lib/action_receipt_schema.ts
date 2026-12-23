@@ -62,6 +62,9 @@ export async function initializeActionReceiptSchema(
     await ensureScopeColumn(table, 'tenant_id');
   }
 
+  await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_sequences_scope ON action_receipt_sequences(owner_id, tenant_id, session_id)');
+  await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_events_scope_sequence_unique ON action_receipt_events(owner_id, tenant_id, session_id, event_sequence)');
+  await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_events_scope_action_type_unique ON action_receipt_events(owner_id, tenant_id, session_id, action_id, event_type)');
   await client.execute('CREATE INDEX IF NOT EXISTS idx_action_receipt_events_scope_action ON action_receipt_events(owner_id, tenant_id, session_id, action_id, event_sequence)');
   await client.execute('CREATE INDEX IF NOT EXISTS idx_action_receipt_events_scope_sequence ON action_receipt_events(owner_id, tenant_id, session_id, event_sequence)');
 
