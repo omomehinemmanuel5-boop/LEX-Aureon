@@ -5,31 +5,34 @@
 Draft implementation on PR #339, based on `main` after PR #337 was merged.
 The owner/tenant/session-scoped event schema, transaction-required sequence
 writer, server-only executor lifecycle hooks, authenticated parent-action
-mapping, durable read path, pure lineage verifier, and mocked-store/verifier
-tests are implemented. Executor integration coverage includes verified
-completion, unknown write verification, thrown handlers, cached reads, denied
-pre-dispatch calls, and a two-action parent lineage. The embedded-libSQL suite
-exercises independent-client sequence concurrency, rollback after a real
-uniqueness failure, and owner/tenant/session-scoped parent validation.
+mapping, durable read path, pure lineage verifier, and executor/store tests
+are implemented.
 
-The latest PR #339 CI matrix and Auto Review checks have passed, including
-lint, typecheck, tests, durable libSQL integration, security invariants,
-coverage, dependency audit, production build, container build, red-team tool
-tests, and secret scan. The embedded-libSQL receipt suite now invokes the same
-`initializeActionReceiptSchema()` helper used by the production migration,
-rather than maintaining duplicate test DDL. This verifies the exact receipt
-table/index initializer, although it does not exercise the complete
-`initSchema()` wrapper on a fresh database.
+The latest completed CI run before the current corrections failed: the
+embedded-libSQL legacy receipt test exposed a missing `action_hash` column
+in an older event table, and approval-store mocks did not model
+`PRAGMA table_info` schema inspection. The cancellation integration test
+also returned `DENIED_BLOCKED` instead of its expected pre-dispatch
+cancellation result. These failures are being addressed without weakening
+production approval verification or execution gates.
 
-A separate three-arm smoke workflow exposed a legacy approval-store migration
-gap in the isolated evaluation database: an existing `approval_requests`
-table lacked `owner_id`, while schema initialization attempted to create an
-owner-scoped index. The branch now adds a guarded additive migration for that
-column. Legacy rows remain owner-unbound (NULL) and cannot satisfy owner-bound
-approval checks; no owner identity is inferred. The three-arm evaluation did
-not execute in that failed run and must be rerun before its result can be
-considered. This PR does not change live CRS scores, authorization, approval
-semantics, mandate, ratification, recovery, or state transitions.
+The receipt migration now adds the legacy event payload columns required by
+the current writer (`actor_id`, `action_hash`, `parent_action_ids`,
+`provenance_graph_hash`, `decision_receipt_id`, and `created_at`) before
+creating scoped indexes. Added columns remain nullable for pre-existing rows;
+no owner, tenant, actor, hash, or lineage identity is backfilled. The
+integration test now checks that legacy evidence remains NULL-scoped and that
+a new authenticated event can be appended after migration. Approval test
+fixtures now model persisted owner/tenant columns during schema inspection,
+and the executor cancellation fixture models the same schema.
+
+A fresh CI matrix is running against commit
+`3372fb55f106f948caafce93211d16fdb8da6e67`. The secret scan has passed;
+the full test suite, build, three-arm smoke, deterministic mock backend smoke,
+and aggregate CI are not yet complete. No result from those workflows is
+being represented as passed. The PR remains draft and unmerged. This PR does
+not change live CRS scores, authorization, approval semantics, mandate,
+ratification, recovery, or state transitions.
 
 ## Problem
 
