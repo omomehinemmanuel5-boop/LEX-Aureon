@@ -35,6 +35,21 @@ describe('authenticated action receipt lineage verifier', () => {
     expect(result).toMatchObject({ valid: false, reason: 'duplicate_event_sequence' });
   });
 
+  it('rejects incomplete event streams with sequence gaps', () => {
+    const result = validateActionReceiptLineage([
+      event('e1', 'a1', 1, 'admitted'),
+      event('e3', 'a1', 3, 'started'),
+    ], 'session-a');
+    expect(result.reason).toBe('event_sequence_gap');
+  });
+
+  it('requires parent action IDs to use canonical sorted order', () => {
+    const result = validateActionReceiptLineage([
+      event('e1', 'a1', 1, 'admitted', ['z-parent', 'a-parent']),
+    ], 'session-a');
+    expect(result.reason).toBe('parent_ids_not_canonical');
+  });
+
   it('rejects cross-session events', () => {
     const result = validateActionReceiptLineage([
       { ...event('e1', 'a1', 1, 'admitted'), sessionId: 'session-b' },
