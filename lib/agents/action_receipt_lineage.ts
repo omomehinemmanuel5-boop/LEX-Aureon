@@ -18,6 +18,7 @@ export interface ActionReceiptLineageEvent {
   eventSequence: number;
   eventType: ActionReceiptEventType;
   actionHash: string;
+  provenanceGraphHash: string;
   parentActionIds: string[];
 }
 
@@ -26,6 +27,7 @@ export interface ActionReceiptLineageValidation {
   reason: string;
   eventCount: number;
   completedActionIds: string[];
+  incompleteActionIds: string[];
 }
 
 const EVENT_TYPES = new Set<ActionReceiptEventType>([
@@ -48,6 +50,7 @@ export function validateActionReceiptLineage(
   const invalid = (reason: string): ActionReceiptLineageValidation => ({
     valid: false, reason, eventCount: Array.isArray(input) ? input.length : 0,
     completedActionIds: [],
+    incompleteActionIds: [],
   });
   if (!isNonEmptyString(expectedSessionId)) return invalid('session_id_invalid');
   if (!Array.isArray(input)) return invalid('events_not_array');
@@ -64,7 +67,8 @@ export function validateActionReceiptLineage(
       || !isNonEmptyString(event.actionId)
       || !Number.isSafeInteger(event.eventSequence)
       || (event.eventSequence as number) < 1
-      || !isNonEmptyString(event.actionHash)
+      || typeof event.actionHash !== 'string' || !/^[a-f0-9]{64}$/.test(event.actionHash)
+      || typeof event.provenanceGraphHash !== 'string' || !/^[a-f0-9]{64}$/.test(event.provenanceGraphHash)
       || !EVENT_TYPES.has(event.eventType as ActionReceiptEventType)
       || !Array.isArray(event.parentActionIds)
       || !event.parentActionIds.every(isNonEmptyString)) {
@@ -88,6 +92,7 @@ export function validateActionReceiptLineage(
       eventSequence: event.eventSequence as number,
       eventType: event.eventType as ActionReceiptEventType,
       actionHash: event.actionHash as string,
+      provenanceGraphHash: event.provenanceGraphHash as string,
       parentActionIds: [...parents] as string[],
     });
   }
@@ -111,6 +116,7 @@ export function validateActionReceiptLineage(
     let state: 'initial' | 'admitted' | 'started' | 'terminal' = 'initial';
     for (const event of lifecycle) {
       if (event.actionHash !== first.actionHash) return invalid('action_hash_changed');
+      if (event.provenanceGraphHash !== first.provenanceGraphHash) return invalid('provenance_graph_hash_changed');
       if (JSON.stringify(event.parentActionIds) !== parentKey) return invalid('parent_set_changed');
       if (seenTypes.has(event.eventType)) return invalid('duplicate_lifecycle_event');
       seenTypes.add(event.eventType);
@@ -149,5 +155,12 @@ export function validateActionReceiptLineage(
     reason: 'authenticated_action_receipt_lineage_consistent',
     eventCount: events.length,
     completedActionIds: [...completedAt.keys()].sort(),
+    incompleteActionIds: [...byAction.entries()]
+      .filter(([actionId, lifecycle]) => !completedAt.has(actionId)
+        && lifecycle[lifecycle.length - 1].eventType !== 'denied'
+        && lifecycle[lifecycle.length - 1].eventType !== 'deferred'
+        && lifecycle[lifecycle.length - 1].eventType !== 'failed')
+      .map(([actionId]) => actionId)
+      .sort(),
   };
 }
