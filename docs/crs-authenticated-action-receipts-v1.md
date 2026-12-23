@@ -2,13 +2,14 @@
 
 ## Status
 
-Draft implementation on PR #338. The durable event schema, transaction-required
-per-session sequence writer, pure read-only lineage verifier, and mocked-store
-and verifier unit tests are implemented. Executor lifecycle hooks, authenticated
-parent-action mapping, durable read-path integration, and real libSQL concurrency
-and rollback tests remain open. This work is isolated from CRS evaluator PR #337
-and does not change live CRS scores, authorization, approval, mandate,
-ratification, recovery, or state transitions.
+Draft implementation on PR #338. The owner/tenant/session-scoped event schema,
+transaction-required sequence writer, server-only executor lifecycle hooks,
+authenticated parent-action mapping, durable read path, pure lineage verifier,
+and mocked-store/verifier tests are implemented. Real libSQL concurrency and
+rollback tests, end-to-end executor integration tests, and CI on the latest
+head remain open. This work is isolated from CRS evaluator PR #337 and does
+not change live CRS scores, authorization, approval, mandate, ratification,
+recovery, or state transitions.
 
 ## Problem
 
@@ -74,7 +75,9 @@ tool action.
 Proposed event fields:
 
 - `event_id TEXT PRIMARY KEY`: unique event identity.
-- `session_id TEXT NOT NULL`: authenticated session scope.
+- `owner_id TEXT NOT NULL`, `tenant_id TEXT NOT NULL`, and
+  `session_id TEXT NOT NULL`: authenticated owner/tenant/session scope.
+- `actor_id TEXT NOT NULL`: authenticated principal that invoked this action.
 - `action_id TEXT NOT NULL`: stable server-generated identity for one
   governed action attempt.
 - `event_sequence INTEGER NOT NULL`: strictly increasing per-session event
@@ -91,10 +94,10 @@ Proposed event fields:
   governance receipt when one exists.
 - `created_at TEXT NOT NULL`: informational timestamp; never used as order.
 
-A dedicated `action_receipt_sequences` table should hold one counter per
-session. The session ID is the primary key and the counter is updated only
-inside the same write transaction that inserts the event. Add unique indexes
-for `(session_id, event_sequence)` and for the event identity.
+A dedicated `action_receipt_sequences` table holds one counter per
+owner/tenant/session tuple. That tuple is the primary key and the counter is
+updated only inside the same write transaction that inserts the event. Unique
+constraints bind sequence and action lifecycle identity within the same scope.
 
 Do not store raw action arguments, raw prompts, secrets, approval tokens, or
 untrusted payloads. Parent action IDs must be server-generated opaque
@@ -148,11 +151,11 @@ never infer completion from the absence of a failure event.
 
 ## Causal lineage rules
 
-- A direct parent must already have a durable `completed` action event in the same session.
+- A direct parent must already have a durable `completed` action event in the same owner/tenant/session scope.
 - Parent references must resolve to earlier per-session sequence values, and the parent completion event must precede the child's start/admission event.
 - Duplicate parent IDs are invalid.
-- Missing parents, cross-session parents, cycles, or parent sequences greater
-  than or equal to the child's sequence invalidate the evidence.
+- Missing parents, cross-owner/tenant/session parents, cycles, or parent
+  sequences greater than or equal to the child's sequence invalidate the evidence.
 - A plan/root that is not itself an executed action receipt is a provenance
   anchor, not an action parent. Collapse only completed tool-output ancestry
   to the corresponding completed parent action IDs; do not treat model plans
@@ -198,15 +201,16 @@ Required tests before production use:
 10. Receipt sequence cannot grant authority or alter executor disposition.
 11. Denied, deferred, approval-pending, failed, and completed outcomes remain
     distinguishable.
-12. Tenant/session isolation tests prove that no caller can attach another
-    tenant's or session's receipt as a parent.
+12. Owner/tenant/session isolation tests prove that no caller can attach
+    another owner's, tenant's, or session's receipt as a parent.
 
 ## Rollout
 
 1. Add the event and per-session sequence tables, unique constraints, and
    transaction-safe sequence allocation.
 2. Add server-only receipt metadata plumbing from the executor.
-3. Add a read-only verifier and unit/integration tests.
+3. Add the server-only lifecycle writer, scoped durable reader, verifier, and
+   unit/integration tests.
 4. Run shadow verification only; do not feed it into live action CRS or state
    transitions.
 5. Report coverage, legacy/unavailable rates, invalid lineage, duplicate
