@@ -26,6 +26,37 @@ export function currentActionProvenance(): ActionProvenanceContext | undefined {
   return store.getStore();
 }
 
+/**
+ * Resolve prior action ancestors to durable receipt action IDs. Missing IDs
+ * make lineage incomplete; callers must not silently claim complete lineage.
+ */
+export function deriveParentActionReceiptIds(
+  context: ActionProvenanceContext | undefined,
+  parentSourceId: string | undefined,
+): { actionIds: string[]; complete: boolean } {
+  if (!context || !parentSourceId) return { actionIds: [], complete: true };
+  const byId = new Map(context.graph.map(node => [node.sourceId, node]));
+  const visited = new Set<string>();
+  const actionIds = new Set<string>();
+  let complete = true;
+  const visit = (sourceId: string) => {
+    if (visited.has(sourceId)) return;
+    visited.add(sourceId);
+    const node = byId.get(sourceId);
+    if (!node) { complete = false; return; }
+    if (node.actionHash) {
+      if (node.receiptActionId) actionIds.add(node.receiptActionId);
+      else complete = false;
+      return;
+    }
+    for (const parent of node.parents) visit(parent);
+  };
+  visit(parentSourceId);
+  const sorted = [...actionIds].sort((a, b) => a.localeCompare(b));
+  if (sorted.length > 256) return { actionIds: [], complete: false };
+  return { actionIds: sorted, complete };
+}
+
 export function appendToolOutputProvenance(
   context: ActionProvenanceContext,
   sourceId: string,
