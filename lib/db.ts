@@ -6,6 +6,7 @@
   import { createClient, type Client } from '@libsql/client';
   import { env } from './env';
   import { SOVEREIGN_LAWS } from './sovereign_laws';
+  import { initializeActionReceiptSchema } from './action_receipt_schema';
 
   let _client: Client | null = null;
 
@@ -626,6 +627,7 @@
       canary_receipt_id TEXT,
       state_snapshot TEXT
     )`);
+    await initializeActionReceiptSchema(c);
     await safeExec('ALTER TABLE tool_receipts ADD COLUMN canary_receipt_id TEXT');
     await safeExec('ALTER TABLE tool_receipts ADD COLUMN state_snapshot TEXT');
     await safeExec(`ALTER TABLE tool_receipts ADD COLUMN actor_id TEXT NOT NULL DEFAULT 'unknown'`);
