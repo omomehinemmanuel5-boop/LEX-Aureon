@@ -358,6 +358,9 @@ describe('governed tool execution integration boundary', () => {
       if (evidence) return evidence;
       const sql = typeof query === 'string' ? query : String((query as { sql?: string }).sql ?? '');
       const args = typeof query === 'string' ? [] : ((query as { args?: unknown[] }).args ?? []);
+      if (sql.startsWith('PRAGMA table_info(approval_requests)')) {
+        return { rows: [{ name: 'owner_id' }, { name: 'tenant_id' }] };
+      }
       if (sql.includes('FROM z_traj')) {
         return { rows: [{ last_c: 1, last_r: 1, last_s: 1, sigma_viol: 0, n_stable: 3, updated_at: DEFAULT_UPDATED_AT }] };
       }
