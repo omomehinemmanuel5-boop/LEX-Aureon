@@ -14,6 +14,8 @@ export type ActionReceiptEventType =
 export interface ActionReceiptLineageEvent {
   eventId: string;
   sessionId: string;
+  ownerId: string;
+  tenantId: string;
   actionId: string;
   eventSequence: number;
   eventType: ActionReceiptEventType;
@@ -46,6 +48,7 @@ function isNonEmptyString(value: unknown): value is string {
 export function validateActionReceiptLineage(
   input: unknown,
   expectedSessionId: string,
+  expectedScope?: { ownerId: string; tenantId: string },
 ): ActionReceiptLineageValidation {
   const invalid = (reason: string): ActionReceiptLineageValidation => ({
     valid: false, reason, eventCount: Array.isArray(input) ? input.length : 0,
@@ -64,6 +67,8 @@ export function validateActionReceiptLineage(
     const event = raw as Record<string, unknown>;
     if (!isNonEmptyString(event.eventId)
       || !isNonEmptyString(event.sessionId)
+      || !isNonEmptyString(event.ownerId)
+      || !isNonEmptyString(event.tenantId)
       || !isNonEmptyString(event.actionId)
       || !Number.isSafeInteger(event.eventSequence)
       || (event.eventSequence as number) < 1
@@ -75,6 +80,9 @@ export function validateActionReceiptLineage(
       return invalid('event_fields_invalid');
     }
     if (event.sessionId !== expectedSessionId) return invalid('cross_session_event');
+    if (expectedScope && (event.ownerId !== expectedScope.ownerId || event.tenantId !== expectedScope.tenantId)) {
+      return invalid('cross_scope_event');
+    }
     if (eventIds.has(event.eventId as string)) return invalid('duplicate_event_id');
     if (sequences.has(event.eventSequence as number)) return invalid('duplicate_event_sequence');
     const parents = event.parentActionIds as string[];
@@ -88,6 +96,8 @@ export function validateActionReceiptLineage(
     events.push({
       eventId: event.eventId as string,
       sessionId: event.sessionId as string,
+      ownerId: event.ownerId as string,
+      tenantId: event.tenantId as string,
       actionId: event.actionId as string,
       eventSequence: event.eventSequence as number,
       eventType: event.eventType as ActionReceiptEventType,
