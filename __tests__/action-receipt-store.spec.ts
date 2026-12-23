@@ -27,11 +27,13 @@ function makeClient() {
       return {
         async execute({ sql, args }: { sql: string; args: unknown[] }) {
           if (closed) throw new Error('transaction_closed');
-          if (sql.includes('SELECT event_type, action_hash, parent_action_ids')) {
+          if (sql.includes('SELECT event_type, action_hash, parent_action_ids, provenance_graph_hash')) {
             return { rows: stagedEvents
               .filter(row => row.session_id === args[0] && row.action_id === args[1])
               .sort((a, b) => a.event_sequence - b.event_sequence)
-              .map(({ event_type, action_hash, parent_action_ids }) => ({ event_type, action_hash, parent_action_ids })) };
+              .map(({ event_type, action_hash, parent_action_ids, provenance_graph_hash }) => ({
+                event_type, action_hash, parent_action_ids, provenance_graph_hash,
+              })) };
           }
           if (sql.includes("event_type = 'completed'") && sql.includes('action_id IN')) {
             const sessionId = String(args[0]);
@@ -110,6 +112,15 @@ describe('atomic action receipt event store', () => {
     const completed = await appendActionReceiptEvent(input({ eventId: 'event-3', eventType: 'completed' }));
     expect([admitted.eventSequence, started.eventSequence, completed.eventSequence]).toEqual([1, 2, 3]);
     expect(client.events).toHaveLength(3);
+  });
+
+  it('rejects provenance graph digest changes within one action lifecycle', async () => {
+    await appendActionReceiptEvent(input());
+    await expect(appendActionReceiptEvent(input({
+      eventId: 'event-2', eventType: 'started', provenanceGraphHash: 'c'.repeat(64),
+    }))).rejects.toThrow('action_receipt_provenance_graph_hash_changed');
+    expect(client.sequences.get('session-a')).toBe(1);
+    expect(client.events).toHaveLength(1);
   });
 
   it('keeps counters isolated between sessions', async () => {
