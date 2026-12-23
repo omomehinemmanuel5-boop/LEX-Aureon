@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClient, type Client } from '@libsql/client/node';
+import { initializeActionReceiptSchema } from '../lib/action_receipt_schema';
 
 const clients = vi.hoisted(() => ({
   current: null as unknown as Client,
@@ -62,36 +63,7 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
       },
     } as Client;
 
-    await clientA.execute(`
-      CREATE TABLE IF NOT EXISTS action_receipt_sequences (
-        owner_id TEXT NOT NULL,
-        tenant_id TEXT NOT NULL,
-        session_id TEXT NOT NULL,
-        last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
-        PRIMARY KEY (owner_id, tenant_id, session_id)
-      )
-    `);
-    await clientA.execute(`
-      CREATE TABLE IF NOT EXISTS action_receipt_events (
-        event_id TEXT PRIMARY KEY,
-        owner_id TEXT NOT NULL,
-        tenant_id TEXT NOT NULL,
-        actor_id TEXT NOT NULL,
-        session_id TEXT NOT NULL,
-        action_id TEXT NOT NULL,
-        event_sequence INTEGER NOT NULL CHECK (event_sequence > 0),
-        event_type TEXT NOT NULL CHECK (
-          event_type IN ('admitted', 'denied', 'deferred', 'started', 'completed', 'failed')
-        ),
-        action_hash TEXT NOT NULL,
-        parent_action_ids TEXT NOT NULL,
-        provenance_graph_hash TEXT NOT NULL,
-        decision_receipt_id TEXT,
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        UNIQUE (owner_id, tenant_id, session_id, event_sequence),
-        UNIQUE (owner_id, tenant_id, session_id, action_id, event_type)
-      )
-    `);
+    await initializeActionReceiptSchema(clientA);
     await clientA.execute('DELETE FROM action_receipt_events');
     await clientA.execute('DELETE FROM action_receipt_sequences');
   });
