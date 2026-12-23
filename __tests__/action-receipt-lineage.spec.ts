@@ -60,8 +60,8 @@ describe('authenticated action receipt lineage verifier', () => {
 
   it('rejects a parent that is missing or has no completed event', () => {
     const result = validateActionReceiptLineage([
-      event('e1', 'a2', 2, 'admitted', ['a1']),
-      event('e2', 'a2', 3, 'started', ['a1']),
+      event('e1', 'a2', 1, 'admitted', ['a1']),
+      event('e2', 'a2', 2, 'started', ['a1']),
     ], 'session-a');
     expect(result.reason).toBe('parent_not_completed_in_session');
   });
