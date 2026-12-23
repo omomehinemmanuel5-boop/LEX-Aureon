@@ -12,15 +12,24 @@ pre-dispatch calls, and a two-action parent lineage. The embedded-libSQL suite
 exercises independent-client sequence concurrency, rollback after a real
 uniqueness failure, and owner/tenant/session-scoped parent validation.
 
-The corrected PR #339 CI matrix and Auto Review checks have passed, including
+The latest PR #339 CI matrix and Auto Review checks have passed, including
 lint, typecheck, tests, durable libSQL integration, security invariants,
 coverage, dependency audit, production build, container build, red-team tool
-tests, and secret scan. The embedded-libSQL receipt suite currently creates its
-isolated receipt tables directly; it does not independently prove that the
-production `initSchema()` migration path creates those tables on a fresh
-database. That migration-path check remains an explicit pre-rollout gate.
-This PR does not change live CRS scores, authorization, approval, mandate,
-ratification, recovery, or state transitions.
+tests, and secret scan. The embedded-libSQL receipt suite now invokes the same
+`initializeActionReceiptSchema()` helper used by the production migration,
+rather than maintaining duplicate test DDL. This verifies the exact receipt
+table/index initializer, although it does not exercise the complete
+`initSchema()` wrapper on a fresh database.
+
+A separate three-arm smoke workflow exposed a legacy approval-store migration
+gap in the isolated evaluation database: an existing `approval_requests`
+table lacked `owner_id`, while schema initialization attempted to create an
+owner-scoped index. The branch now adds a guarded additive migration for that
+column. Legacy rows remain owner-unbound (NULL) and cannot satisfy owner-bound
+approval checks; no owner identity is inferred. The three-arm evaluation did
+not execute in that failed run and must be rerun before its result can be
+considered. This PR does not change live CRS scores, authorization, approval
+semantics, mandate, ratification, recovery, or state transitions.
 
 ## Problem
 
