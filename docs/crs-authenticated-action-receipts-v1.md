@@ -21,22 +21,22 @@ Timestamps and SQLite row IDs are also not authoritative dependency evidence.
 
 ## Goals
 
-1. Persist a unique, monotonically increasing sequence for each governed
-   action receipt within its authenticated session.
-2. Bind each receipt to the exact canonical governed-action SHA-256 hash.
-3. Persist the action's direct parent source identifiers and a canonical
-   provenance-graph digest, without persisting raw prompts, tool arguments,
+1. Persist a unique, monotonically increasing sequence for each action lifecycle
+event within its authenticated session.
+2. Bind each lifecycle event to the exact canonical governed-action SHA-256 hash.
+3. Persist direct parent action IDs and a canonical provenance-graph digest,
+   without persisting raw prompts, tool arguments,
    secrets, approval tokens, or untrusted payloads.
-4. Allocate sequence and insert the receipt atomically in one libSQL write
-   transaction.
+4. Allocate sequence and insert each lifecycle event atomically in one libSQL
+   write transaction.
 5. Preserve the existing receipt ID, tenant/actor/session authorization
    bindings, approval and mandate gates, and global provenance hash chain.
-6. Make legacy receipts explicitly distinguishable from new sequence-bound
-   receipts; never backfill fabricated order or lineage.
+6. Make legacy governance receipts explicitly distinguishable from new
+   sequence-bound action events; never backfill fabricated order or lineage.
 7. Provide deterministic verification that detects duplicate sequence
    numbers, missing parents, cross-session references, cycles, hash mismatch,
    and parent-after-child ordering.
-8. Fail closed for action trajectory measurement when the new evidence is
+8. Fail closed for action trajectory measurement when the new event evidence is
    absent, malformed, incomplete, or inconsistent.
 
 ## Non-goals
@@ -147,11 +147,11 @@ A receipt records a governed attempt and its decision. It must distinguish:
 - handler execution start;
 - verified completion or failure.
 
-A sequence number alone must not imply successful execution. If completion
-verification is not part of the same durable receipt write, use explicit
-nullable status fields and a later append-only completion event tied to the
-same receipt ID and action hash. Never overwrite an earlier denial into an
-allow or a pending action into a completed effect.
+A sequence number alone must not imply successful execution. Completion is
+represented only by a later append-only `completed` event tied to the same
+action ID and action hash, after the handler result and post-action verifier
+are available. Never overwrite an earlier denial into an allow or a pending
+action into a completed effect.
 
 ## Verification and tests
 
@@ -177,7 +177,8 @@ Required tests before production use:
 
 ## Rollout
 
-1. Add nullable schema fields and transaction-safe sequence allocation.
+1. Add the event and per-session sequence tables, unique constraints, and
+   transaction-safe sequence allocation.
 2. Add server-only receipt metadata plumbing from the executor.
 3. Add a read-only verifier and unit/integration tests.
 4. Run shadow verification only; do not feed it into live action CRS or state
