@@ -931,9 +931,10 @@ describe('governed tool execution integration boundary', () => {
       'read_file', { path: 'first.txt' }, readFile, sessionId,
       undefined, 'internal-agent', undefined, 'internal', 'owner-a', 'tenant-a',
     ));
-    const firstActionId = String(receiptEvents[0]?.action_id);
-    expect(firstActionId).toBeTruthy();
     expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'completed']);
+    expect(receiptEvents).toHaveLength(3);
+    const firstActionId = String(receiptEvents[0]?.action_id);
+    expect(firstActionId).not.toBe('undefined');
 
     const withOutput = appendToolOutputProvenance(initialContext, 'output:first-read');
     const nextContext = deriveModelPlanProvenance(withOutput, 'plan:second');
