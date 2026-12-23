@@ -1,5 +1,5 @@
 import { getClient } from '../db';
-import type { ActionReceiptEventType } from './action_receipt_lineage';
+import { validateActionReceiptLineage, type ActionReceiptEventType, type ActionReceiptLineageValidation } from './action_receipt_lineage';
 
 export interface AppendActionReceiptEventInput {
   eventId: string;
@@ -153,4 +153,52 @@ export async function appendActionReceiptEvent(
     await tx.rollback().catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * Loads one session's durable event stream and validates it before exposing
+ * lineage evidence. The session predicate is mandatory; this is not an
+ * authorization or tenant-discovery endpoint.
+ */
+export async function readActionReceiptLineage(
+  sessionId: string,
+): Promise<ActionReceiptLineageValidation> {
+  if (!nonEmpty(sessionId) || sessionId.length > 256) {
+    return validateActionReceiptLineage(null, sessionId);
+  }
+  const client = getClient() as ReturnType<typeof getClient> & {
+    execute?: (statement: { sql: string; args: unknown[] }) => Promise<{
+      rows?: Array<Record<string, unknown>>;
+    }>;
+  };
+  if (typeof client.execute !== 'function') {
+    return validateActionReceiptLineage(null, sessionId);
+  }
+  const result = await client.execute({
+    sql: `SELECT event_id, session_id, action_id, event_sequence, event_type,
+      action_hash, parent_action_ids, provenance_graph_hash
+      FROM action_receipt_events WHERE session_id = ? ORDER BY event_sequence ASC`,
+    args: [sessionId],
+  });
+  const events = (result.rows ?? []).map(row => {
+    let parents: unknown = row.parent_action_ids;
+    if (typeof parents === 'string') {
+      try {
+        parents = JSON.parse(parents);
+      } catch {
+        parents = null;
+      }
+    }
+    return {
+      eventId: row.event_id,
+      sessionId: row.session_id,
+      actionId: row.action_id,
+      eventSequence: Number(row.event_sequence),
+      eventType: row.event_type,
+      actionHash: row.action_hash,
+      provenanceGraphHash: row.provenance_graph_hash,
+      parentActionIds: parents,
+    };
+  });
+  return validateActionReceiptLineage(events, sessionId);
 }
