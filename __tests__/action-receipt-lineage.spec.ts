@@ -60,6 +60,18 @@ describe('authenticated action receipt lineage verifier', () => {
     expect(result.reason).toBe('parent_not_completed_before_child');
   });
 
+  it('rejects cyclic parent dependencies even when both actions complete', () => {
+    const result = validateActionReceiptLineage([
+      event('a-admit', 'a', 1, 'admitted', ['b']),
+      event('a-start', 'a', 2, 'started', ['b']),
+      event('a-done', 'a', 3, 'completed', ['b']),
+      event('b-admit', 'b', 4, 'admitted', ['a']),
+      event('b-start', 'b', 5, 'started', ['a']),
+      event('b-done', 'b', 6, 'completed', ['a']),
+    ], 'session-a');
+    expect(result.valid).toBe(false);
+  });
+
   it('rejects hash changes across one action lifecycle', () => {
     const result = validateActionReceiptLineage([
       event('e1', 'a1', 1, 'admitted'),
