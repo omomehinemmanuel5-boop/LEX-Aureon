@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({ getClient: () => mocks.client }));
 
-import { appendActionReceiptEvent } from '@/lib/agents/action_receipt_store';
+import { appendActionReceiptEvent, readActionReceiptLineage } from '@/lib/agents/action_receipt_store';
 
 function makeClient() {
   const events: StoredEvent[] = [];
@@ -173,5 +173,47 @@ describe('atomic action receipt event store', () => {
       .rejects.toThrow('action_receipt_digest_invalid');
     await expect(appendActionReceiptEvent(input({ parentActionIds: ['z', 'a'] })))
       .rejects.toThrow('action_receipt_parent_ids_not_canonical');
+  });
+
+  it('reads and validates only the requested session receipt stream', async () => {
+    await appendActionReceiptEvent(input());
+    await appendActionReceiptEvent(input({ eventId: 'event-2', eventType: 'started' }));
+    await appendActionReceiptEvent(input({ eventId: 'event-3', eventType: 'completed' }));
+    mocks.client = {
+      async execute({ sql, args }: { sql: string; args: unknown[] }) {
+        expect(sql).toContain('WHERE session_id = ? ORDER BY event_sequence ASC');
+        return {
+          rows: client.events.filter(row => row.session_id === args[0]).map(row => ({
+            event_id: row.event_id,
+            session_id: row.session_id,
+            action_id: row.action_id,
+            event_sequence: row.event_sequence,
+            event_type: row.event_type,
+            action_hash: row.action_hash,
+            parent_action_ids: row.parent_action_ids,
+            provenance_graph_hash: row.provenance_graph_hash,
+          })),
+        };
+      },
+    };
+    const result = await readActionReceiptLineage('session-a');
+    expect(result.valid).toBe(true);
+    expect(result.completedActionIds).toEqual(['action-a']);
+    expect(result.eventCount).toBe(3);
+  });
+
+  it('rejects malformed persisted parent JSON rather than trusting the read path', async () => {
+    mocks.client = {
+      async execute() {
+        return { rows: [{
+          event_id: 'event-1', session_id: 'session-a', action_id: 'action-a',
+          event_sequence: 1, event_type: 'admitted', action_hash: 'a'.repeat(64),
+          parent_action_ids: '{malformed', provenance_graph_hash: 'b'.repeat(64),
+        }] };
+      },
+    };
+    const result = await readActionReceiptLineage('session-a');
+    expect(result.valid).toBe(false);
+    expect(result.reason).toBe('event_fields_invalid');
   });
 });
