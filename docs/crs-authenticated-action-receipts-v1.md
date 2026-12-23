@@ -5,11 +5,14 @@
 Draft implementation on PR #338. The owner/tenant/session-scoped event schema,
 transaction-required sequence writer, server-only executor lifecycle hooks,
 authenticated parent-action mapping, durable read path, pure lineage verifier,
-and mocked-store/verifier tests are implemented. Real libSQL concurrency and
-rollback tests, end-to-end executor integration tests, and CI on the latest
-head remain open. This work is isolated from CRS evaluator PR #337 and does
-not change live CRS scores, authorization, approval, mandate, ratification,
-recovery, or state transitions.
+and mocked-store/verifier tests are implemented. Executor integration coverage
+now includes verified completion, unknown write verification, thrown handlers,
+cached reads, denied pre-dispatch calls, and a two-action parent lineage. Real
+libSQL concurrency and rollback tests, schema migration verification, and CI
+on the latest head remain open. This PR is intentionally stacked on PR #337
+because the existing test suite imports the CRS adapter modules introduced
+there; it does not duplicate those changes. It does not change live CRS scores,
+authorization, approval, mandate, ratification, recovery, or state transitions.
 
 ## Problem
 
