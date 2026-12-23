@@ -9,7 +9,6 @@ import {
   configureEvaluationDatabaseEnvironment,
   evaluationDatabaseCredentials,
 } from './preflight';
-import { ensureApprovalRequestSchema } from '../../lib/approval_requests';
 
 async function main(): Promise<void> {
   const { url, token } = evaluationDatabaseCredentials();
@@ -20,7 +19,10 @@ async function main(): Promise<void> {
   // Configure canonical names before dynamically importing modules that read
   // them. The mapping is process-local and never changes repository secrets.
   configureEvaluationDatabaseEnvironment();
-  const { getClient, initSchema } = await import('../../lib/db');
+  const [{ getClient, initSchema }, { ensureApprovalRequestSchema }] = await Promise.all([
+    import('../../lib/db'),
+    import('../../lib/approval_requests'),
+  ]);
   await initSchema();
   await ensureApprovalRequestSchema();
   const client = getClient();
