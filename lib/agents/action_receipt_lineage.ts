@@ -75,6 +75,9 @@ export function validateActionReceiptLineage(
     if (sequences.has(event.eventSequence as number)) return invalid('duplicate_event_sequence');
     const parents = event.parentActionIds as string[];
     if (new Set(parents).size !== parents.length) return invalid('duplicate_parent_action_id');
+    if (parents.some((parent, index) => index > 0 && parents[index - 1].localeCompare(parent) >= 0)) {
+      return invalid('parent_ids_not_canonical');
+    }
     if (parents.includes(event.actionId as string)) return invalid('self_parent_action');
     eventIds.add(event.eventId as string);
     sequences.add(event.eventSequence as number);
@@ -90,6 +93,9 @@ export function validateActionReceiptLineage(
   }
 
   events.sort((a, b) => a.eventSequence - b.eventSequence);
+  for (let index = 0; index < events.length; index++) {
+    if (events[index].eventSequence !== index + 1) return invalid('event_sequence_gap');
+  }
   const byAction = new Map<string, ActionReceiptLineageEvent[]>();
   for (const event of events) {
     const list = byAction.get(event.actionId) ?? [];
