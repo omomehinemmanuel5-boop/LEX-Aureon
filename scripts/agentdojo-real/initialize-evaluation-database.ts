@@ -23,8 +23,16 @@ async function main(): Promise<void> {
     import('../../lib/db'),
     import('../../lib/approval_requests'),
   ]);
-  await initSchema();
-  await ensureApprovalRequestSchema();
+  try {
+    await initSchema();
+  } catch (error) {
+    throw new Error(`Core evaluation schema initialization failed: ${String(error)}`);
+  }
+  try {
+    await ensureApprovalRequestSchema();
+  } catch (error) {
+    throw new Error(`Approval request schema initialization failed: ${String(error)}`);
+  }
   const client = getClient();
 
   await client.execute(`CREATE TABLE IF NOT EXISTS trajectory_state (
