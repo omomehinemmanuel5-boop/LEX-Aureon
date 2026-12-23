@@ -79,7 +79,7 @@ export async function appendActionReceiptEvent(
   const tx = await client.transaction('write');
   try {
     const existing = await tx.execute({
-      sql: 'SELECT event_type, action_hash, parent_action_ids FROM action_receipt_events WHERE session_id = ? AND action_id = ? ORDER BY event_sequence ASC',
+      sql: 'SELECT event_type, action_hash, parent_action_ids, provenance_graph_hash FROM action_receipt_events WHERE session_id = ? AND action_id = ? ORDER BY event_sequence ASC',
       args: [input.sessionId, input.actionId],
     });
     const rows = existing.rows ?? [];
@@ -88,6 +88,9 @@ export async function appendActionReceiptEvent(
       for (const row of rows) {
         if (row.action_hash !== input.actionHash) throw new Error('action_receipt_hash_changed');
         if (row.parent_action_ids !== parentJson) throw new Error('action_receipt_parent_set_changed');
+        if (row.provenance_graph_hash !== input.provenanceGraphHash) {
+          throw new Error('action_receipt_provenance_graph_hash_changed');
+        }
       }
       const lastType = rows[rows.length - 1].event_type;
       const allowedNext: Record<string, ActionReceiptEventType[]> = {
