@@ -7,9 +7,11 @@ transaction-required sequence writer, server-only executor lifecycle hooks,
 authenticated parent-action mapping, durable read path, pure lineage verifier,
 and mocked-store/verifier tests are implemented. Executor integration coverage
 now includes verified completion, unknown write verification, thrown handlers,
-cached reads, denied pre-dispatch calls, and a two-action parent lineage. Real
-libSQL concurrency and rollback tests, schema migration verification, and CI
-on the latest head remain open. This PR is intentionally stacked on PR #337
+cached reads, denied pre-dispatch calls, and a two-action parent lineage. A
+separate embedded-libSQL integration suite now exercises independent-client
+sequence concurrency, rollback after a real uniqueness failure, and
+owner/tenant/session-scoped parent validation. CI execution of that suite and
+schema migration verification remain open. This PR is intentionally stacked on PR #337
 because the existing test suite imports the CRS adapter modules introduced
 there; it does not duplicate those changes. It does not change live CRS scores,
 authorization, approval, mandate, ratification, recovery, or state transitions.
