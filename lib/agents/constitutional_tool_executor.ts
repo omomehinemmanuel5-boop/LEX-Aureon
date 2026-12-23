@@ -1674,6 +1674,9 @@ async function executeGovernedToolStructuredInternal(
     try {
       await appendActionReceiptEvent({
         eventId: crypto.randomUUID(),
+        ownerId,
+        tenantId: tenantId ?? '',
+        actorId,
         sessionId,
         actionId: durableActionId,
         eventType,
