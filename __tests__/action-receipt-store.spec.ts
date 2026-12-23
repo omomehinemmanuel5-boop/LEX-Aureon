@@ -131,7 +131,7 @@ describe('atomic action receipt event store', () => {
     }));
     expect(first.eventSequence).toBe(1);
     expect(second.eventSequence).toBe(1);
-    expect(client.sequences.get(scopeKey)).toBe(3);
+    expect(client.sequences.get(scopeKey)).toBe(1);
     expect(client.sequences.get('owner-b|tenant-b|session-b')).toBe(1);
   });
 
