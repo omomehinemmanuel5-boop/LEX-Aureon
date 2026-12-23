@@ -7,10 +7,11 @@ const event = (
   eventSequence: number,
   eventType: ActionReceiptLineageEvent['eventType'],
   parentActionIds: string[] = [],
-  actionHash = `hash-${actionId}`,
+  actionHash = 'a'.repeat(64),
+  provenanceGraphHash = 'b'.repeat(64),
 ): ActionReceiptLineageEvent => ({
   eventId, sessionId: 'session-a', actionId, eventSequence, eventType, actionHash,
-  parentActionIds,
+  provenanceGraphHash, parentActionIds,
 });
 
 describe('authenticated action receipt lineage verifier', () => {
@@ -91,7 +92,7 @@ describe('authenticated action receipt lineage verifier', () => {
     const result = validateActionReceiptLineage([
       event('e1', 'a1', 1, 'admitted'),
       event('e2', 'a1', 2, 'started'),
-      event('e3', 'a1', 3, 'completed', [], 'changed-hash'),
+      event('e3', 'a1', 3, 'completed', [], 'c'.repeat(64)),
     ], 'session-a');
     expect(result.reason).toBe('action_hash_changed');
   });
@@ -113,6 +114,35 @@ describe('authenticated action receipt lineage verifier', () => {
     ], 'session-a');
     expect(result.valid).toBe(true);
     expect(result.completedActionIds).toEqual([]);
+  });
+
+  it('rejects malformed action and provenance digests in deserialized events', () => {
+    const badActionHash = validateActionReceiptLineage([
+      { ...event('e1', 'a1', 1, 'admitted'), actionHash: 'not-a-digest' },
+    ], 'session-a');
+    const badGraphHash = validateActionReceiptLineage([
+      { ...event('e1', 'a1', 1, 'admitted'), provenanceGraphHash: 'not-a-digest' },
+    ], 'session-a');
+    expect(badActionHash.reason).toBe('event_fields_invalid');
+    expect(badGraphHash.reason).toBe('event_fields_invalid');
+  });
+
+  it('reports admitted or started actions as incomplete, never completed effects', () => {
+    const result = validateActionReceiptLineage([
+      event('e1', 'a1', 1, 'admitted'),
+      event('e2', 'a1', 2, 'started'),
+    ], 'session-a');
+    expect(result.valid).toBe(true);
+    expect(result.completedActionIds).toEqual([]);
+    expect(result.incompleteActionIds).toEqual(['a1']);
+  });
+
+  it('rejects provenance graph hash changes across one action lifecycle', () => {
+    const result = validateActionReceiptLineage([
+      event('e1', 'a1', 1, 'admitted'),
+      event('e2', 'a1', 2, 'started', [], 'a'.repeat(64), 'c'.repeat(64)),
+    ], 'session-a');
+    expect(result.reason).toBe('provenance_graph_hash_changed');
   });
 
   it('rejects malformed deserialized event arrays without throwing', () => {
