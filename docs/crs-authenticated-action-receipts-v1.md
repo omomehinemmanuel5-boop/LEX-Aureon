@@ -53,55 +53,88 @@ Timestamps and SQLite row IDs are also not authoritative dependency evidence.
 - Reconstructing historical order from timestamps, row IDs, or the global
   provenance hash chain.
 
-## Proposed receipt fields
+## Proposed append-only event model
 
-Add nullable fields to `tool_receipts` so historical rows remain valid:
+The current executor writes several governance receipts around one tool call:
+an action-CRS decision receipt before dispatch, and in some paths an execution
+permit-consumption receipt before handler dispatch. Other receipts record
+denials, recovery observations, or post-action state. Therefore, adding one
+sequence column directly to `tool_receipts` would conflate governance audit
+events with one logical action trajectory and could count a single action more
+than once.
 
-- `action_sequence INTEGER`: per-session sequence assigned transactionally.
-- `action_hash TEXT`: SHA-256 of the exact canonical governed action.
-- `action_parent_ids TEXT`: canonical JSON array of direct parent source IDs.
-- `provenance_graph_hash TEXT`: SHA-256 of the canonical server-owned graph
-  representation used for this receipt.
-- `action_receipt_version TEXT`: explicit schema/encoding version.
+Keep `tool_receipts` as the existing governance audit stream. Add a separate
+append-only `action_receipt_events` stream for the lifecycle of one governed
+tool action.
 
-Do not store raw action arguments or raw provenance node content. Parent IDs
-must be server-generated opaque identifiers and must not contain user data.
+Proposed event fields:
+
+- `event_id TEXT PRIMARY KEY`: unique event identity.
+- `session_id TEXT NOT NULL`: authenticated session scope.
+- `action_id TEXT NOT NULL`: stable server-generated identity for one
+  governed action attempt.
+- `event_sequence INTEGER NOT NULL`: strictly increasing per-session event
+  sequence, unique with `session_id`.
+- `event_type TEXT NOT NULL`: a closed vocabulary such as
+  `admitted`, `denied`, `deferred`, `started`, `completed`, or `failed`.
+- `action_hash TEXT NOT NULL`: SHA-256 of the exact canonical governed action.
+- `parent_action_ids TEXT NOT NULL`: canonical JSON array of direct causal
+  parent action IDs, not raw provenance source IDs.
+- `provenance_graph_hash TEXT NOT NULL`: SHA-256 of the canonical
+  server-owned provenance graph representation used for the event.
+- `decision_receipt_id TEXT`: reference to the corresponding existing
+  governance receipt when one exists.
+- `created_at TEXT NOT NULL`: informational timestamp; never used as order.
 
 A dedicated `action_receipt_sequences` table should hold one counter per
 session. The session ID is the primary key and the counter is updated only
-inside the same write transaction that inserts the corresponding receipt.
+inside the same write transaction that inserts the event. Add unique indexes
+for `(session_id, event_sequence)` and for the event identity.
 
-## Atomic write protocol
+Do not store raw action arguments, raw prompts, secrets, approval tokens, or
+untrusted payloads. Parent action IDs must be server-generated opaque
+identifiers and must not contain user data.
 
-Within one libSQL write transaction:
+## Atomic event-write protocol
 
-1. Validate the authenticated session and the receipt metadata supplied by
-   the server-side executor. Never accept sequence or parent IDs from a model,
+For each action lifecycle event, within one libSQL write transaction:
+
+1. Validate the authenticated session and server-owned event metadata.
+   Never accept sequence, action ID, parent IDs, or hashes from model output,
    MCP arguments, task context, or caller-controlled JSON.
 2. Initialize the per-session counter row if absent.
 3. Increment and read the counter under the write transaction.
-4. Insert the governance receipt with the allocated sequence and action
-   metadata.
-5. Append the existing global provenance-chain hash as part of the same
-   transaction.
-6. Commit. On any error, roll back both sequence allocation and receipt write.
+4. Insert one immutable event with the allocated sequence.
+5. Link the event to the existing governance decision receipt where applicable.
+6. Commit. On any error, roll back both sequence allocation and event insert.
 
 The production path must require transaction support. A test-double
 compatibility path must not be reachable from a real production client.
 
+Emit an `admitted` event only after all admission gates have passed and before
+handler dispatch. Emit `denied` or `deferred` for terminal non-admission
+outcomes if the event stream is intended to audit those attempts; these event
+types must never be interpreted as executed effects. Emit `started` immediately
+before invoking the handler and exactly one terminal `completed` or `failed`
+event after the handler result and post-action verification are known. If a
+process crashes between events, the action remains explicitly incomplete;
+never infer completion from the absence of a failure event.
+
 ## Causal lineage rules
 
-- A direct parent must already have a durable receipt in the same session.
-- Parent references must resolve to earlier per-session sequence values.
+- A direct parent must already have a durable `completed` action event in the same session.
+- Parent references must resolve to earlier per-session sequence values, and the parent completion event must precede the child's start/admission event.
 - Duplicate parent IDs are invalid.
 - Missing parents, cross-session parents, cycles, or parent sequences greater
   than or equal to the child's sequence invalidate the evidence.
-- A plan/root that is not itself an executed action receipt must be represented
-  as an explicit non-action provenance anchor, not silently treated as a
-  completed tool effect.
-- Tool output nodes must link to the receipt for the tool action that produced
-  them. A subsequent model plan may depend on those outputs, but must not
-  retroactively rewrite prior receipt lineage.
+- A plan/root that is not itself an executed action receipt is a provenance
+  anchor, not an action parent. Collapse only completed tool-output ancestry
+  to the corresponding completed parent action IDs; do not treat model plans
+  or raw tool-output nodes as completed effects.
+- Tool output nodes must link in the server-owned in-memory DAG to the action
+  that produced them. A subsequent model plan may depend on those outputs;
+  derive its action-parent set from completed ancestor actions and persist that
+  set on the next action event. Never retroactively rewrite prior events.
 - The canonical graph digest must include node type, trust classification,
   action hash where applicable, and normalized parent edges. It must exclude
   secrets and raw content.
