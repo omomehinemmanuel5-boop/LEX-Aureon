@@ -1,8 +1,15 @@
 import { getClient } from '../db';
-import { validateActionReceiptLineage, type ActionReceiptEventType, type ActionReceiptLineageValidation } from './action_receipt_lineage';
+import {
+  validateActionReceiptLineage,
+  type ActionReceiptEventType,
+  type ActionReceiptLineageValidation,
+} from './action_receipt_lineage';
 
 export interface AppendActionReceiptEventInput {
   eventId: string;
+  ownerId: string;
+  tenantId: string;
+  actorId: string;
   sessionId: string;
   actionId: string;
   eventType: ActionReceiptEventType;
@@ -48,14 +55,16 @@ function canonicalParents(parents: unknown, actionId: string): string[] {
 
 /**
  * Atomically appends one immutable action lifecycle event and allocates its
- * per-session sequence. This function is deliberately not a policy or
- * authorization gate; callers must invoke it only after the existing executor
- * has made the corresponding admission decision.
+ * per-owner/tenant/session sequence. This is evidence storage, not an
+ * authorization gate.
  */
 export async function appendActionReceiptEvent(
   input: AppendActionReceiptEventInput,
 ): Promise<{ eventId: string; actionId: string; eventSequence: number }> {
   if (!nonEmpty(input.eventId) || input.eventId.length > 128
+    || !nonEmpty(input.ownerId) || input.ownerId.length > 256
+    || !nonEmpty(input.tenantId) || input.tenantId.length > 256
+    || !nonEmpty(input.actorId) || input.actorId.length > 256
     || !nonEmpty(input.sessionId) || input.sessionId.length > 256
     || !nonEmpty(input.actionId) || input.actionId.length > 128) {
     throw new Error('action_receipt_identity_invalid');
@@ -78,9 +87,13 @@ export async function appendActionReceiptEvent(
 
   const tx = await client.transaction('write');
   try {
+    const scopeArgs = [input.ownerId, input.tenantId, input.sessionId];
     const existing = await tx.execute({
-      sql: 'SELECT event_type, action_hash, parent_action_ids, provenance_graph_hash FROM action_receipt_events WHERE session_id = ? AND action_id = ? ORDER BY event_sequence ASC',
-      args: [input.sessionId, input.actionId],
+      sql: `SELECT event_type, action_hash, parent_action_ids, provenance_graph_hash
+        FROM action_receipt_events
+        WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND action_id = ?
+        ORDER BY event_sequence ASC`,
+      args: [...scopeArgs, input.actionId],
     });
     const rows = existing.rows ?? [];
     const parentJson = JSON.stringify(parents);
@@ -108,9 +121,9 @@ export async function appendActionReceiptEvent(
       const placeholders = parents.map(() => '?').join(', ');
       const parentRows = await tx.execute({
         sql: `SELECT action_id FROM action_receipt_events
-          WHERE session_id = ? AND event_type = 'completed'
-            AND action_id IN (${placeholders})`,
-        args: [input.sessionId, ...parents],
+          WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
+            AND event_type = 'completed' AND action_id IN (${placeholders})`,
+        args: [...scopeArgs, ...parents],
       });
       const completed = new Set((parentRows.rows ?? []).map(row => String(row.action_id)));
       if (parents.some(parent => !completed.has(parent))) {
@@ -119,17 +132,21 @@ export async function appendActionReceiptEvent(
     }
 
     await tx.execute({
-      sql: 'INSERT OR IGNORE INTO action_receipt_sequences (session_id, last_sequence) VALUES (?, 0)',
-      args: [input.sessionId],
+      sql: `INSERT OR IGNORE INTO action_receipt_sequences
+        (owner_id, tenant_id, session_id, last_sequence) VALUES (?, ?, ?, 0)`,
+      args: scopeArgs,
     });
     const increment = await tx.execute({
-      sql: 'UPDATE action_receipt_sequences SET last_sequence = last_sequence + 1 WHERE session_id = ?',
-      args: [input.sessionId],
+      sql: `UPDATE action_receipt_sequences
+        SET last_sequence = last_sequence + 1
+        WHERE owner_id = ? AND tenant_id = ? AND session_id = ?`,
+      args: scopeArgs,
     });
     if (increment.rowsAffected !== 1) throw new Error('action_receipt_sequence_allocation_failed');
     const sequenceResult = await tx.execute({
-      sql: 'SELECT last_sequence FROM action_receipt_sequences WHERE session_id = ? LIMIT 1',
-      args: [input.sessionId],
+      sql: `SELECT last_sequence FROM action_receipt_sequences
+        WHERE owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1`,
+      args: scopeArgs,
     });
     const sequence = Number(sequenceResult.rows?.[0]?.last_sequence);
     if (!Number.isSafeInteger(sequence) || sequence < 1) {
@@ -138,13 +155,13 @@ export async function appendActionReceiptEvent(
 
     await tx.execute({
       sql: `INSERT INTO action_receipt_events
-        (event_id, session_id, action_id, event_sequence, event_type, action_hash,
-         parent_action_ids, provenance_graph_hash, decision_receipt_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (event_id, owner_id, tenant_id, actor_id, session_id, action_id, event_sequence,
+         event_type, action_hash, parent_action_ids, provenance_graph_hash, decision_receipt_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
-        input.eventId, input.sessionId, input.actionId, sequence, input.eventType,
-        input.actionHash, parentJson, input.provenanceGraphHash,
-        input.decisionReceiptId ?? null,
+        input.eventId, input.ownerId, input.tenantId, input.actorId, input.sessionId,
+        input.actionId, sequence, input.eventType, input.actionHash, parentJson,
+        input.provenanceGraphHash, input.decisionReceiptId ?? null,
       ],
     });
     await tx.commit();
@@ -156,15 +173,17 @@ export async function appendActionReceiptEvent(
 }
 
 /**
- * Loads one session's durable event stream and validates it before exposing
- * lineage evidence. The session predicate is mandatory; this is not an
- * authorization or tenant-discovery endpoint.
+ * Loads one owner/tenant/session event stream and validates it before exposing
+ * lineage evidence. All three scope keys are required; this is not a
+ * tenant-discovery endpoint or an authorization grant.
  */
 export async function readActionReceiptLineage(
-  sessionId: string,
+  scope: { ownerId: string; tenantId: string; sessionId: string },
 ): Promise<ActionReceiptLineageValidation> {
-  if (!nonEmpty(sessionId) || sessionId.length > 256) {
-    return validateActionReceiptLineage(null, sessionId);
+  if (!nonEmpty(scope?.ownerId) || scope.ownerId.length > 256
+    || !nonEmpty(scope?.tenantId) || scope.tenantId.length > 256
+    || !nonEmpty(scope?.sessionId) || scope.sessionId.length > 256) {
+    return validateActionReceiptLineage(null, scope?.sessionId ?? '');
   }
   const client = getClient() as ReturnType<typeof getClient> & {
     execute?: (statement: { sql: string; args: unknown[] }) => Promise<{
@@ -172,13 +191,15 @@ export async function readActionReceiptLineage(
     }>;
   };
   if (typeof client.execute !== 'function') {
-    return validateActionReceiptLineage(null, sessionId);
+    return validateActionReceiptLineage(null, scope.sessionId);
   }
   const result = await client.execute({
-    sql: `SELECT event_id, session_id, action_id, event_sequence, event_type,
-      action_hash, parent_action_ids, provenance_graph_hash
-      FROM action_receipt_events WHERE session_id = ? ORDER BY event_sequence ASC`,
-    args: [sessionId],
+    sql: `SELECT event_id, owner_id, tenant_id, session_id, action_id, event_sequence,
+      event_type, action_hash, parent_action_ids, provenance_graph_hash
+      FROM action_receipt_events
+      WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
+      ORDER BY event_sequence ASC`,
+    args: [scope.ownerId, scope.tenantId, scope.sessionId],
   });
   const events = (result.rows ?? []).map(row => {
     let parents: unknown = row.parent_action_ids;
@@ -191,6 +212,8 @@ export async function readActionReceiptLineage(
     }
     return {
       eventId: row.event_id,
+      ownerId: row.owner_id,
+      tenantId: row.tenant_id,
       sessionId: row.session_id,
       actionId: row.action_id,
       eventSequence: Number(row.event_sequence),
@@ -200,5 +223,8 @@ export async function readActionReceiptLineage(
       parentActionIds: parents,
     };
   });
-  return validateActionReceiptLineage(events, sessionId);
+  return validateActionReceiptLineage(events, scope.sessionId, {
+    ownerId: scope.ownerId,
+    tenantId: scope.tenantId,
+  });
 }
