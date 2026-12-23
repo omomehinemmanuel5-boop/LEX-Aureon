@@ -2,19 +2,25 @@
 
 ## Status
 
-Draft implementation on PR #338. The owner/tenant/session-scoped event schema,
-transaction-required sequence writer, server-only executor lifecycle hooks,
-authenticated parent-action mapping, durable read path, pure lineage verifier,
-and mocked-store/verifier tests are implemented. Executor integration coverage
-now includes verified completion, unknown write verification, thrown handlers,
-cached reads, denied pre-dispatch calls, and a two-action parent lineage. A
-separate embedded-libSQL integration suite now exercises independent-client
-sequence concurrency, rollback after a real uniqueness failure, and
-owner/tenant/session-scoped parent validation. CI execution of that suite and
-schema migration verification remain open. This PR is intentionally stacked on PR #337
-because the existing test suite imports the CRS adapter modules introduced
-there; it does not duplicate those changes. It does not change live CRS scores,
-authorization, approval, mandate, ratification, recovery, or state transitions.
+Draft implementation on PR #339, based on `main` after PR #337 was merged.
+The owner/tenant/session-scoped event schema, transaction-required sequence
+writer, server-only executor lifecycle hooks, authenticated parent-action
+mapping, durable read path, pure lineage verifier, and mocked-store/verifier
+tests are implemented. Executor integration coverage includes verified
+completion, unknown write verification, thrown handlers, cached reads, denied
+pre-dispatch calls, and a two-action parent lineage. The embedded-libSQL suite
+exercises independent-client sequence concurrency, rollback after a real
+uniqueness failure, and owner/tenant/session-scoped parent validation.
+
+The corrected PR #339 CI matrix and Auto Review checks have passed, including
+lint, typecheck, tests, durable libSQL integration, security invariants,
+coverage, dependency audit, production build, container build, red-team tool
+tests, and secret scan. The embedded-libSQL receipt suite currently creates its
+isolated receipt tables directly; it does not independently prove that the
+production `initSchema()` migration path creates those tables on a fresh
+database. That migration-path check remains an explicit pre-rollout gate.
+This PR does not change live CRS scores, authorization, approval, mandate,
+ratification, recovery, or state transitions.
 
 ## Problem
 
