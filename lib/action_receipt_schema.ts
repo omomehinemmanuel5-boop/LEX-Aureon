@@ -1,0 +1,127 @@
+import type { Client } from '@libsql/client';
+
+/**
+ * Idempotent production DDL for the append-only action receipt stream.
+ * Kept separate so the exact migration used by db.ts can be exercised against
+ * a fresh isolated libSQL database in integration tests.
+ */
+export async function initializeActionReceiptSchema(
+  client: Pick<Client, 'execute'>,
+): Promise<void> {
+  await client.execute(`CREATE TABLE IF NOT EXISTS action_receipt_sequences (
+    owner_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
+    PRIMARY KEY (owner_id, tenant_id, session_id)
+  )`);
+  await client.execute(`CREATE TABLE IF NOT EXISTS action_receipt_events (
+    event_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    action_id TEXT NOT NULL,
+    event_sequence INTEGER NOT NULL CHECK (event_sequence > 0),
+    event_type TEXT NOT NULL CHECK (event_type IN ('admitted', 'denied', 'deferred', 'started', 'completed', 'failed')),
+    action_hash TEXT NOT NULL,
+    parent_action_ids TEXT NOT NULL,
+    provenance_graph_hash TEXT NOT NULL,
+    decision_receipt_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (owner_id, tenant_id, session_id, event_sequence),
+    UNIQUE (owner_id, tenant_id, session_id, action_id, event_type)
+  )`);
+  // Persistent evaluation databases may contain an earlier receipt-table
+  // shape. CREATE TABLE IF NOT EXISTS does not evolve an existing table, so
+  // add scope columns before creating indexes that reference them. Legacy rows
+  // remain NULL-scoped and therefore cannot be mistaken for authenticated
+  // owner/tenant evidence.
+  const ensureScopeColumn = async (
+    table: 'action_receipt_sequences' | 'action_receipt_events',
+    column: 'owner_id' | 'tenant_id',
+  ): Promise<void> => {
+    const info = await client.execute(`PRAGMA table_info(${table})`);
+    if (info.rows.some(row => String(row.name ?? row[1] ?? '') === column)) return;
+    try {
+      await client.execute(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+    } catch (error) {
+      const refreshed = await client.execute(`PRAGMA table_info(${table})`);
+      if (!refreshed.rows.some(row => String(row.name ?? row[1] ?? '') === column)) {
+        throw new Error(`Unable to migrate ${table}.${column}: ${String(error)}`);
+      }
+    }
+    const verified = await client.execute(`PRAGMA table_info(${table})`);
+    if (!verified.rows.some(row => String(row.name ?? row[1] ?? '') === column)) {
+      throw new Error(`Receipt schema migration did not persist ${table}.${column}`);
+    }
+  };
+
+  for (const table of ['action_receipt_sequences', 'action_receipt_events'] as const) {
+    await ensureScopeColumn(table, 'owner_id');
+    await ensureScopeColumn(table, 'tenant_id');
+  }
+
+  // Older sequence tables used session_id alone as their primary key.
+  // Adding nullable scope columns does not remove that legacy uniqueness rule,
+  // which would block a new owner/tenant stream sharing the same session ID.
+  // Rebuild only when the primary-key shape is not the authenticated tuple;
+  // preserve old counters as NULL-scoped historical rows.
+  const sequenceInfo = await client.execute('PRAGMA table_info(action_receipt_sequences)');
+  const sequencePk = sequenceInfo.rows
+    .filter(row => Number(row.pk ?? row[5] ?? 0) > 0)
+    .sort((a, b) => Number(a.pk ?? a[5] ?? 0) - Number(b.pk ?? b[5] ?? 0))
+    .map(row => String(row.name ?? row[1] ?? ''));
+  if (sequencePk.join(',') !== 'owner_id,tenant_id,session_id') {
+    await client.execute(`CREATE TABLE action_receipt_sequences_migrating (
+      owner_id TEXT,
+      tenant_id TEXT,
+      session_id TEXT NOT NULL,
+      last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
+      PRIMARY KEY (owner_id, tenant_id, session_id)
+    )`);
+    await client.execute(`INSERT INTO action_receipt_sequences_migrating
+      (owner_id, tenant_id, session_id, last_sequence)
+      SELECT owner_id, tenant_id, session_id, last_sequence
+      FROM action_receipt_sequences`);
+    await client.execute('DROP TABLE action_receipt_sequences');
+    await client.execute('ALTER TABLE action_receipt_sequences_migrating RENAME TO action_receipt_sequences');
+  }
+
+  // Older event tables predate the full authenticated receipt payload. Add
+  // every field used by appendActionReceiptEvent before any writer can run.
+  // Nullable additions intentionally leave legacy rows unauthenticated and
+  // unverifiable; new events provide all values explicitly.
+  const eventColumns: Array<{ name: string; definition: string }> = [
+    { name: 'actor_id', definition: 'TEXT' },
+    { name: 'action_hash', definition: 'TEXT' },
+    { name: 'parent_action_ids', definition: 'TEXT' },
+    { name: 'provenance_graph_hash', definition: 'TEXT' },
+    { name: 'decision_receipt_id', definition: 'TEXT' },
+    { name: 'created_at', definition: 'TEXT' },
+  ];
+  for (const column of eventColumns) {
+    const info = await client.execute('PRAGMA table_info(action_receipt_events)');
+    const exists = info.rows.some(row => String(row.name ?? row[1] ?? '') === column.name);
+    if (exists) continue;
+    try {
+      await client.execute(`ALTER TABLE action_receipt_events ADD COLUMN ${column.name} ${column.definition}`);
+    } catch (error) {
+      const refreshed = await client.execute('PRAGMA table_info(action_receipt_events)');
+      if (!refreshed.rows.some(row => String(row.name ?? row[1] ?? '') === column.name)) {
+        throw new Error(`Unable to migrate action_receipt_events.${column.name}: ${String(error)}`);
+      }
+    }
+    const verified = await client.execute('PRAGMA table_info(action_receipt_events)');
+    if (!verified.rows.some(row => String(row.name ?? row[1] ?? '') === column.name)) {
+      throw new Error(`Receipt schema migration did not persist action_receipt_events.${column.name}`);
+    }
+  }
+
+  await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_sequences_scope ON action_receipt_sequences(owner_id, tenant_id, session_id)');
+  await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_events_scope_sequence_unique ON action_receipt_events(owner_id, tenant_id, session_id, event_sequence)');
+  await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_events_scope_action_type_unique ON action_receipt_events(owner_id, tenant_id, session_id, action_id, event_type)');
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_action_receipt_events_scope_action ON action_receipt_events(owner_id, tenant_id, session_id, action_id, event_sequence)');
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_action_receipt_events_scope_sequence ON action_receipt_events(owner_id, tenant_id, session_id, event_sequence)');
+
+}

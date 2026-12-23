@@ -9,7 +9,6 @@ import {
   configureEvaluationDatabaseEnvironment,
   evaluationDatabaseCredentials,
 } from './preflight';
-import { ensureApprovalRequestSchema } from '../../lib/approval_requests';
 
 async function main(): Promise<void> {
   const { url, token } = evaluationDatabaseCredentials();
@@ -20,9 +19,20 @@ async function main(): Promise<void> {
   // Configure canonical names before dynamically importing modules that read
   // them. The mapping is process-local and never changes repository secrets.
   configureEvaluationDatabaseEnvironment();
-  const { getClient, initSchema } = await import('../../lib/db');
-  await initSchema();
-  await ensureApprovalRequestSchema();
+  const [{ getClient, initSchema }, { ensureApprovalRequestSchema }] = await Promise.all([
+    import('../../lib/db'),
+    import('../../lib/approval_requests'),
+  ]);
+  try {
+    await initSchema();
+  } catch (error) {
+    throw new Error(`Core evaluation schema initialization failed: ${String(error)}`);
+  }
+  try {
+    await ensureApprovalRequestSchema();
+  } catch (error) {
+    throw new Error(`Approval request schema initialization failed: ${String(error)}`);
+  }
   const client = getClient();
 
   await client.execute(`CREATE TABLE IF NOT EXISTS trajectory_state (

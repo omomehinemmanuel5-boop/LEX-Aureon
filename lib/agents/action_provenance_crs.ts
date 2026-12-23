@@ -14,6 +14,8 @@ export interface ActionProvenanceNode {
   hasUntrustedData?: boolean;
   ratifiedBy?: string | null;
   actionHash?: string | null;
+  /** Server-generated durable action receipt ID; excluded from provenance fingerprinting. */
+  receiptActionId?: string;
 }
 
 export interface ActionRatification {
