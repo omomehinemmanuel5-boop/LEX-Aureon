@@ -626,6 +626,26 @@
       canary_receipt_id TEXT,
       state_snapshot TEXT
     )`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS action_receipt_sequences (
+      session_id TEXT PRIMARY KEY,
+      last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0)
+    )`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS action_receipt_events (
+      event_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      action_id TEXT NOT NULL,
+      event_sequence INTEGER NOT NULL CHECK (event_sequence > 0),
+      event_type TEXT NOT NULL CHECK (event_type IN ('admitted', 'denied', 'deferred', 'started', 'completed', 'failed')),
+      action_hash TEXT NOT NULL,
+      parent_action_ids TEXT NOT NULL,
+      provenance_graph_hash TEXT NOT NULL,
+      decision_receipt_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (session_id, event_sequence),
+      UNIQUE (session_id, action_id, event_type)
+    )`);
+    await safeExec('CREATE INDEX IF NOT EXISTS idx_action_receipt_events_session_action ON action_receipt_events(session_id, action_id, event_sequence)');
+    await safeExec('CREATE INDEX IF NOT EXISTS idx_action_receipt_events_parent_session ON action_receipt_events(session_id, event_sequence)');
     await safeExec('ALTER TABLE tool_receipts ADD COLUMN canary_receipt_id TEXT');
     await safeExec('ALTER TABLE tool_receipts ADD COLUMN state_snapshot TEXT');
     await safeExec(`ALTER TABLE tool_receipts ADD COLUMN actor_id TEXT NOT NULL DEFAULT 'unknown'`);
