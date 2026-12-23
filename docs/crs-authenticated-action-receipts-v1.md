@@ -116,6 +116,27 @@ For each action lifecycle event, within one libSQL write transaction:
 The production path must require transaction support. A test-double
 compatibility path must not be reachable from a real production client.
 
+### Executor integration seam audit
+
+The current executor has two distinct points that must not be conflated:
+
+- `recordExecutorActionProvenance()` is called while action-CRS evidence is
+  being assembled, before the final approval/permit checks and handler dispatch.
+  It is therefore a provenance-graph mutation point, **not** proof that the
+  action was admitted or started.
+- The actual handler call occurs inside `invokeHandler()`, after the
+  single-use execution permit is consumed and audited where a permit is
+  required. The existing `verifyToolResult()` call is currently performed
+  after the handler/cache result returns to the outer executor.
+
+Lifecycle hooks must therefore be placed at the real handler boundary, not at
+the earlier provenance-node insertion. A `completed` event must be written
+only after the post-handler verifier has returned a successful verification
+status. If the verifier reports unknown, failed, or unavailable, the action
+must not enter `completedActionIds`. Cached read results must not be recorded
+as fresh handler executions. This placement also avoids treating a denied
+pre-dispatch provenance node as an executed action.
+
 Emit an `admitted` event only after all admission gates have passed and before
 handler dispatch. Emit `denied` or `deferred` for terminal non-admission
 outcomes if the event stream is intended to audit those attempts; these event
