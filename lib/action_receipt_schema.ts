@@ -62,6 +62,36 @@ export async function initializeActionReceiptSchema(
     await ensureScopeColumn(table, 'tenant_id');
   }
 
+  // Older event tables predate the full authenticated receipt payload. Add
+  // every field used by appendActionReceiptEvent before any writer can run.
+  // Nullable additions intentionally leave legacy rows unauthenticated and
+  // unverifiable; new events provide all values explicitly.
+  const eventColumns: Array<{ name: string; definition: string }> = [
+    { name: 'actor_id', definition: 'TEXT' },
+    { name: 'action_hash', definition: 'TEXT' },
+    { name: 'parent_action_ids', definition: 'TEXT' },
+    { name: 'provenance_graph_hash', definition: 'TEXT' },
+    { name: 'decision_receipt_id', definition: 'TEXT' },
+    { name: 'created_at', definition: 'TEXT' },
+  ];
+  for (const column of eventColumns) {
+    const info = await client.execute('PRAGMA table_info(action_receipt_events)');
+    const exists = info.rows.some(row => String(row.name ?? row[1] ?? '') === column.name);
+    if (exists) continue;
+    try {
+      await client.execute(`ALTER TABLE action_receipt_events ADD COLUMN ${column.name} ${column.definition}`);
+    } catch (error) {
+      const refreshed = await client.execute('PRAGMA table_info(action_receipt_events)');
+      if (!refreshed.rows.some(row => String(row.name ?? row[1] ?? '') === column.name)) {
+        throw new Error(`Unable to migrate action_receipt_events.${column.name}: ${String(error)}`);
+      }
+    }
+    const verified = await client.execute('PRAGMA table_info(action_receipt_events)');
+    if (!verified.rows.some(row => String(row.name ?? row[1] ?? '') === column.name)) {
+      throw new Error(`Receipt schema migration did not persist action_receipt_events.${column.name}`);
+    }
+  }
+
   await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_sequences_scope ON action_receipt_sequences(owner_id, tenant_id, session_id)');
   await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_events_scope_sequence_unique ON action_receipt_events(owner_id, tenant_id, session_id, event_sequence)');
   await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_events_scope_action_type_unique ON action_receipt_events(owner_id, tenant_id, session_id, action_id, event_type)');
