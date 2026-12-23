@@ -2,12 +2,13 @@
 
 ## Status
 
-Draft implementation on PR #338. The pure read-only lineage verifier and
-invariant tests are implemented; the durable event schema, transactional
-sequence writer, executor lifecycle hooks, and database integration tests are
-not yet implemented. This work is isolated from CRS evaluator PR #337 and does
-not change live CRS scores, authorization, approval, mandate, ratification,
-recovery, or state transitions.
+Draft implementation on PR #338. The durable event schema, transaction-required
+per-session sequence writer, pure read-only lineage verifier, and mocked-store
+and verifier unit tests are implemented. Executor lifecycle hooks, authenticated
+parent-action mapping, durable read-path integration, and real libSQL concurrency
+and rollback tests remain open. This work is isolated from CRS evaluator PR #337
+and does not change live CRS scores, authorization, approval, mandate,
+ratification, recovery, or state transitions.
 
 ## Problem
 
@@ -84,7 +85,8 @@ Proposed event fields:
 - `parent_action_ids TEXT NOT NULL`: canonical JSON array of direct causal
   parent action IDs, not raw provenance source IDs.
 - `provenance_graph_hash TEXT NOT NULL`: SHA-256 of the canonical
-  server-owned provenance graph representation used for the event.
+  server-owned provenance graph representation used for the event. Every
+  lifecycle event for one action must retain the same graph digest.
 - `decision_receipt_id TEXT`: reference to the corresponding existing
   governance receipt when one exists.
 - `created_at TEXT NOT NULL`: informational timestamp; never used as order.
