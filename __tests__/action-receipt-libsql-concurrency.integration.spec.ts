@@ -76,6 +76,37 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
     await rm(directory, { recursive: true, force: true });
   });
 
+  it('additively migrates legacy receipt tables before creating owner/tenant indexes', async () => {
+    await clientA.execute('DROP TABLE action_receipt_events');
+    await clientA.execute('DROP TABLE action_receipt_sequences');
+    await clientA.execute(`CREATE TABLE action_receipt_sequences (
+      session_id TEXT PRIMARY KEY,
+      last_sequence INTEGER NOT NULL DEFAULT 0
+    )`);
+    await clientA.execute(`CREATE TABLE action_receipt_events (
+      event_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      action_id TEXT NOT NULL,
+      event_sequence INTEGER NOT NULL
+    )`);
+    await clientA.execute(`INSERT INTO action_receipt_events
+      (event_id, session_id, action_id, event_sequence)
+      VALUES ('legacy-event', 'legacy-session', 'legacy-action', 1)`);
+
+    await expect(initializeActionReceiptSchema(clientA)).resolves.toBeUndefined();
+    await expect(initializeActionReceiptSchema(clientA)).resolves.toBeUndefined();
+
+    const columns = await clientA.execute('PRAGMA table_info(action_receipt_events)');
+    const names = columns.rows.map(row => String(row.name ?? row[1] ?? ''));
+    expect(names).toContain('owner_id');
+    expect(names).toContain('tenant_id');
+    const legacy = await clientA.execute(
+      "SELECT owner_id, tenant_id FROM action_receipt_events WHERE event_id = 'legacy-event'",
+    );
+    expect(legacy.rows[0]?.owner_id ?? null).toBeNull();
+    expect(legacy.rows[0]?.tenant_id ?? null).toBeNull();
+  });
+
   it('allocates unique monotonic sequences across two independent concurrent libSQL clients', async () => {
     const results = await Promise.all([
       appendActionReceiptEvent(eventInput('concurrent-event-a', 'action-a')),
