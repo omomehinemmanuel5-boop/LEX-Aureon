@@ -10,8 +10,8 @@ const event = (
   actionHash = 'a'.repeat(64),
   provenanceGraphHash = 'b'.repeat(64),
 ): ActionReceiptLineageEvent => ({
-  eventId, sessionId: 'session-a', actionId, eventSequence, eventType, actionHash,
-  provenanceGraphHash, parentActionIds,
+  eventId, sessionId: 'session-a', ownerId: 'owner-a', tenantId: 'tenant-a',
+  actionId, eventSequence, eventType, actionHash, provenanceGraphHash, parentActionIds,
 });
 
 describe('authenticated action receipt lineage verifier', () => {
