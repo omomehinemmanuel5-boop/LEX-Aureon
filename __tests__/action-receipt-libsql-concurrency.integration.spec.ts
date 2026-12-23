@@ -87,11 +87,12 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
       event_id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL,
       action_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
       event_sequence INTEGER NOT NULL
     )`);
     await clientA.execute(`INSERT INTO action_receipt_events
-      (event_id, session_id, action_id, event_sequence)
-      VALUES ('legacy-event', 'legacy-session', 'legacy-action', 1)`);
+      (event_id, session_id, action_id, event_type, event_sequence)
+      VALUES ('legacy-event', 'legacy-session', 'legacy-action', 'completed', 1)`);
 
     await expect(initializeActionReceiptSchema(clientA)).resolves.toBeUndefined();
     await expect(initializeActionReceiptSchema(clientA)).resolves.toBeUndefined();
