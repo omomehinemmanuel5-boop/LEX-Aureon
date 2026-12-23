@@ -49,6 +49,7 @@ describe('MCP patch_file write path', () => {
     dbExecute.mockImplementation(async (query: string | { sql: string; args?: unknown[] }) => {
       const sql = typeof query === 'string' ? query : query.sql;
       const args = typeof query === 'string' ? [] : query.args ?? [];
+      if (sql.startsWith('PRAGMA table_info(approval_requests)')) return { rows: [{ name: 'owner_id' }, { name: 'tenant_id' }] };
       if (sql.includes('INSERT INTO approval_requests')) {
         approval = { request_id: String(args[0]), owner_id: String(args[1]), tenant_id: String(args[2]), session_id: String(args[3]), tool_name: String(args[4]), args_hash: String(args[5]), status: 'pending', expires_at: Number(args[8]) };
       } else if (sql.startsWith('SELECT request_id, owner_id')) {
