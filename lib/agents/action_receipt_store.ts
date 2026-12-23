@@ -34,6 +34,7 @@ function canonicalParents(parents: unknown, actionId: string): string[] {
     throw new Error('action_receipt_parent_ids_invalid');
   }
   const normalized = [...parents] as string[];
+  if (normalized.length > 256) throw new Error('action_receipt_parent_limit_exceeded');
   if (new Set(normalized).size !== normalized.length) {
     throw new Error('action_receipt_parent_ids_duplicate');
   }
@@ -54,7 +55,9 @@ function canonicalParents(parents: unknown, actionId: string): string[] {
 export async function appendActionReceiptEvent(
   input: AppendActionReceiptEventInput,
 ): Promise<{ eventId: string; actionId: string; eventSequence: number }> {
-  if (!nonEmpty(input.eventId) || !nonEmpty(input.sessionId) || !nonEmpty(input.actionId)) {
+  if (!nonEmpty(input.eventId) || input.eventId.length > 128
+    || !nonEmpty(input.sessionId) || input.sessionId.length > 256
+    || !nonEmpty(input.actionId) || input.actionId.length > 128) {
     throw new Error('action_receipt_identity_invalid');
   }
   if (!isSha256(input.actionHash) || !isSha256(input.provenanceGraphHash)) {
