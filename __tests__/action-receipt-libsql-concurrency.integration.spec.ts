@@ -90,6 +90,10 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
       event_type TEXT NOT NULL,
       event_sequence INTEGER NOT NULL
     )`);
+    await clientA.execute(
+      "INSERT INTO action_receipt_sequences (session_id, last_sequence) VALUES (?, 7)",
+      [sessionId],
+    );
     await clientA.execute(`INSERT INTO action_receipt_events
       (event_id, session_id, action_id, event_type, event_sequence)
       VALUES ('legacy-event', 'legacy-session', 'legacy-action', 'completed', 1)`);
@@ -113,6 +117,13 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
     expect(legacy.rows[0]?.action_hash ?? null).toBeNull();
     expect(legacy.rows[0]?.parent_action_ids ?? null).toBeNull();
     expect(legacy.rows[0]?.provenance_graph_hash ?? null).toBeNull();
+    const legacySequence = await clientA.execute(
+      'SELECT owner_id, tenant_id, session_id, last_sequence FROM action_receipt_sequences WHERE session_id = ?',
+      [sessionId],
+    );
+    expect(legacySequence.rows[0]?.owner_id ?? null).toBeNull();
+    expect(legacySequence.rows[0]?.tenant_id ?? null).toBeNull();
+    expect(Number(legacySequence.rows[0]?.last_sequence)).toBe(7);
 
     // The upgraded schema must accept a new fully scoped event while retaining
     // legacy rows as NULL-scoped, non-authenticated historical data.
