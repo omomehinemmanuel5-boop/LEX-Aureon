@@ -2,9 +2,12 @@
 
 ## Status
 
-Design proposal for a separate implementation PR. This work is intentionally
-isolated from CRS evaluator PR #337. It does not change live CRS scores,
-authorization, approval, mandate, ratification, recovery, or state transitions.
+Draft implementation on PR #338. The pure read-only lineage verifier and
+invariant tests are implemented; the durable event schema, transactional
+sequence writer, executor lifecycle hooks, and database integration tests are
+not yet implemented. This work is isolated from CRS evaluator PR #337 and does
+not change live CRS scores, authorization, approval, mandate, ratification,
+recovery, or state transitions.
 
 ## Problem
 
