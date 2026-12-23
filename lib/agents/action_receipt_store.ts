@@ -36,6 +36,25 @@ function isSha256(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
+async function beginWriteTransaction(
+  client: { transaction: (mode?: 'read' | 'write') => Promise<ActionReceiptTransaction> },
+): Promise<ActionReceiptTransaction> {
+  const maxAttempts = 7;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await client.transaction('write');
+    } catch (error) {
+      const details = error && typeof error === 'object'
+        ? error as { code?: unknown; rawCode?: unknown }
+        : {};
+      const busy = details.code === 'SQLITE_BUSY' || details.rawCode === 5;
+      if (!busy || attempt === maxAttempts - 1) throw error;
+      await new Promise(resolve => setTimeout(resolve, 10 * (2 ** attempt)));
+    }
+  }
+  throw new Error('action_receipt_transaction_unavailable');
+}
+
 function canonicalParents(parents: unknown, actionId: string): string[] {
   if (!Array.isArray(parents) || !parents.every(nonEmpty)) {
     throw new Error('action_receipt_parent_ids_invalid');
@@ -85,7 +104,7 @@ export async function appendActionReceiptEvent(
     throw new Error('action_receipt_transaction_required');
   }
 
-  const tx = await client.transaction('write');
+  const tx = await beginWriteTransaction(client as { transaction: (mode?: 'read' | 'write') => Promise<ActionReceiptTransaction> });
   try {
     const scopeArgs = [input.ownerId, input.tenantId, input.sessionId];
     const existing = await tx.execute({
