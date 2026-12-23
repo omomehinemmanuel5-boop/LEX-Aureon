@@ -8,31 +8,29 @@ writer, server-only executor lifecycle hooks, authenticated parent-action
 mapping, durable read path, pure lineage verifier, and executor/store tests
 are implemented.
 
-The latest completed CI run before the current corrections failed: the
-embedded-libSQL legacy receipt test exposed a missing `action_hash` column
-in an older event table, and approval-store mocks did not model
-`PRAGMA table_info` schema inspection. The cancellation integration test
-also returned `DENIED_BLOCKED` instead of its expected pre-dispatch
-cancellation result. These failures are being addressed without weakening
-production approval verification or execution gates.
+Latest branch head: `d3cf4378294acd14f38c900716a754aca84461aa`.
 
-The receipt migration now adds the legacy event payload columns required by
-the current writer (`actor_id`, `action_hash`, `parent_action_ids`,
-`provenance_graph_hash`, `decision_receipt_id`, and `created_at`) before
-creating scoped indexes. Added columns remain nullable for pre-existing rows;
-no owner, tenant, actor, hash, or lineage identity is backfilled. The
-integration test now checks that legacy evidence remains NULL-scoped and that
-a new authenticated event can be appended after migration. Approval test
-fixtures now model persisted owner/tenant columns during schema inspection,
-and the executor cancellation fixture models the same schema.
+Validation on this exact commit:
+- Aggregate CI passed, including lint, typecheck, tests, build, and dependency audit.
+- Auto Review passed its build, test, and secret-scan jobs.
+- The deterministic mock-backend unit, compliant, and drifting scenarios passed.
+- The adversarial mock-backend scenario and the three-arm evaluation are still
+  running; unstable and delegating mock-backend scenarios remain queued.
+- The three-arm job completed isolated evaluation database initialization and
+  is currently running the custom three-arm evaluation. This is evidence that
+  the production schema initializer progressed beyond database setup, but it
+  is not yet a completed evaluation result.
 
-A fresh CI matrix is running against commit
-`3372fb55f106f948caafce93211d16fdb8da6e67`. The secret scan has passed;
-the full test suite, build, three-arm smoke, deterministic mock backend smoke,
-and aggregate CI are not yet complete. No result from those workflows is
-being represented as passed. The PR remains draft and unmerged. This PR does
-not change live CRS scores, authorization, approval semantics, mandate,
-ratification, recovery, or state transitions.
+The schema migration adds missing owner/tenant scope columns and legacy event
+payload columns without backfilling identity or provenance. Legacy sequence
+tables whose primary key was only `session_id` are rebuilt to use the
+owner/tenant/session tuple; legacy counters are preserved as NULL-scoped
+historical rows. A regression test checks idempotent initialization, retained
+legacy counter value, and a new scoped stream using the same session ID.
+
+The PR remains draft and unmerged. This PR does not change live CRS scores,
+authorization, approval semantics, mandate, ratification, recovery, or state
+transitions. No production rollout is authorized by these validation results.
 
 ## Problem
 
