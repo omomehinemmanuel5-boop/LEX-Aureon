@@ -144,6 +144,30 @@ Required replacement evidence:
 Trust/taint classification must remain distinct from structural trajectory
 continuity.
 
+#### Availability of authoritative trajectory evidence
+
+The current executor does maintain a server-owned provenance DAG in
+`lib/agents/action_provenance_context.ts` during an internal agent loop.
+However, that graph is transported through `AsyncLocalStorage`; it is not
+currently persisted as a canonical ordered action-receipt stream.
+
+The durable `tool_receipts` writes in
+`lib/agents/governance_commit.ts` persist the tool name, argument hash,
+decision, CRS snapshot, provenance-chain hashes and timestamps, but do not
+persist the action DAG, parent/dependency IDs, action/effect hash as a
+dedicated field, or a per-action execution sequence. The provenance hash chain
+is an audit-integrity chain; its insertion order must not be repurposed as
+causal execution order.
+
+Consequently, the v1 action evaluator's `executionOrder` input is a required
+contract field for future authenticated evidence producers, not a field that
+can safely be reconstructed from today's durable receipts. Until a separate
+receipt/provenance design binds each action node and its dependency completion
+to authenticated per-session sequence evidence, action trajectory continuity
+must remain unavailable in production shadow measurement. Do not synthesize
+sequence values from array order, timestamps, database row IDs or global
+provenance-chain order.
+
 ### Action R — current mechanism and defect
 
 Current grounding input:
