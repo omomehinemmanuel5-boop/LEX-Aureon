@@ -3,7 +3,7 @@ import { createGovernanceApprovalToken } from '../lib/agents/tool_governance_gat
 import { approvalArgsHash } from '../lib/approval_requests';
 import { recoverySnapshotFingerprint } from '../lib/agents/recovery_canary_evidence';
 import { readCanonicalGovernanceState } from '../lib/agents/canonical_governance_state';
-import { withActionProvenance } from '../lib/agents/action_provenance_context';
+import { appendToolOutputProvenance, deriveModelPlanProvenance, withActionProvenance } from '../lib/agents/action_provenance_context';
 
 const { interceptToolCall, dbExecute, dbTransaction, receiptEvents, receiptSequences, callLLM, readFile, fetchPage, writeFile } = vi.hoisted(() => ({
   interceptToolCall: vi.fn(),
@@ -860,6 +860,106 @@ describe('governed tool execution integration boundary', () => {
     expect(String(receiptArgs?.[11])).toContain('tainted=false');
     expect(String(receiptArgs?.[11])).toContain('untrusted_data=true');
     expect(String(receiptArgs?.[11])).not.toContain('forged-parent');
+  });
+
+
+  it('records a failed terminal event when a started handler throws', async () => {
+    const sessionId = 'action-receipt-handler-failure-session';
+    const failingRead = vi.fn(async () => { throw new Error('simulated handler failure'); });
+
+    await expect(executeGovernedToolStructured(
+      'read_file',
+      { path: 'README.md' },
+      failingRead,
+      sessionId,
+      undefined,
+      'internal-agent',
+      undefined,
+      'internal',
+      'owner-a',
+      'tenant-a',
+    )).rejects.toThrow('simulated handler failure');
+
+    expect(failingRead).toHaveBeenCalledOnce();
+    expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'failed']);
+    expect(receiptEvents.map(event => event.event_sequence)).toEqual([1, 2, 3]);
+  });
+
+  it('does not append a second lifecycle when an authorized read is served from cache', async () => {
+    const sessionId = 'action-receipt-cache-session';
+    const args = { path: 'README.md' };
+    const first = await executeGovernedToolStructured(
+      'read_file', args, readFile, sessionId, undefined, 'internal-agent',
+      undefined, 'internal', 'owner-a', 'tenant-a',
+    );
+    const second = await executeGovernedToolStructured(
+      'read_file', args, readFile, sessionId, undefined, 'internal-agent',
+      undefined, 'internal', 'owner-a', 'tenant-a',
+    );
+
+    expect(first.approved).toBe(true);
+    expect(second.approved).toBe(true);
+    expect(readFile).toHaveBeenCalledOnce();
+    expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'completed']);
+  });
+
+  it('binds a second action to the completed durable receipt of its prior action ancestor', async () => {
+    const sessionId = 'action-receipt-parent-lineage-session';
+    const taskRootId = 'task:receipt-lineage';
+    const initialContext = {
+      taskRootId,
+      currentPlanId: 'plan:first',
+      graph: [
+        {
+          sourceId: taskRootId,
+          origin: 'user_channel' as const,
+          trust: 'user_channel' as const,
+          parents: [],
+          hasToolTaint: false,
+        },
+        {
+          sourceId: 'plan:first',
+          origin: 'model_plan' as const,
+          trust: 'trusted_internal' as const,
+          parents: [taskRootId],
+          hasToolTaint: false,
+        },
+      ],
+    };
+
+    await withActionProvenance(initialContext, () => executeGovernedToolStructured(
+      'read_file', { path: 'first.txt' }, readFile, sessionId,
+      undefined, 'internal-agent', undefined, 'internal', 'owner-a', 'tenant-a',
+    ));
+    const firstActionId = String(receiptEvents[0]?.action_id);
+    expect(firstActionId).toBeTruthy();
+    expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'completed']);
+
+    const withOutput = appendToolOutputProvenance(initialContext, 'output:first-read');
+    const nextContext = deriveModelPlanProvenance(withOutput, 'plan:second');
+    await withActionProvenance(nextContext, () => executeGovernedToolStructured(
+      'read_file', { path: 'second.txt' }, readFile, sessionId,
+      undefined, 'internal-agent', undefined, 'internal', 'owner-a', 'tenant-a',
+    ));
+
+    const secondActionEvents = receiptEvents.filter(event => event.action_id !== firstActionId);
+    expect(secondActionEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'completed']);
+    expect(secondActionEvents.every(event => event.parent_action_ids === JSON.stringify([firstActionId]))).toBe(true);
+    expect(receiptEvents.map(event => event.event_sequence)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('does not create an execution lifecycle when the interceptor denies before dispatch', async () => {
+    const deniedRead = vi.fn(async () => 'MUST_NOT_RUN');
+    interceptToolCall.mockResolvedValueOnce(deniedDecision());
+
+    const result = await executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, deniedRead, 'action-receipt-denied-session',
+      undefined, 'internal-agent', undefined, 'internal', 'owner-a', 'tenant-a',
+    );
+
+    expect(result.approved).toBe(false);
+    expect(deniedRead).not.toHaveBeenCalled();
+    expect(receiptEvents).toHaveLength(0);
   });
 
 });
