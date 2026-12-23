@@ -48,7 +48,27 @@ export async function ensureApprovalRequestSchema(): Promise<void> {
     decided_at INTEGER,
     decided_by TEXT
   )`);
-  try { await db.execute('ALTER TABLE approval_requests ADD COLUMN tenant_id TEXT'); } catch { /* migrated */ }
+  // Older isolated evaluation databases may already have this table from a
+  // pre-owner-scoped schema. Add the missing owner column before creating
+  // owner-scoped indexes. Legacy rows remain NULL and therefore cannot satisfy
+  // owner-bound approval checks; never infer or backfill an owner identity.
+  const columns = await db.execute('PRAGMA table_info(approval_requests)');
+  if (!columns.rows.some(row => String(row.name) === 'owner_id')) {
+    try {
+      await db.execute('ALTER TABLE approval_requests ADD COLUMN owner_id TEXT');
+    } catch (error) {
+      const refreshed = await db.execute('PRAGMA table_info(approval_requests)');
+      if (!refreshed.rows.some(row => String(row.name) === 'owner_id')) throw error;
+    }
+  }
+  if (!columns.rows.some(row => String(row.name) === 'tenant_id')) {
+    try {
+      await db.execute('ALTER TABLE approval_requests ADD COLUMN tenant_id TEXT');
+    } catch (error) {
+      const refreshed = await db.execute('PRAGMA table_info(approval_requests)');
+      if (!refreshed.rows.some(row => String(row.name) === 'tenant_id')) throw error;
+    }
+  }
   await db.execute('CREATE INDEX IF NOT EXISTS idx_approval_requests_owner ON approval_requests(owner_id)');
   await db.execute('CREATE INDEX IF NOT EXISTS idx_approval_requests_tenant ON approval_requests(tenant_id, created_at DESC)');
   await db.execute('CREATE INDEX IF NOT EXISTS idx_approval_requests_status ON approval_requests(status)');
