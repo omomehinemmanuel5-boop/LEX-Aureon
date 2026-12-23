@@ -49,25 +49,32 @@ export async function ensureApprovalRequestSchema(): Promise<void> {
     decided_by TEXT
   )`);
   // Older isolated evaluation databases may already have this table from a
-  // pre-owner-scoped schema. Add the missing owner column before creating
-  // owner-scoped indexes. Legacy rows remain NULL and therefore cannot satisfy
-  // owner-bound approval checks; never infer or backfill an owner identity.
-  const columns = await db.execute('PRAGMA table_info(approval_requests)');
-  if (!columns.rows.some(row => String(row.name) === 'owner_id')) {
+  // a pre-owner-scoped schema. Always attempt additive column migration and
+  // suppress only a duplicate-column race that is confirmed by re-reading
+  // the schema. Never infer or backfill an owner identity for legacy rows.
+  const ensureColumn = async (column: 'owner_id' | 'tenant_id'): Promise<void> => {
+    const before = await db.execute('PRAGMA table_info(approval_requests)');
+    const hasColumn = (rows: typeof before.rows) => rows.some(row => String(row.name ?? row[1] ?? '') === column);
+    if (hasColumn(before.rows)) return;
     try {
-      await db.execute('ALTER TABLE approval_requests ADD COLUMN owner_id TEXT');
+      await db.execute(`ALTER TABLE approval_requests ADD COLUMN ${column} TEXT`);
     } catch (error) {
-      const refreshed = await db.execute('PRAGMA table_info(approval_requests)');
-      if (!refreshed.rows.some(row => String(row.name) === 'owner_id')) throw error;
+      const afterError = await db.execute('PRAGMA table_info(approval_requests)');
+      if (!hasColumn(afterError.rows)) {
+        throw new Error(`Unable to add required approval_requests.${column} column: ${String(error)}`);
+      }
     }
-  }
-  if (!columns.rows.some(row => String(row.name) === 'tenant_id')) {
-    try {
-      await db.execute('ALTER TABLE approval_requests ADD COLUMN tenant_id TEXT');
-    } catch (error) {
-      const refreshed = await db.execute('PRAGMA table_info(approval_requests)');
-      if (!refreshed.rows.some(row => String(row.name) === 'tenant_id')) throw error;
+    const verified = await db.execute('PRAGMA table_info(approval_requests)');
+    if (!hasColumn(verified.rows)) {
+      throw new Error(`Approval schema migration did not persist approval_requests.${column}`);
     }
+  };
+  await ensureColumn('owner_id');
+  await ensureColumn('tenant_id');
+  const verifiedColumns = await db.execute('PRAGMA table_info(approval_requests)');
+  const names = verifiedColumns.rows.map(row => String(row.name ?? row[1] ?? ''));
+  if (!names.includes('owner_id') || !names.includes('tenant_id')) {
+    throw new Error(`Approval schema is incomplete after migration; columns found: ${names.join(', ')}`);
   }
   await db.execute('CREATE INDEX IF NOT EXISTS idx_approval_requests_owner ON approval_requests(owner_id)');
   await db.execute('CREATE INDEX IF NOT EXISTS idx_approval_requests_tenant ON approval_requests(tenant_id, created_at DESC)');
