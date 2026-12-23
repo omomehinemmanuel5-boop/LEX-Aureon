@@ -115,7 +115,7 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
       SELECT event_sequence FROM action_receipt_events
       WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
       ORDER BY event_sequence ASC
-    `);
+    `, [ownerId, tenantId, sessionId]);
     expect(persisted.rows.map(row => Number(row.event_sequence))).toEqual([1, 2]);
 
     const lineage = await readActionReceiptLineage({ ownerId, tenantId, sessionId });
