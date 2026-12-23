@@ -21,7 +21,11 @@ const row = {
 describe('request lookup for authenticated owner approval', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    execute.mockResolvedValue({ rows: [row], rowsAffected: 1 });
+    execute.mockImplementation(async (query: string | { sql?: string }) => {
+      const sql = typeof query === 'string' ? query : query.sql ?? '';
+      if (sql.startsWith('PRAGMA table_info(approval_requests)')) return { rows: [{ name: 'owner_id' }, { name: 'tenant_id' }] };
+      return { rows: [row], rowsAffected: 1 };
+    });
   });
 
   it('loads only a request with a persisted tenant binding', async () => {
