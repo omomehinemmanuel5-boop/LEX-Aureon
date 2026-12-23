@@ -99,13 +99,33 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
 
     const columns = await clientA.execute('PRAGMA table_info(action_receipt_events)');
     const names = columns.rows.map(row => String(row.name ?? row[1] ?? ''));
-    expect(names).toContain('owner_id');
-    expect(names).toContain('tenant_id');
+    for (const required of [
+      'owner_id', 'tenant_id', 'actor_id', 'action_hash',
+      'parent_action_ids', 'provenance_graph_hash', 'decision_receipt_id', 'created_at',
+    ]) expect(names).toContain(required);
+
     const legacy = await clientA.execute(
-      "SELECT owner_id, tenant_id FROM action_receipt_events WHERE event_id = 'legacy-event'",
+      "SELECT owner_id, tenant_id, actor_id, action_hash, parent_action_ids, provenance_graph_hash FROM action_receipt_events WHERE event_id = 'legacy-event'",
     );
     expect(legacy.rows[0]?.owner_id ?? null).toBeNull();
     expect(legacy.rows[0]?.tenant_id ?? null).toBeNull();
+    expect(legacy.rows[0]?.actor_id ?? null).toBeNull();
+    expect(legacy.rows[0]?.action_hash ?? null).toBeNull();
+    expect(legacy.rows[0]?.parent_action_ids ?? null).toBeNull();
+    expect(legacy.rows[0]?.provenance_graph_hash ?? null).toBeNull();
+
+    // The upgraded schema must accept a new fully scoped event while retaining
+    // legacy rows as NULL-scoped, non-authenticated historical data.
+    const appended = await appendActionReceiptEvent(eventInput(
+      'post-migration-event', 'post-migration-action',
+    ));
+    expect(appended.eventSequence).toBe(1);
+    const fresh = await clientA.execute(
+      "SELECT owner_id, tenant_id, actor_id, action_hash FROM action_receipt_events WHERE event_id = 'post-migration-event'",
+    );
+    expect(fresh.rows[0]).toMatchObject({
+      owner_id: ownerId, tenant_id: tenantId, actor_id: 'actor-integration', action_hash: actionHash,
+    });
   });
 
   it('allocates unique monotonic sequences across two independent concurrent libSQL clients', async () => {
