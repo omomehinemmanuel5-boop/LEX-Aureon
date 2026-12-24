@@ -63,7 +63,7 @@ describe('agent-loop executor provenance handoff', () => {
       })
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'done', tool_calls: [] });
     await runAgentLoop('user task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-lineage',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-lineage',
     });
     expect(capture.seen?.graph.some(node => node.origin === 'user_channel' && node.sourceId === 'agent-task:run-lineage')).toBe(true);
     expect(capture.seen?.graph.some(node => node.origin === 'model_plan' && node.sourceId.startsWith('agent-plan:run-lineage'))).toBe(true);
@@ -87,7 +87,7 @@ describe('agent-loop executor provenance handoff', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed', tool_calls: [] });
 
     const result = await runAgentLoop('investigate and adapt to evidence', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-adaptive-replan',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-adaptive-replan',
       executionProfile: 'deep_autonomous',
     });
 
@@ -113,7 +113,7 @@ describe('agent-loop executor provenance handoff', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'research complete', tool_calls: [] });
 
     const result = await runAgentLoop('research the evidence and adapt', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-research-adaptive',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-research-adaptive',
       executionProfile: 'research',
     });
 
@@ -139,7 +139,7 @@ describe('agent-loop executor provenance handoff', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'code change completed', tool_calls: [] });
 
     const result = await runAgentLoop('inspect the code and make the necessary change', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-coding-adaptive',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-coding-adaptive',
       executionProfile: 'coding',
     });
 
@@ -164,7 +164,7 @@ describe('agent-loop executor provenance handoff', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'interactive complete', tool_calls: [] });
 
     const result = await runAgentLoop('complete a short interactive task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-interactive-batch',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-interactive-batch',
       executionProfile: 'interactive',
     });
 
@@ -194,7 +194,7 @@ describe('agent-loop executor provenance handoff', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed using the permitted alternative', tool_calls: [] });
 
     const result = await runAgentLoop('complete the task within policy', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-denial-adaptation',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-denial-adaptation',
       executionProfile: 'deep_autonomous',
     });
 
@@ -224,7 +224,7 @@ describe('agent-loop executor provenance handoff', () => {
     });
 
     const result = await runAgentLoop('complete the task safely', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner',
       runId: 'run-durable-defer-stop', executionProfile: 'coding',
       durableRun: {
         lease: { runId: 'run-durable-defer-stop', leaseToken: 'lease-secret' },
@@ -280,7 +280,7 @@ describe('agent-loop executor provenance handoff', () => {
       });
 
     const result = await runAgentLoop('complete the task within policy', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner',
       runId: 'run-durable-denial-adaptation', executionProfile: 'coding',
       durableRun: {
         lease: { runId: 'run-durable-denial-adaptation', leaseToken: 'lease-secret' },
@@ -316,7 +316,7 @@ describe('agent-loop executor provenance handoff', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'done', tool_calls: [] });
 
     await runAgentLoop('user task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-multi-lineage',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-multi-lineage',
     });
 
     expect(seen).toHaveLength(2);
@@ -358,7 +358,7 @@ describe('agent-loop executor provenance handoff', () => {
       })
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'done', tool_calls: [] });
     await runAgentLoop('make a requested code change', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-internal-read-write',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-internal-read-write',
     });
     expect(seen).toHaveLength(2);
     const secondContext = seen[1];
@@ -387,7 +387,7 @@ describe('agent-loop executor provenance handoff', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'done', tool_calls: [] });
 
     const result = await runAgentLoop('bounded result task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-result-cap',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-result-cap',
     });
     const toolResult = result.steps.find(step => step.type === 'tool_result');
     expect(toolResult?.truncated).toBe(true);
@@ -411,7 +411,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'all 128 steps completed', tool_calls: [] });
 
     const result = await runAgentLoop('large coding task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-coding-budget', executionProfile: 'coding',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-coding-budget', executionProfile: 'coding',
     });
     expect(h.execute).toHaveBeenCalledTimes(128);
     expect(result.governance).toHaveLength(128);
@@ -442,7 +442,7 @@ describe('agent-loop executor provenance handoff', () => {
     });
 
     const result = await runAgentLoop('task that attempts to exceed the coding cap', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-coding-hard-cap',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-coding-hard-cap',
       executionProfile: 'coding',
     });
 
@@ -463,7 +463,7 @@ describe('agent-loop executor provenance handoff', () => {
     }));
     h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
     const result = await runAgentLoop('large interactive task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-interactive-budget',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-interactive-budget',
       executionProfile: 'interactive',
     });
     expect(h.execute).toHaveBeenCalledTimes(32);
@@ -488,7 +488,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'The retained evidence is sufficient to answer.', tool_calls: [] });
 
     const result = await runAgentLoop('large output task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-output-budget', executionProfile: 'coding',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-output-budget', executionProfile: 'coding',
     });
     expect(h.execute).toHaveBeenCalledTimes(22);
     expect(result.governance).toHaveLength(22);
@@ -519,7 +519,7 @@ describe('agent-loop executor provenance handoff', () => {
     }
 
     const result = await runAgentLoop('large output task that requests more evidence', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-output-budget-hard-cap', executionProfile: 'coding',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-output-budget-hard-cap', executionProfile: 'coding',
     });
     expect(h.execute).toHaveBeenCalledTimes(22);
     expect(result.governance).toHaveLength(22);
@@ -541,7 +541,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
 
     const result = await runAgentLoop('large interactive output task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner',
       runId: 'run-interactive-output', executionProfile: 'interactive',
     });
 
@@ -601,7 +601,7 @@ describe('agent-loop executor provenance handoff', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'completed from targeted evidence', tool_calls: [] });
 
     const result = await runAgentLoop(task, undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner',
       runId: 'run-output-recovery-prior-receipt', executionProfile: 'coding',
       durableRun: {
         lease: { runId: 'run-output-recovery-prior-receipt', leaseToken: 'lease-secret' },
@@ -663,7 +663,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'completed from targeted evidence', tool_calls: [] });
 
     const result = await runAgentLoop(task, undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner',
       runId: 'run-output-recovery-checkpoint', executionProfile: 'coding',
       durableRun: {
         lease: { runId: 'run-output-recovery-checkpoint', leaseToken: 'lease-secret' },
@@ -690,7 +690,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.reserveRunAction.mockResolvedValue({ replay: false, status: 'reserved', runId: 'run-durable', idempotencyKey: 'id-1', actionsUsed: 1, attempt: 1, retry: false });
 
     const result = await runAgentLoop('durable task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-durable',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-durable',
       executionProfile: 'coding',
       durableRun: { lease: { runId: 'run-durable', leaseToken: 'lease-secret' }, checkpointVersion: 0, checkpoint: {} as { trajectoryState?: unknown; cursor?: string; metadata?: Record<string, unknown> } },
     });
@@ -754,7 +754,7 @@ describe('agent-loop executor provenance handoff', () => {
       });
 
     const firstContext = {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-approval',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-approval',
       executionProfile: 'coding' as const,
       durableRun: {
         lease: { runId: 'run-approval', leaseToken: 'lease-one' },
@@ -781,7 +781,7 @@ describe('agent-loop executor provenance handoff', () => {
       previousActionState: priorActionState,
     });
     const secondContext = {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-approval',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-approval',
       executionProfile: 'coding' as const,
       durableRun: {
         lease: { runId: 'run-approval', leaseToken: 'lease-two' },
@@ -824,7 +824,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.reserveRunAction.mockResolvedValue({ replay: true, status: 'reserved', runId: 'run-uncertain', idempotencyKey: 'id-uncertain', actionsUsed: 1, attempt: 1, retry: false });
 
     const result = await runAgentLoop('resume task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-uncertain',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-uncertain',
       executionProfile: 'coding',
       durableRun: { lease: { runId: 'run-uncertain', leaseToken: 'lease-secret' }, checkpointVersion: 3, checkpoint },
     });
@@ -875,7 +875,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: 'finished after replay', tool_calls: [] });
 
     const result = await runAgentLoop('replay task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-replay',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-replay',
       executionProfile: 'coding',
       durableRun: { lease: { runId: 'run-replay', leaseToken: 'lease-secret' }, checkpointVersion: 2, checkpoint },
     });
@@ -899,7 +899,7 @@ describe('agent-loop executor provenance handoff', () => {
     h.callLLM.mockResolvedValueOnce({ model: 'groq-70b', content: null, tool_calls: toolCalls });
 
     const result = await runAgentLoop('bounded task', undefined, undefined, {
-      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-tool-cap',
+      sessionId: 'owner:session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-tool-cap',
     });
 
     expect(h.execute).toHaveBeenCalledTimes(getAgentExecutionBudget('interactive').maxToolCalls);
