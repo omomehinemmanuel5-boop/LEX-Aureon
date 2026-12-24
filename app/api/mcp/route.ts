@@ -570,7 +570,7 @@ async function handlePost(req: Request) {
     const operator = isOperator(req);
     let profile: McpAccessProfile = operator ? 'operator' : 'public';
     let ownerId = 'operator';
-    let tenantId: string | null = null;
+    let tenantId: string | null = operator ? 'operator' : null;
     let actorId = 'operator';
     let apiKey: string | null = null;
     let sessionKeyId: string | null = null;
@@ -586,7 +586,7 @@ async function handlePost(req: Request) {
         }
         sessionKeyId = session.key.id;
         ownerId = session.key.id;
-        tenantId = session.key.tenant_id;
+        tenantId = session.key.tenant_id ?? ownerId;
         actorId = `api_key:${ownerId}`;
         profile = profileForApiKey(session.key.plan);
       } else {
@@ -617,7 +617,7 @@ async function handlePost(req: Request) {
           sessionKeyId = oauth.keyId;
           apiKey = null;
           ownerId = String(oauthKey.id);
-          tenantId = oauthKey.tenant_id;
+          tenantId = oauthKey.tenant_id ?? ownerId;
           actorId = `api_key:${ownerId}`;
           profile = profileForApiKey(oauthKey.plan);
         } else {
@@ -630,7 +630,7 @@ async function handlePost(req: Request) {
             return unauthorized(id);
           }
           ownerId = String(keyCheck.key?.id ?? 'anonymous');
-          tenantId = keyCheck.key?.tenant_id ?? null;
+          tenantId = keyCheck.key?.tenant_id ?? ownerId;
           actorId = `api_key:${ownerId}`;
           profile = profileForApiKey(keyCheck.key?.plan);
         }
@@ -647,7 +647,7 @@ async function handlePost(req: Request) {
         const consumption = apiKey ? await validateAndConsumeKey(apiKey) : await consumeApiKeyById(sessionKeyId!);
         if (!consumption.valid) return unauthorized(id);
         ownerId = String(consumption.key?.id ?? 'anonymous');
-        tenantId = consumption.key?.tenant_id ?? null;
+        tenantId = consumption.key?.tenant_id ?? ownerId;
         actorId = `api_key:${ownerId}`;
         profile = profileForApiKey(consumption.key?.plan);
       }
@@ -667,7 +667,7 @@ async function handlePost(req: Request) {
           return unauthorized(id);
         }
         ownerId = String(consumption.key?.id ?? 'anonymous');
-        tenantId = consumption.key?.tenant_id ?? null;
+        tenantId = consumption.key?.tenant_id ?? ownerId;
         actorId = `api_key:${ownerId}`;
         profile = profileForApiKey(consumption.key?.plan);
       }
@@ -859,7 +859,7 @@ async function handlePost(req: Request) {
           return unauthorized(id);
         }
         ownerId = String(consumption.key?.id ?? 'anonymous');
-        tenantId = consumption.key?.tenant_id ?? null;
+        tenantId = consumption.key?.tenant_id ?? ownerId;
         actorId = `api_key:${ownerId}`;
         profile = profileForApiKey(consumption.key?.plan);
         if (!hasOperatorAuthority(operator, profile)) return unauthorized(id);
@@ -1024,7 +1024,7 @@ async function handlePost(req: Request) {
           return unauthorized(id);
         }
         ownerId = String(consumption.key?.id ?? 'anonymous');
-        tenantId = consumption.key?.tenant_id ?? null;
+        tenantId = consumption.key?.tenant_id ?? ownerId;
         actorId = `api_key:${ownerId}`;
         profile = profileForApiKey(consumption.key?.plan);
         if (toolName === 'authorize_external_action' && !hasOperatorAuthority(operator, profile)) {
@@ -1346,7 +1346,7 @@ async function handlePost(req: Request) {
       // profile selection, so a concurrent revoke/plan change cannot retain
       // stale privileges from the preflight validation above.
       ownerId = String(consumption.key?.id ?? 'anonymous');
-      tenantId = consumption.key?.tenant_id ?? null;
+      tenantId = consumption.key?.tenant_id ?? ownerId;
       actorId = `api_key:${ownerId}`;
       profile = profileForApiKey(consumption.key?.plan);
       if (!canCallTool(profile, dispatchToolName)) return unauthorized(id);
