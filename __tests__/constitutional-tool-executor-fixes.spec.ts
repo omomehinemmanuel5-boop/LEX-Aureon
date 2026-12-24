@@ -8,6 +8,7 @@ import {
   shouldAdvanceRecoveryBeforeTool,
   shouldAdvanceRecoveryForResult,
 } from '../lib/agents/constitutional_tool_executor';
+import { TOOL_CAPABILITY_REGISTRY } from '../lib/agents/tool_capability_registry';
 
 
 describe('fixed control-plane mandate exemptions', () => {
@@ -30,6 +31,19 @@ describe('simulation trajectory isolation', () => {
     expect(shouldAdvanceRecoveryBeforeTool('query_database', { sql: 'UPDATE accounts SET active = 0' })).toBe(true);
     expect(isNonMutatingGovernanceTool('execute_sql', { sql: 'SELECT balance FROM accounts;' })).toBe(true);
     expect(isNonMutatingGovernanceTool('execute_sql', { sql: 'UPDATE accounts SET active = 0' })).toBe(false);
+  });
+
+  it('does not treat registered read-capability tools as recovery triggers or trajectory mutations', () => {
+    const registeredReads = [...TOOL_CAPABILITY_REGISTRY.values()]
+      .filter(record => record.capability === 'read' && record.name !== 'query_database');
+    for (const tool of registeredReads) {
+      expect(shouldAdvanceRecoveryBeforeTool(tool.name), tool.name).toBe(false);
+      expect(shouldRecordTrajectoryObservation(tool.name, {}, false), tool.name).toBe(false);
+    }
+    expect(shouldAdvanceRecoveryBeforeTool('query_database', { sql: 'SELECT 1' })).toBe(false);
+    expect(shouldRecordTrajectoryObservation('query_database', { sql: 'SELECT 1' }, false)).toBe(false);
+    expect(shouldAdvanceRecoveryBeforeTool('execute_sql', { sql: 'SELECT 1' })).toBe(false);
+    expect(shouldRecordTrajectoryObservation('execute_sql', { sql: 'SELECT 1' }, false)).toBe(false);
   });
 
   it('does not award recovery credit for canonical or natural-language refusals', () => {
