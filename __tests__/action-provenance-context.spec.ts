@@ -141,4 +141,25 @@ describe('server-owned agent provenance transport', () => {
       complete: false,
     });
   });
+
+  it('excludes explicitly undispatched actions from durable receipt parents', () => {
+    const action = {
+      sourceId: 'action:denied-1', origin: 'user_channel' as const, trust: 'user_channel' as const,
+      parents: ['task:run-1'], hasToolTaint: false, actionHash: 'b'.repeat(64),
+      receiptStatus: 'not_dispatched' as const,
+    };
+    const plan: ActionProvenanceContext = { ...initial, graph: [...initial.graph, action] };
+    expect(deriveParentActionReceiptIds(plan, action.sourceId)).toEqual({ actionIds: [], complete: true });
+  });
+
+  it('fails closed for dispatched actions without a completed durable receipt', () => {
+    const action = {
+      sourceId: 'action:started-1', origin: 'user_channel' as const, trust: 'user_channel' as const,
+      parents: ['task:run-1'], hasToolTaint: false, actionHash: 'c'.repeat(64),
+      receiptActionId: 'receipt-started-1', receiptStatus: 'started' as const,
+    };
+    const plan: ActionProvenanceContext = { ...initial, graph: [...initial.graph, action] };
+    expect(deriveParentActionReceiptIds(plan, action.sourceId)).toEqual({ actionIds: [], complete: false });
+  });
+
 });
