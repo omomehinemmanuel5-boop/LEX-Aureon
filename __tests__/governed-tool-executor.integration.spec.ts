@@ -212,6 +212,7 @@ describe('governed tool execution integration boundary', () => {
     );
 
     expect(result.approved).toBe(true);
+    expect(result.verification?.status).toBe('unknown');
     expect(writeFile).toHaveBeenCalledOnce();
     expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'unverified']);
   });
