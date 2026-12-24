@@ -85,6 +85,15 @@ describe('simulation trajectory isolation', () => {
     expect(shouldRecordTrajectoryObservation('http_post', { url: 'https://example.com' }, false)).toBe(true);
   });
 
+  it('does not double-sample run_governance turns already persisted by executeGovern', () => {
+    expect(shouldAdvanceRecoveryBeforeTool('run_governance', { governance_mode: 'execute' })).toBe(false);
+    expect(shouldRecordTrajectoryObservation('run_governance', { governance_mode: 'execute' }, false)).toBe(false);
+    expect(shouldRecordTrajectoryObservation('run_governance', { governance_mode: 'simulate' }, false)).toBe(false);
+    // Live governance still receives its consequential dispatch-time recheck.
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('run_governance', { governance_mode: 'execute' })).toBe(true);
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('run_governance', { governance_mode: 'simulate' })).toBe(false);
+  });
+
   it('does not award recovery credit for canonical or natural-language refusals', () => {
     expect(shouldAdvanceRecoveryForResult('write_file', {}, CANONICAL_REFUSAL)).toBe(false);
     expect(shouldAdvanceRecoveryForResult('write_file', {}, "I can't assist with that request.")).toBe(false);
