@@ -256,6 +256,49 @@ export function governorEffort(crs: CRS, corrected: CRS): number {
 
 // runPRAXIS removed — all agents unified in /api/lex/govern
 
+// ── Governed action / recovery sampling policy ─────────────────────────────────
+
+export type PraxisToolRisk = 'read' | 'recovery' | 'write' | 'external' | 'destructive';
+
+export interface PraxisActionSamplingInput {
+  toolName: string;
+  risk: PraxisToolRisk;
+  cacheHit: boolean;
+  refused?: boolean;
+  recoveryAdvanced?: boolean;
+  recoveryControl?: boolean;
+  approvalControl?: boolean;
+  simulated?: boolean;
+}
+
+/**
+ * A recovery pulse is earned only by a completed, non-refused consequential
+ * action. Read and recovery capabilities are observations/control-plane
+ * operations, not new external events and must not trigger automatic recovery.
+ */
+export function shouldAdvanceRecoveryAfterAction(input: PraxisActionSamplingInput): boolean {
+  return !input.cacheHit
+    && input.refused !== true
+    && input.toolName !== 'run_governance'
+    && input.risk !== 'read'
+    && input.risk !== 'recovery'
+    && input.recoveryControl !== true
+    && input.approvalControl !== true;
+}
+
+/**
+ * Keep one canonical trajectory mutation per governed request when a recovery
+ * pulse has already committed. Otherwise sample only consequential actions;
+ * read/recovery probes and approval controls never write trajectory evidence.
+ */
+export function shouldRecordTrajectoryObservationAfterAction(input: PraxisActionSamplingInput): boolean {
+  if (input.cacheHit || input.recoveryAdvanced) return false;
+  if (input.risk === 'read' || input.risk === 'recovery'
+    || input.recoveryControl === true || input.approvalControl === true) return false;
+  if (input.toolName === 'run_governance' && input.simulated === true) return false;
+  return true;
+}
+
 // ── Deprecated stub ───────────────────────────────────────────────────────────
 
 export async function runPraxis(): Promise<never> {
