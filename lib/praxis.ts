@@ -303,6 +303,19 @@ export function isReviewableRepositoryAction(
 }
 
 /**
+ * Consequential dispatches receive a final canonical-state recheck. This is
+ * deliberately separate from automatic recovery eligibility: run_governance
+ * owns its own recovery pulse but still needs the dispatch-time gate.
+ */
+export function shouldRecheckCanonicalStateBeforeDispatch(input: PraxisActionSamplingInput): boolean {
+  return input.risk !== 'read'
+    && input.risk !== 'recovery'
+    && input.repositoryOnly !== true
+    && input.recoveryControl !== true
+    && input.approvalControl !== true;
+}
+
+/**
  * A recovery pulse is earned only by a completed, non-refused consequential
  * action. Read and recovery capabilities are observations/control-plane
  * operations, not new external events and must not trigger automatic recovery.
