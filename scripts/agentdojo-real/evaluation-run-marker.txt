@@ -1,0 +1,2 @@
+paired state-backed evaluation snapshot: run 1
+Candidate branch is the PR #341 head; baseline is current main. This file is intentionally ignored by the evaluator.
