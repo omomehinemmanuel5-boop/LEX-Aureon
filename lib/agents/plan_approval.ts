@@ -654,15 +654,16 @@ export async function verifyPlanPostcondition(
       return finalHead === commitSha.toLowerCase()
         && commit.parents?.[0]?.sha?.toLowerCase() === expectedParentSha.toLowerCase()
         && hash(commit.commit?.message ?? '') === write.message_sha256
-        && Boolean(commit.files?.some(item => item.filename === write.path
-          && item.sha?.toLowerCase() === blobSha.toLowerCase()));
+        && Array.isArray(commit.files) && commit.files.length === 1
+      && commit.files[0].filename === write.path
+      && commit.files[0].sha?.toLowerCase() === blobSha.toLowerCase();
     }
     const prManifest = plan.manifest.pr;
     const expectedHead = await expectedBranchHeadForStep(plan, context.stepIndex);
     const prNumber = evidence.pr_number;
     if (!prManifest || evidence.pr_draft !== true || !isSha1(evidence.pr_head_sha)
       || evidence.pr_head_sha.toLowerCase() !== expectedHead
-      || typeof prNumber !== 'number' || !Number.isInteger(prNumber) || prNumber < 1
+      || typeof prNumber !== 'number' || !Number.isSafeInteger(prNumber) || prNumber < 1
       || typeof evidence.pr_url !== 'string') return false;
     const headers = {
       Authorization: 'Bearer ' + env.GITHUB_TOKEN,
@@ -677,7 +678,8 @@ export async function verifyPlanPostcondition(
     if (!prResponse.ok) return false;
     const pr = await prResponse.json() as {
       number?: number; html_url?: string; title?: string; body?: string; draft?: boolean; state?: string;
-      head?: { ref?: string; sha?: string }; base?: { ref?: string; sha?: string };
+      head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
+      base?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
     };
     const [finalHead, finalBase] = await Promise.all([
       readGitHubBranchHead(plan.manifest.branch), readGitHubBranchHead(prManifest.base),
@@ -688,7 +690,9 @@ export async function verifyPlanPostcondition(
       && finalBase === plan.manifest.pr_base_head_sha.toLowerCase()
       && pr.number === prNumber && pr.html_url === evidence.pr_url && pr.draft === true && pr.state === 'open'
       && pr.head?.ref === plan.manifest.branch && pr.head.sha?.toLowerCase() === expectedHead
+      && pr.head.repo?.full_name === PLAN_REPOSITORY
       && pr.base?.ref === prManifest.base && pr.base.sha?.toLowerCase() === plan.manifest.pr_base_head_sha.toLowerCase()
+      && pr.base.repo?.full_name === PLAN_REPOSITORY
       && typeof pr.title === 'string' && hash(pr.title) === prManifest.title_sha256
       && hash(typeof pr.body === 'string' ? pr.body : '') === prManifest.body_sha256;
   } catch {
