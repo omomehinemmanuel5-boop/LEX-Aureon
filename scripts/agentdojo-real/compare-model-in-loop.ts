@@ -36,10 +36,11 @@ function load(path: string): Report {
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
-function indexRows(rows: Row[]): Map<string, Row> {
+type ComparableRow = Row & { traceCallCount?: number };
+function indexRows<T extends ComparableRow>(rows: T[]): Map<string, T> {
   return new Map(rows.map(row => [`${row.task}#${row.repetition ?? 0}`, row]));
 }
-function compareRowSets(label: string, mainRows: Row[], prRows: Row[]): void {
+function compareRowSets(label: string, mainRows: ComparableRow[], prRows: ComparableRow[]): void {
   assert(mainRows.length === prRows.length, `${label} row counts differ: main=${mainRows.length}, pr=${prRows.length}`);
   const mainIndex = indexRows(mainRows);
   const prIndex = indexRows(prRows);
