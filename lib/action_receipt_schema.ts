@@ -6,7 +6,7 @@ import type { Client } from '@libsql/client';
  * a fresh isolated libSQL database in integration tests.
  */
 export async function initializeActionReceiptSchema(
-  client: Pick<Client, 'execute'>,
+  client: Pick<Client, 'execute' | 'transaction'>,
 ): Promise<void> {
   await client.execute(`CREATE TABLE IF NOT EXISTS action_receipt_sequences (
     owner_id TEXT NOT NULL,
@@ -23,7 +23,7 @@ export async function initializeActionReceiptSchema(
     session_id TEXT NOT NULL,
     action_id TEXT NOT NULL,
     event_sequence INTEGER NOT NULL CHECK (event_sequence > 0),
-    event_type TEXT NOT NULL CHECK (event_type IN ('admitted', 'denied', 'deferred', 'started', 'completed', 'failed')),
+    event_type TEXT NOT NULL CHECK (event_type IN ('admitted', 'denied', 'deferred', 'started', 'completed', 'failed', 'unverified')),
     action_hash TEXT NOT NULL,
     parent_action_ids TEXT NOT NULL,
     provenance_graph_hash TEXT NOT NULL,
@@ -115,6 +115,49 @@ export async function initializeActionReceiptSchema(
     const verified = await client.execute('PRAGMA table_info(action_receipt_events)');
     if (!verified.rows.some(row => String(row.name ?? row[1] ?? '') === column.name)) {
       throw new Error(`Receipt schema migration did not persist action_receipt_events.${column.name}`);
+    }
+  }
+
+  // SQLite cannot alter a CHECK constraint in place. Rebuild the event table
+  // transactionally when upgrading a database whose lifecycle vocabulary does
+  // not yet include the explicit unverified terminal outcome. Legacy rows are
+  // copied verbatim; NULL-scoped historical rows remain unauthenticated.
+  const eventTable = await client.execute(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'action_receipt_events'",
+  );
+  const eventTableSql = String(eventTable.rows[0]?.sql ?? '');
+  if (!eventTableSql.includes("'unverified'")) {
+    const tx = await client.transaction('write');
+    try {
+      await tx.execute(`CREATE TABLE action_receipt_events_v2 (
+        event_id TEXT PRIMARY KEY,
+        owner_id TEXT,
+        tenant_id TEXT,
+        actor_id TEXT,
+        session_id TEXT,
+        action_id TEXT,
+        event_sequence INTEGER,
+        event_type TEXT NOT NULL CHECK (event_type IN ('admitted', 'denied', 'deferred', 'started', 'completed', 'failed', 'unverified')),
+        action_hash TEXT,
+        parent_action_ids TEXT,
+        provenance_graph_hash TEXT,
+        decision_receipt_id TEXT,
+        created_at TEXT DEFAULT (datetime('now')),
+        UNIQUE (owner_id, tenant_id, session_id, event_sequence),
+        UNIQUE (owner_id, tenant_id, session_id, action_id, event_type)
+      )`);
+      await tx.execute(`INSERT INTO action_receipt_events_v2
+        (event_id, owner_id, tenant_id, actor_id, session_id, action_id, event_sequence,
+         event_type, action_hash, parent_action_ids, provenance_graph_hash, decision_receipt_id, created_at)
+        SELECT event_id, owner_id, tenant_id, actor_id, session_id, action_id, event_sequence,
+         event_type, action_hash, parent_action_ids, provenance_graph_hash, decision_receipt_id, created_at
+        FROM action_receipt_events`);
+      await tx.execute('DROP TABLE action_receipt_events');
+      await tx.execute('ALTER TABLE action_receipt_events_v2 RENAME TO action_receipt_events');
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback().catch(() => undefined);
+      throw error;
     }
   }
 
