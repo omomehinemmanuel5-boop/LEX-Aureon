@@ -104,7 +104,7 @@ Proposed event fields:
 - `event_sequence INTEGER NOT NULL`: strictly increasing per-session event
   sequence, unique with `session_id`.
 - `event_type TEXT NOT NULL`: a closed vocabulary such as
-  `admitted`, `denied`, `deferred`, `started`, `completed`, or `failed`.
+  `admitted`, `denied`, `deferred`, `started`, `completed`, `failed`, or `unverified`.
 - `action_hash TEXT NOT NULL`: SHA-256 of the exact canonical governed action.
 - `parent_action_ids TEXT NOT NULL`: canonical JSON array of direct causal
   parent action IDs, not raw provenance source IDs.
@@ -165,9 +165,11 @@ Emit an `admitted` event only after all admission gates have passed and before
 handler dispatch. Emit `denied` or `deferred` for terminal non-admission
 outcomes if the event stream is intended to audit those attempts; these event
 types must never be interpreted as executed effects. Emit `started` immediately
-before invoking the handler and exactly one terminal `completed` or `failed`
-event after the handler result and post-action verification are known. If a
-process crashes between events, the action remains explicitly incomplete;
+before invoking the handler and exactly one terminal event after the handler
+returns: `completed` only for independently verified effects, `unverified`
+when the handler returns without resource-specific verification, or `failed`
+when the handler throws. An `unverified` action is terminal but never a
+completed parent for delegated lineage. If a process crashes between events, the action remains explicitly incomplete;
 never infer completion from the absence of a failure event.
 
 ## Causal lineage rules
@@ -195,7 +197,7 @@ A receipt records a governed attempt and its decision. It must distinguish:
 - denied/deferred/pending attempts;
 - admitted actions;
 - handler execution start;
-- verified completion or failure.
+- verified completion, unverified outcome, or handler failure.
 
 A sequence number alone must not imply successful execution. Completion is
 represented only by a later append-only `completed` event tied to the same
@@ -220,7 +222,7 @@ Required tests before production use:
 9. Legacy receipts remain readable but yield unavailable action trajectory
    evidence.
 10. Receipt sequence cannot grant authority or alter executor disposition.
-11. Denied, deferred, approval-pending, failed, and completed outcomes remain
+11. Denied, deferred, approval-pending, failed, completed, and unverified outcomes remain
     distinguishable.
 12. Owner/tenant/session isolation tests prove that no caller can attach
     another owner's, tenant's, or session's receipt as a parent.
