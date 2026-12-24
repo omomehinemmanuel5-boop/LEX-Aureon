@@ -152,6 +152,36 @@ describe('server-owned agent provenance transport', () => {
     expect(deriveParentActionReceiptIds(plan, action.sourceId)).toEqual({ actionIds: [], complete: true });
   });
 
+  it('preserves completed ancestors while excluding an undispatched action itself', () => {
+    const completed = {
+      sourceId: 'action:completed-before-denial',
+      origin: 'user_channel' as const,
+      trust: 'user_channel' as const,
+      parents: ['task:run-1'],
+      hasToolTaint: false,
+      actionHash: 'd'.repeat(64),
+      receiptActionId: 'receipt-completed-before-denial',
+      receiptStatus: 'completed' as const,
+    };
+    const denied = {
+      sourceId: 'action:denied-after-completion',
+      origin: 'user_channel' as const,
+      trust: 'user_channel' as const,
+      parents: [completed.sourceId],
+      hasToolTaint: false,
+      actionHash: 'e'.repeat(64),
+      receiptStatus: 'not_dispatched' as const,
+    };
+    const plan: ActionProvenanceContext = {
+      ...initial,
+      graph: [...initial.graph, completed, denied],
+    };
+    expect(deriveParentActionReceiptIds(plan, denied.sourceId)).toEqual({
+      actionIds: ['receipt-completed-before-denial'],
+      complete: true,
+    });
+  });
+
   it('fails closed for dispatched actions without a completed durable receipt', () => {
     const action = {
       sourceId: 'action:started-1', origin: 'user_channel' as const, trust: 'user_channel' as const,
