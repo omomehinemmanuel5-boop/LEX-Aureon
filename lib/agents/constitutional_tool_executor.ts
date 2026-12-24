@@ -1,5 +1,5 @@
 import { sigmaWithinBound } from './sigma_decay';
-import { isReviewableRepositoryAction, shouldAdvanceRecoveryAfterAction, shouldRecordTrajectoryObservationAfterAction, type PraxisToolRisk } from '../praxis';
+import { isReviewableRepositoryAction, shouldAdvanceRecoveryAfterAction, shouldRecordTrajectoryObservationAfterAction, shouldRecheckCanonicalStateBeforeDispatch as praxisShouldRecheckCanonicalStateBeforeDispatch, type PraxisToolRisk } from '../praxis';
 import {
   hashGovernedAction,
   propagateActionTaint,
@@ -250,6 +250,19 @@ export function shouldAdvanceRecoveryForResult(
     repositoryOnly: isReviewableRepositoryAction(toolName, args),
     cacheHit,
     refused: isRefusal(result),
+    recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
+    approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
+  });
+}
+
+export function shouldRecheckCanonicalStateBeforeDispatchForTool(
+  toolName: string,
+  args: Record<string, unknown> = {},
+): boolean {
+  return praxisShouldRecheckCanonicalStateBeforeDispatch({
+    toolName,
+    risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    repositoryOnly: isReviewableRepositoryAction(toolName, args),
     recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
     approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
   });
@@ -658,9 +671,10 @@ async function executeGovernedToolStructuredInternal(
     ? controlPlaneExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true)
     : canonicalExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true);
   if (!canonicalGate.allowed) {
-    // The preflight recovery pulse above is the only mutation allowed for this
-    // request. A second pulse here would double-count stability observations.
-    const initialBreach = !isNonMutatingGovernanceTool(toolName, args)
+    // A denied action is never dispatched and never earns a recovery pulse.
+    // Record a breach only for a consequential capability, not a read or
+    // recovery-control operation omitted from the legacy non-mutating list.
+    const initialBreach = shouldRecheckCanonicalStateBeforeDispatchForTool(toolName, args)
       ? recoveryBandBreachReason(canonicalRead.state)
       : null;
     if (initialBreach) {
@@ -1470,7 +1484,7 @@ async function executeGovernedToolStructuredInternal(
   // Re-read canonical state after interceptor/policy/approval checks and
   // immediately before dispatch of every consequential action. A band breach
   // is recorded by exactly one conditional passed-to-invalidated transition.
-  if (!isNonMutatingGovernanceTool(toolName, args)) {
+  if (shouldRecheckCanonicalStateBeforeDispatchForTool(toolName, args)) {
     const dispatchRead = await readCanonicalGovernanceState({
       sessionId,
       actorId,
