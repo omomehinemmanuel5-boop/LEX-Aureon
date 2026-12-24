@@ -2,35 +2,21 @@
 
 ## Status
 
-Draft implementation on PR #339, based on `main` after PR #337 was merged.
-The owner/tenant/session-scoped event schema, transaction-required sequence
-writer, server-only executor lifecycle hooks, authenticated parent-action
-mapping, durable read path, pure lineage verifier, and executor/store tests
-are implemented.
+Draft implementation is split across two unmerged pull requests:
 
-Latest branch head: `d3cf4378294acd14f38c900716a754aca84461aa`.
+- **PR #340** integrates the owner/tenant/session-scoped event store, sequence allocation, lineage validation, executor lifecycle events, and database-enforced append-only protections.
+- **PR #341** connects resource-specific post-action verification to receipt completion and prevents plan authorization alone from advancing a trajectory.
 
-Validation on this exact commit:
-- Aggregate CI passed, including lint, typecheck, tests, build, and dependency audit.
-- Auto Review passed its build, test, and secret-scan jobs.
-- The deterministic mock-backend unit, compliant, and drifting scenarios passed.
-- The adversarial mock-backend scenario and the three-arm evaluation are still
-  running; unstable and delegating mock-backend scenarios remain queued.
-- The three-arm job completed isolated evaluation database initialization and
-  is currently running the custom three-arm evaluation. This is evidence that
-  the production schema initializer progressed beyond database setup, but it
-  is not yet a completed evaluation result.
+Both PRs remain draft and unmerged. The `main` branch and production configuration have not been changed.
 
-The schema migration adds missing owner/tenant scope columns and legacy event
-payload columns without backfilling identity or provenance. Legacy sequence
-tables whose primary key was only `session_id` are rebuilt to use the
-owner/tenant/session tuple; legacy counters are preserved as NULL-scoped
-historical rows. A regression test checks idempotent initialization, retained
-legacy counter value, and a new scoped stream using the same session ID.
+Validation snapshot for PR #340:
+- Exact-head CI run [#51558069933](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51558069933) passed lint, typecheck, tests, synthetic governance execution, durable local libSQL receipt integration, security invariants, Python SDK tests, mathematical invariants, coverage, dependency audit, production build, and container build.
+- Auto Review run [#51558069947](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51558069947) passed test, build, and secret-scan jobs.
+- The paired 100-scenario comparison and the three-arm mock evaluation are separate, still-running evaluations. They use deterministic mock plans, not a live LLM; their results must not be represented as model-behavior or real-world safety evidence.
 
-The PR remains draft and unmerged. This PR does not change live CRS scores,
-authorization, approval semantics, mandate, ratification, recovery, or state
-transitions. No production rollout is authorized by these validation results.
+The schema migration preserves legacy counters and rows without inventing owner identity or provenance. Legacy rows remain NULL-scoped historical data. The event stream rejects direct `UPDATE` and `DELETE` operations through database triggers.
+
+No production rollout is authorized by these validation results.
 
 ## Problem
 
