@@ -48,20 +48,16 @@ describe('simulation trajectory isolation', () => {
     expect(shouldRecordTrajectoryObservation('execute_sql', { sql: 'SELECT 1' }, false)).toBe(false);
   });
 
-  it('keeps explicitly reviewable repository operations out of the live runtime trajectory', () => {
-    const repositoryActions = [
-      ['patch_file', { dry_run: true }],
-      ['create_branch', { branch: 'fix/recovery-policy' }],
-      ['create_branch', { branch: 'govern/recovery-policy' }],
-    ] as const;
-    for (const [tool, args] of repositoryActions) {
-      expect(shouldAdvanceRecoveryBeforeTool(tool, args), tool).toBe(false);
-      expect(shouldRecordTrajectoryObservation(tool, args, false), tool).toBe(false);
-      expect(shouldRecheckCanonicalStateBeforeDispatchForTool(tool, args), tool).toBe(false);
-    }
+  it('keeps only read-only repository patch previews out of the live runtime trajectory', () => {
+    expect(shouldAdvanceRecoveryBeforeTool('patch_file', { dry_run: true })).toBe(false);
+    expect(shouldRecordTrajectoryObservation('patch_file', { dry_run: true }, false)).toBe(false);
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('patch_file', { dry_run: true })).toBe(false);
   });
 
   it('does not exempt default-branch writes, invalid branches, or runtime/external effects', () => {
+    expect(shouldAdvanceRecoveryBeforeTool('create_branch', { branch: 'fix/recovery-policy' })).toBe(true);
+    expect(shouldRecordTrajectoryObservation('create_branch', { branch: 'fix/recovery-policy' }, false)).toBe(true);
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('create_branch', { branch: 'fix/recovery-policy' })).toBe(true);
     expect(shouldAdvanceRecoveryBeforeTool('write_file', { branch: 'fix/recovery-policy' })).toBe(true);
     expect(shouldRecordTrajectoryObservation('write_file', { branch: 'fix/recovery-policy' }, false)).toBe(true);
     expect(shouldAdvanceRecoveryBeforeTool('patch_file', { branch: 'govern/recovery-policy' })).toBe(true);
