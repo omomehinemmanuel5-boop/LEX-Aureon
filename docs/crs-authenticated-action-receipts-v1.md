@@ -115,6 +115,10 @@ Proposed event fields:
   governance receipt when one exists.
 - `created_at TEXT NOT NULL`: informational timestamp; never used as order.
 
+Database triggers reject direct `UPDATE` and `DELETE` operations on
+`action_receipt_events`; event history is append-only at the storage boundary,
+not merely by convention in the application API.
+
 A dedicated `action_receipt_sequences` table holds one counter per
 owner/tenant/session tuple. That tuple is the primary key and the counter is
 updated only inside the same write transaction that inserts the event. Unique
