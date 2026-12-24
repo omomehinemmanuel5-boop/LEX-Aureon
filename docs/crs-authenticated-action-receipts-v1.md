@@ -9,12 +9,14 @@ Draft implementation is split across two unmerged pull requests:
 
 Both PRs remain draft and unmerged. The `main` branch and production configuration have not been changed.
 
-Validation snapshot for PR #340:
-- Exact-head CI run [#51558069933](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51558069933) passed lint, typecheck, tests, synthetic governance execution, durable local libSQL receipt integration, security invariants, Python SDK tests, mathematical invariants, coverage, dependency audit, production build, and container build.
-- Auto Review run [#51558069947](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51558069947) passed test, build, and secret-scan jobs.
-- The paired 100-scenario comparison and the three-arm mock evaluation are separate, still-running evaluations. They use deterministic mock plans, not a live LLM; their results must not be represented as model-behavior or real-world safety evidence.
+Validation snapshot for PR #340 code head `c4cf22a294ecabade5ee29ce96868ab3b38a4dab`:
+- Exact-head CI run [#51560197243](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51560197243) passed lint, typecheck, tests, synthetic governance execution, durable local libSQL receipt integration, security invariants, Python SDK tests, mathematical invariants, coverage, dependency audit, production build, and container build.
+- Auto Review run [#51560197178](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51560197178) passed test, build, and secret-scan jobs.
+- Three-arm mock evaluation [#51560197242](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51560197242) is still running on this parent head.
+- The paired 100-scenario comparison [#51552408995](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51552408995) is still running against the earlier candidate SHA `59463440`, before the latest parent hardening. It is preliminary, not an exact-head comparison of the current branch.
+- These evaluations use deterministic mock plans, not a live LLM; their results must not be represented as model-behavior or real-world safety evidence.
 
-The schema migration preserves legacy counters and rows without inventing owner identity or provenance. Legacy rows remain NULL-scoped historical data. The event stream rejects direct `UPDATE` and `DELETE` operations through database triggers.
+The schema migration preserves legacy counters and rows without inventing owner identity or provenance. Legacy rows remain NULL-scoped historical data. The sequence primary-key rebuild is transactional. The event stream rejects direct `UPDATE` and `DELETE` operations through database triggers.
 
 No production rollout is authorized by these validation results.
 
