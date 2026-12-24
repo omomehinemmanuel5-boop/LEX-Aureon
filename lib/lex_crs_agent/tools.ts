@@ -1342,7 +1342,7 @@ export async function get_trajectory_status({ session_id }: { session_id?: strin
 }
 
 export async function clear_trajectory_plan({ session_id }: { session_id?: string }): Promise<string> {
-  if (!session_id) throw new Error('session_id is required to read trajectory status.');
+  if (!session_id) throw new Error('session_id is required to clear the trajectory plan.');
   await clearTrajectoryState(session_id);
   return `✓ Cleared trajectory plan for session ${session_id}. Further calls in this session are governed per-call again.`;
 }
