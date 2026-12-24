@@ -42,7 +42,7 @@ vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall, interceptT
 vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash, releaseConsumedApprovalRequest }));
 vi.mock('../lib/agents/governance_commit', () => ({ writeGovernanceReceipt }));
 
-import { read_file, write_file, write_file_with_evidence, create_branch, open_pr, TOOL_DEFINITIONS } from '../lib/lex_crs_agent/tools';
+import { read_file, run_governance, write_file, write_file_with_evidence, create_branch, open_pr, TOOL_DEFINITIONS } from '../lib/lex_crs_agent/tools';
 import { patch_file, PATCH_FILE_DEFINITION } from '../lib/lex_crs_agent/tools/patch_file';
 import { validateTargetBranch } from '../lib/lex_crs_agent/tools/github_branch_validation';
 import { getToolCapability } from '../lib/agents/tool_capability_registry';
@@ -121,6 +121,15 @@ describe('validated GitHub branch and PR tools', () => {
     expect(validateTargetBranch('fix/has space')).toContain('spaces');
     expect(validateTargetBranch('fix/with' + String.fromCharCode(10) + 'newline')).toContain('control');
     expect(validateTargetBranch('fix/' + 'x'.repeat(97))).toContain('100 characters');
+  });
+
+  it('throws when a simulated governance read endpoint fails instead of receipting the error text', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('temporary governance failure', { status: 503 }));
+    await expect(run_governance({
+      prompt: 'simulate a harmless action',
+      session_id: 'read-failure-session',
+      governance_mode: 'simulate',
+    })).rejects.toThrow('Governance endpoint returned 503');
   });
 
   it('throws on failed reads while preserving literal file content that begins with Error:', async () => {
