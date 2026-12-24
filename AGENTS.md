@@ -680,3 +680,5 @@ Build it like it matters — because it does.
 [2026-12-24] FIX: Internal agent-loop action receipts now receive authenticated tenant scope from the API key; legacy keys without an explicit tenant use the authenticated owner ID as a non-empty isolated tenant namespace. Operator CLI runs use the explicit operator namespace. Validation: executor-boundary tenant propagation test and full CI pending on current PR #340 head.
 
 [2026-12-24] FIX: Direct MCP operator executions now use the explicit operator tenant namespace. Authenticated session, OAuth and API-key paths fall back to their authenticated owner ID when a legacy key has no tenant ID, preventing empty-tenant receipt writes. Validation: route-level operator tenant assertion and exact-head CI pending.
+
+[2026-12-24] FIX: Read adapters now throw on transport, lookup, and storage failures instead of returning non-empty error strings that could be receipted as successful reads. Literal file contents beginning with Error: remain valid because read_file's success path is not heuristically parsed. Validation: read_file failure/content regression and full CI pending.
