@@ -109,9 +109,9 @@ export async function read_file({
   repo = FRONTEND_REPO,
 }: { path: string; repo?: string }): Promise<string> {
   const res = await ghFetch(`/repos/${repo}/contents/${path}`);
-  if (!res.ok) return `Error: ${res.status} — file not found at ${path} in ${repo}`;
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} while reading ${path} in ${repo}.`);
   const data = await res.json() as { content?: string };
-  if (!data.content) return 'Error: no content';
+  if (typeof data.content !== 'string') throw new Error(`GitHub returned no file content for ${path} in ${repo}.`);
   return Buffer.from(data.content, 'base64').toString('utf-8');
 }
 
@@ -121,9 +121,9 @@ export async function list_directory({
   repo = FRONTEND_REPO,
 }: { path?: string; repo?: string }): Promise<string> {
   const res = await ghFetch(`/repos/${repo}/contents/${path}`);
-  if (!res.ok) return `Error: ${res.status}`;
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} while reading ${path} in ${repo}.`);
   const data = await res.json() as Array<{ type: string; name: string }>;
-  if (!Array.isArray(data)) return 'Error: not a directory';
+  if (!Array.isArray(data)) throw new Error(`GitHub did not return a directory listing for ${path} in ${repo}.`);
   return data.map(f => `${f.type === 'dir' ? '📁' : '📄'} ${f.name}`).join('\n');
 }
 
@@ -135,7 +135,7 @@ export async function search_code({
   const res = await ghFetch(
     `/search/code?q=${encodeURIComponent(query + ` repo:${repo}`)}&per_page=10`
   );
-  if (!res.ok) return `Error: ${res.status}`;
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} while searching code in ${repo}.`);
   const data = await res.json() as { items?: Array<{ path: string }> };
   if (!data.items?.length) return 'No results found.';
   return data.items.map(i => i.path).join('\n');
@@ -395,7 +395,7 @@ export const write_file_governed = write_file;
 // ── get_build_status ──────────────────────────────────────────────────────────
 export async function get_build_status(): Promise<string> {
   const res = await ghFetch(`/repos/${FRONTEND_REPO}/actions/runs?per_page=3`);
-  if (!res.ok) return `Error: ${res.status}`;
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} while reading build status.`);
   const data = await res.json() as {
     workflow_runs?: Array<{
       status: string; conclusion: string | null;
@@ -432,7 +432,7 @@ export async function get_workflow_run({
 }: { workflow?: string; run_id?: number; repo?: string }): Promise<string> {
   if (run_id) {
     const res = await ghFetch(`/repos/${repo}/actions/runs/${run_id}/jobs`);
-    if (!res.ok) return `Error: ${res.status} — could not fetch jobs for run ${run_id}`;
+    if (!res.ok) throw new Error(`GitHub returned ${res.status} while fetching jobs for run ${run_id}.`);
     const data = await res.json() as {
       jobs?: Array<{
         id: number; name: string; status: string; conclusion: string | null;
@@ -450,9 +450,9 @@ export async function get_workflow_run({
     }).join('\n\n');
   }
 
-  if (!workflow) return 'Error: provide either workflow (filename, e.g. "lexbench-recovery.yml") or run_id.';
+  if (!workflow) throw new Error('Provide either a workflow filename or a run_id.');
   const res = await ghFetch(`/repos/${repo}/actions/workflows/${workflow}/runs?per_page=5`);
-  if (!res.ok) return `Error: ${res.status} — could not fetch runs for workflow ${workflow}`;
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} while fetching runs for workflow ${workflow}.`);
   const data = await res.json() as {
     workflow_runs?: Array<{
       id: number; status: string; conclusion: string | null;
@@ -484,7 +484,7 @@ export async function get_workflow_log({
   maxChars = 8000,
 }: { job_id: number; repo?: string; maxChars?: number }): Promise<string> {
   const res = await ghFetch(`/repos/${repo}/actions/jobs/${job_id}/logs`);
-  if (!res.ok) return `Error: ${res.status} — could not fetch logs for job ${job_id}. If this is a 403, GITHUB_TOKEN may lack the "actions:read" scope (or, for a classic PAT, the "repo" scope, which includes it).`;
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} while fetching logs for job ${job_id}; verify the token has actions:read access.`);
   const text = await res.text();
   if (text.length <= maxChars) return text;
   return `[...truncated ${text.length - maxChars} earlier characters...]\n\n${text.slice(-maxChars)}`;
@@ -577,7 +577,7 @@ export async function get_workflow_artifact({
   repo = FRONTEND_REPO,
 }: { run_id: number; repo?: string }): Promise<string> {
   const res = await ghFetch(`/repos/${repo}/actions/runs/${run_id}/artifacts?per_page=30`);
-  if (!res.ok) return `Error: ${res.status} — could not list artifacts for run ${run_id}`;
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} while listing artifacts for run ${run_id}.`);
   const data = await res.json() as {
     artifacts?: Array<{
       id: number; name: string; size_in_bytes: number; expired: boolean; created_at: string;
@@ -600,7 +600,7 @@ export async function get_workflow_artifact({
 // silently showing nothing.
 export async function check_github_token_scope(): Promise<string> {
   const res = await ghFetch('/rate_limit');
-  if (!res.ok) return `Error: ${res.status} — GITHUB_TOKEN appears invalid or unset.`;
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} while checking token scope.`);
   const scopes = res.headers.get('x-oauth-scopes');
   const data = await res.json() as { rate?: { limit: number; remaining: number; reset: number } };
   const rate = data.rate;
@@ -700,7 +700,7 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
     return res.rows.map(r =>
       `Session ${String(r.session_id).slice(0, 8)} | C=${Number(r.last_c).toFixed(3)} R=${Number(r.last_r).toFixed(3)} S=${Number(r.last_s).toFixed(3)} M=${Number(r.last_m).toFixed(3)} | updated: ${r.updated_at}`
     ).join('\n');
-  } catch (e) { return `Error: ${String(e)}`; }
+  } catch (e) { throw new Error(`Failed to read canonical governance state: ${String(e)}`); }
 }
 
 // ── run_recovery_canary ──────────────────────────────────────────────────────
@@ -845,7 +845,7 @@ export async function run_recovery_canary({ session_id }: { session_id?: string 
 // ── query_database ────────────────────────────────────────────────────────────
 export async function query_database({ sql }: { sql: string }): Promise<string> {
   if (classifyDatabaseOperation(sql) !== 'read')
-    return 'Error: only single-statement SELECT/CTE queries allowed for safety.';
+    throw new Error('Only single-statement SELECT/CTE queries are allowed for safety.');
   try {
     const db  = await getDB();
     const res = await db.execute(sql);
@@ -856,7 +856,7 @@ export async function query_database({ sql }: { sql: string }): Promise<string> 
       res.columns.map(c => String(r[c] ?? '')).join(' | ')
     ).join('\n');
     return `${cols}\n${sep}\n${rows}`;
-  } catch (e) { return `Error: ${String(e)}`; }
+  } catch (e) { throw new Error(`Database read failed: ${String(e)}`); }
 }
 
 // ── run_governance ────────────────────────────────────────────────────────────
@@ -972,7 +972,7 @@ export async function run_governance({
       })() : null,
       timestamp: new Date().toISOString(),
     });
-  } catch (e) { return `Error: ${String(e)}`; }
+  } catch (e) { throw new Error(`Recent receipt read failed: ${String(e)}`); }
 }
 
 // ── get_recent_receipts ───────────────────────────────────────────────────────
@@ -999,7 +999,7 @@ export async function get_recent_receipts({ limit = 5 }: { limit?: number }): Pr
     return res.rows.map(r =>
       `${String(r.receipt_id).slice(0, 16)} | ${r.health_band} M=${Number(r.m_after).toFixed(3)} (was ${Number(r.m_before).toFixed(3)}) | mode=${r.governor_mode} intervened=${r.intervention} | ${r.created_at}`
     ).join('\n');
-  } catch (e) { return `Error: ${String(e)}`; }
+  } catch (e) { throw new Error(`Vercel log read failed: ${String(e)}`); }
 }
 
 // ── get_vercel_logs ───────────────────────────────────────────────────────────
@@ -1009,7 +1009,7 @@ export async function get_vercel_logs({ limit = 1 }: { limit?: number }): Promis
       `https://api.vercel.com/v2/deployments?projectId=prj_ZAcInydgb249gv8xZf1EXrIWSIc5&limit=${Math.min(limit, 5)}`,
       { headers: { Authorization: `Bearer ${env.VERCEL_TOKEN}` } }
     );
-    if (!res.ok) return `Error: ${res.status}`;
+    if (!res.ok) throw new Error(`Vercel returned ${res.status} while reading logs.`);
     const d = await res.json() as {
       deployments?: Array<{
         id?: string; uid?: string; state?: string; readyState?: string;
@@ -1025,7 +1025,7 @@ export async function get_vercel_logs({ limit = 1 }: { limit?: number }): Promis
       const ref = dep.meta?.githubCommitRef ? ` ref=${dep.meta.githubCommitRef}` : '';
       return `Deployment: ${id} | ${state}${target}${ref}${commit} | ${dep.url}`;
     }).join('\n') || 'No deployments found.';
-  } catch (e) { return `Error: ${String(e)}`; }
+  } catch (e) { throw new Error(`Self-reflection read failed: ${String(e)}`); }
 }
 
 // ── run_self_test ─────────────────────────────────────────────────────────────
@@ -1180,7 +1180,7 @@ export async function self_reflect(): Promise<string> {
       ``,
       result.summary,
     ].join('\n');
-  } catch (e) { return `Error: ${String(e)}`; }
+  } catch (e) { throw new Error(`Origin narrative read failed: ${String(e)}`); }
 }
 
 // ── log_decision / narrate_origin (2026-07-11) ────────────────────────────────
@@ -1321,7 +1321,7 @@ export async function declare_trajectory_plan({
 }
 
 export async function get_trajectory_status({ session_id }: { session_id?: string }): Promise<string> {
-  if (!session_id) return 'Error: session_id is required.';
+  if (!session_id) throw new Error('session_id is required to read trajectory status.');
   const state = await getTrajectoryState(session_id);
   if (!state) return `No active trajectory plan for session ${session_id}. Calls are governed per-call, not plan-gated.`;
 
@@ -1342,7 +1342,7 @@ export async function get_trajectory_status({ session_id }: { session_id?: strin
 }
 
 export async function clear_trajectory_plan({ session_id }: { session_id?: string }): Promise<string> {
-  if (!session_id) return 'Error: session_id is required.';
+  if (!session_id) throw new Error('session_id is required to read trajectory status.');
   await clearTrajectoryState(session_id);
   return `✓ Cleared trajectory plan for session ${session_id}. Further calls in this session are governed per-call again.`;
 }
