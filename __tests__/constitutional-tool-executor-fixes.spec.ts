@@ -63,6 +63,12 @@ describe('simulation trajectory isolation', () => {
     expect(shouldRecordTrajectoryObservation('write_file', {}, true)).toBe(false);
     expect(shouldRecordTrajectoryObservation('write_file', {}, false)).toBe(true);
   });
+
+  it('does not append a second action sample after a recovery pulse already advanced the trajectory', () => {
+    expect(shouldRecordTrajectoryObservation('write_file', {}, false, true)).toBe(false);
+    expect(shouldRecordTrajectoryObservation('http_post', {}, false, true)).toBe(false);
+    expect(shouldRecordTrajectoryObservation('write_file', {}, false, false)).toBe(true);
+  });
 });
 
 describe('displayed health band matches the printed M', () => {
