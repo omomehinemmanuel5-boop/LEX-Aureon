@@ -1,4 +1,5 @@
 import { sigmaWithinBound } from './sigma_decay';
+import { shouldAdvanceRecoveryAfterAction, shouldRecordTrajectoryObservationAfterAction, type PraxisToolRisk } from '../praxis';
 import {
   hashGovernedAction,
   propagateActionTaint,
@@ -208,12 +209,15 @@ export function shouldRecordTrajectoryObservation(
   cacheHit: boolean,
   recoveryAdvanced = false,
 ): boolean {
-  if (cacheHit || recoveryAdvanced) return false;
-  const risk = classifyGovernanceRisk(toolName, args);
-  if (risk === 'read' || risk === 'recovery' || RECOVERY_CONTROL_TOOLS.has(toolName)) return false;
-  if (toolName === 'run_governance' && args.governance_mode === 'simulate') return false;
-  if (APPROVAL_CONTROL_TOOLS.has(toolName)) return false;
-  return true;
+  return shouldRecordTrajectoryObservationAfterAction({
+    toolName,
+    risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    cacheHit,
+    recoveryAdvanced,
+    recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
+    approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
+    simulated: toolName === 'run_governance' && args.governance_mode === 'simulate',
+  });
 }
 
 /**
@@ -222,12 +226,13 @@ export function shouldRecordTrajectoryObservation(
  * pulse, and run_governance owns its pulse inside executeGovern().
  */
 export function shouldAdvanceRecoveryAfterTool(toolName: string, args: Record<string, unknown> = {}): boolean {
-  const risk = classifyGovernanceRisk(toolName, args);
-  return toolName !== 'run_governance'
-    && risk !== 'read'
-    && risk !== 'recovery'
-    && !RECOVERY_CONTROL_TOOLS.has(toolName)
-    && !APPROVAL_CONTROL_TOOLS.has(toolName);
+  return shouldAdvanceRecoveryAfterAction({
+    toolName,
+    risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    cacheHit: false,
+    recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
+    approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
+  });
 }
 
 /** Refusals remain trajectory observations but never earn automatic recovery credit. */
@@ -237,7 +242,14 @@ export function shouldAdvanceRecoveryForResult(
   result: string,
   cacheHit = false,
 ): boolean {
-  return !cacheHit && shouldAdvanceRecoveryAfterTool(toolName, args) && !isRefusal(result);
+  return shouldAdvanceRecoveryAfterAction({
+    toolName,
+    risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    cacheHit,
+    refused: isRefusal(result),
+    recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
+    approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
+  });
 }
 
 /** @deprecated Eligibility only; automatic recovery is invoked after successful handler completion. */
