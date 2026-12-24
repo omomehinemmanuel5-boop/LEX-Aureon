@@ -1669,7 +1669,7 @@ async function executeGovernedToolStructuredInternal(
   let executionPermitFailure: string | null = null;
   let handlerInvoked = false;
   let actionReceiptStarted = false;
-  const appendLifecycleReceipt = async (eventType: 'admitted' | 'started' | 'completed' | 'failed'): Promise<boolean> => {
+  const appendLifecycleReceipt = async (eventType: 'admitted' | 'started' | 'completed' | 'failed' | 'unverified'): Promise<boolean> => {
     if (!parentActionReceiptLineage.complete) return false;
     try {
       await appendActionReceiptEvent({
@@ -1825,8 +1825,14 @@ async function executeGovernedToolStructuredInternal(
   const cachedResultText = typeof cached.value === 'string' ? cached.value
     : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
   const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
-  if (handlerInvoked && actionReceiptStarted && verification.status === 'verified') {
-    await appendLifecycleReceipt('completed');
+  if (handlerInvoked && actionReceiptStarted) {
+    if (verification.status === 'verified') {
+      await appendLifecycleReceipt('completed');
+    } else {
+      // The handler returned, but the external/resource effect was not independently
+      // verified. Record that terminal uncertainty; never promote it to completion.
+      await appendLifecycleReceipt('unverified');
+    }
   }
   if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
