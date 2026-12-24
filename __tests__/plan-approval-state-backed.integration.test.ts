@@ -27,7 +27,7 @@ import {
   verifyPlanPostcondition,
   type PlanWrite,
 } from '../lib/agents/plan_approval';
-import { claimTrajectoryState, getTrajectoryState } from '../lib/agents/trajectory_session_store';
+import { claimTrajectoryState, getTrajectoryState, lockTrajectoryState } from '../lib/agents/trajectory_session_store';
 import { reconcileTrajectoryOutcome } from '../lib/agents/trajectory_governance';
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -338,6 +338,78 @@ describe('bounded plan runtime — durable libSQL integration', () => {
   });
 
 
+  it('blocks timeout reconciliation until the durable unknown reservation has aged 30 seconds', async () => {
+    const ownerId = 'plan-owner-timeout-cooldown';
+    const tenantId = 'plan-tenant-timeout-cooldown';
+    const sessionId = 'plan-session-timeout-cooldown';
+    const write: PlanWrite = {
+      index: 0,
+      path: 'docs/plan-timeout-cooldown.md',
+      op: 'create',
+      expected_before_sha: null,
+      result_sha256: sha256('timeout content'),
+      message_sha256: sha256('[Lex CRS Agent] timeout cooldown'),
+    };
+    const restoreFetch = stubBranchHeadSequence(['e'.repeat(40)]);
+    try {
+      clients.current = clientA;
+    const draft = await createPlanDraft({
+      ownerId, tenantId, sessionId,
+      branch: 'fix/plan-timeout-cooldown',
+      base: 'main', branchHeadSha: 'e'.repeat(40), baseHeadSha: 'f'.repeat(40),
+      writes: [write],
+    });
+    await markPlanAwaitingApproval({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, approvalRequestId: 'approval-timeout-cooldown',
+    });
+    await beginPlanActivation({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, activationRequestId: 'approval-timeout-cooldown',
+    });
+    await activatePlan({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, activationRequestId: 'approval-timeout-cooldown',
+    });
+    const claimed = await claimTrajectoryState(sessionId, 0);
+    const activePlan = await getPlan(draft.planId, ownerId, tenantId, sessionId);
+    await reservePlanStep({
+      plan: activePlan!, trajectoryState: claimed!,
+      ownerId, tenantId, sessionId, toolName: 'write_file',
+      args: {
+        path: write.path, branch: 'fix/plan-timeout-cooldown',
+        repo: 'omomehinemmanuel5-boop/LEX-Aureon',
+        content: 'timeout content', message: 'timeout cooldown', session_id: sessionId,
+      },
+      beforeMeasurement: { C: 0.4, R: 0.3, S: 0.3, M: 0.3 },
+    });
+
+    const lockStartedAt = Date.now();
+    const locked = await lockTrajectoryState(sessionId, 'execution_unknown_after_deadline');
+    expect(locked?.updatedAt).toBeGreaterThanOrEqual(lockStartedAt);
+    await suspendPlan({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      reason: 'execution_unknown_after_deadline',
+    });
+
+    // Simulate a stale trajectory checkpoint. The reservation timestamp must
+    // independently prevent immediate reconciliation after timeout suspension.
+    const current = await getTrajectoryState(sessionId);
+    const stale = { ...current!, updatedAt: Date.now() - 31_000 };
+    await clientA.execute({
+      sql: 'UPDATE trajectory_state SET state_json = ?, updated_at = ? WHERE session_id = ? AND version = ?',
+      args: [JSON.stringify(stale), stale.updatedAt, sessionId, current!.version ?? 0],
+    });
+
+    await expect(reconcilePlan({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      stepIndex: 0, confirmExecutionStopped: true, operatorAuthorized: true,
+    })).rejects.toThrow('Wait at least 30 seconds after the unresolved reservation was recorded before reconciling.');
+    } finally {
+      restoreFetch();
+    }
+  });
+
   it('reconciles an unknown GitHub write only after exact content and commit evidence', async () => {
     const ownerId = 'plan-owner-reconcile';
     const tenantId = 'plan-tenant';
@@ -398,6 +470,10 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     await clientA.execute({
       sql: 'UPDATE trajectory_state SET state_json = ?, version = ?, updated_at = ? WHERE session_id = ? AND version = ?',
       args: [JSON.stringify(lockedState), lockedState.version, lockedState.updatedAt, sessionId, claimed!.version ?? 0],
+    });
+    await clientA.execute({
+      sql: 'UPDATE plan_step_reservations SET completed_at = ? WHERE plan_id = ? AND step_index = 0',
+      args: [lockedState.updatedAt, draft.planId],
     });
 
     const commitSha = 'c'.repeat(40);

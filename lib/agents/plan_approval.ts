@@ -1194,7 +1194,7 @@ export async function reconcilePlan(input: {
     throw new Error('Wait at least 30 seconds after the last trajectory checkpoint before reconciling.');
   }
   const reservationResult = await getClient().execute({
-    sql: "SELECT reservation_id, status, evidence_json, result_sha256 FROM plan_step_reservations WHERE plan_id = ? AND step_index = ? LIMIT 1",
+    sql: "SELECT reservation_id, status, evidence_json, result_sha256, completed_at FROM plan_step_reservations WHERE plan_id = ? AND step_index = ? LIMIT 1",
     args: [plan.planId, input.stepIndex],
   });
   if (!reservationResult.rows.length) {
@@ -1205,6 +1205,12 @@ export async function reconcilePlan(input: {
   }
   const reservation = reservationResult.rows[0] as Record<string, unknown>;
   const reservationStatus = String(reservation.status);
+  if (reservationStatus === 'unknown') {
+    const recordedAt = reservation.completed_at == null ? Number.NaN : Number(reservation.completed_at);
+    if (!Number.isFinite(recordedAt) || Date.now() - recordedAt < 30_000) {
+      throw new Error('Wait at least 30 seconds after the unresolved reservation was recorded before reconciling.');
+    }
+  }
   if (reservationStatus === 'failed') {
     if (plan.status !== 'SUSPENDED' || ![input.stepIndex, input.stepIndex + 1].includes(state.currentStep)
       || (state.locked && state.lockReason !== 'plan_step_failed_after_dispatch')
