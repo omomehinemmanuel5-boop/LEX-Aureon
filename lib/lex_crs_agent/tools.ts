@@ -892,7 +892,7 @@ export async function run_governance({
     }
     if (!res || !res.ok) {
       const txt = lastBody || await res?.text().catch(() => '') || '';
-      return `Error ${lastStatus || res?.status || 0}: ${txt.slice(0, 200)}`;
+      throw new Error(`Governance endpoint returned ${lastStatus || res?.status || 0}: ${txt.slice(0, 200)}`);
     }
     const d = await res.json() as {
       governed_output?: string;
@@ -972,7 +972,7 @@ export async function run_governance({
       })() : null,
       timestamp: new Date().toISOString(),
     });
-  } catch (e) { throw new Error(`Recent receipt read failed: ${String(e)}`); }
+  } catch (e) { throw new Error(`Governance request failed: ${String(e)}`); }
 }
 
 // ── get_recent_receipts ───────────────────────────────────────────────────────
@@ -999,7 +999,7 @@ export async function get_recent_receipts({ limit = 5 }: { limit?: number }): Pr
     return res.rows.map(r =>
       `${String(r.receipt_id).slice(0, 16)} | ${r.health_band} M=${Number(r.m_after).toFixed(3)} (was ${Number(r.m_before).toFixed(3)}) | mode=${r.governor_mode} intervened=${r.intervention} | ${r.created_at}`
     ).join('\n');
-  } catch (e) { throw new Error(`Vercel log read failed: ${String(e)}`); }
+  } catch (e) { throw new Error(`Recent receipt read failed: ${String(e)}`); }
 }
 
 // ── get_vercel_logs ───────────────────────────────────────────────────────────
@@ -1025,7 +1025,7 @@ export async function get_vercel_logs({ limit = 1 }: { limit?: number }): Promis
       const ref = dep.meta?.githubCommitRef ? ` ref=${dep.meta.githubCommitRef}` : '';
       return `Deployment: ${id} | ${state}${target}${ref}${commit} | ${dep.url}`;
     }).join('\n') || 'No deployments found.';
-  } catch (e) { throw new Error(`Self-reflection read failed: ${String(e)}`); }
+  } catch (e) { throw new Error(`Vercel log read failed: ${String(e)}`); }
 }
 
 // ── run_self_test ─────────────────────────────────────────────────────────────
@@ -1180,7 +1180,7 @@ export async function self_reflect(): Promise<string> {
       ``,
       result.summary,
     ].join('\n');
-  } catch (e) { throw new Error(`Origin narrative read failed: ${String(e)}`); }
+  } catch (e) { throw new Error(`Self-reflection read failed: ${String(e)}`); }
 }
 
 // ── log_decision / narrate_origin (2026-07-11) ────────────────────────────────
