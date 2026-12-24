@@ -135,7 +135,8 @@ vi.mock('@/lib/agents/trajectory_executor', async (importOriginal) => {
 import { declare_trajectory_plan, simulate_agent_plan } from '../lib/lex_crs_agent/tools';
 import { getTrajectoryState, clearTrajectoryState, setTrajectoryState } from '../lib/agents/trajectory_session_store';
 import { createTrajectoryState } from '../lib/agents/trajectory_governance';
-import { POST } from '../app/api/mcp/route';
+import { POST, maxDuration } from '../app/api/mcp/route';
+import { MCP_PLAN_STEP_DEADLINE_MS, MCP_TOOL_DEADLINE_MS, mcpExecutionDeadlineMs } from '../lib/agents/mcp_execution_deadline';
 
 describe('simulation risk summary', () => {
   it('reports the highest final mapped risk, including unknown destructive actions', async () => {
@@ -177,6 +178,17 @@ function request(body: Record<string, unknown>) {
 async function call(name: string, args: Record<string, unknown>) {
   return POST(request({ jsonrpc: '2.0', method: 'tools/call', params: { name, arguments: args }, id: name }));
 }
+
+describe('MCP execution deadline coordination', () => {
+  it('keeps plan-step verification inside the route execution budget', () => {
+    expect(maxDuration).toBe(60);
+    expect(MCP_TOOL_DEADLINE_MS).toBe(30_000);
+    expect(MCP_PLAN_STEP_DEADLINE_MS).toBe(50_000);
+    expect(mcpExecutionDeadlineMs(false)).toBe(30_000);
+    expect(mcpExecutionDeadlineMs(true)).toBe(50_000);
+    expect(MCP_PLAN_STEP_DEADLINE_MS).toBeLessThan(maxDuration * 1_000);
+  });
+});
 
 describe('trajectory-aware MCP dispatch', () => {
   const sessionId = 'trajectory-dispatch-test-session';
