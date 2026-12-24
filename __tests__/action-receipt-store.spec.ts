@@ -170,6 +170,19 @@ describe('atomic action receipt event store', () => {
     expect(client.sequences.get(scopeKey)).toBe(1);
   });
 
+  it('allows unverified as a terminal event but never as a completed parent', async () => {
+    await appendActionReceiptEvent(input());
+    await appendActionReceiptEvent(input({ eventId: 'event-2', eventType: 'started' }));
+    await appendActionReceiptEvent(input({ eventId: 'event-3', eventType: 'unverified' }));
+    await expect(appendActionReceiptEvent(input({
+      eventId: 'event-4', actionId: 'action-child', parentActionIds: ['action-a'],
+    }))).rejects.toThrow('action_receipt_parent_not_completed');
+    const lineage = await readActionReceiptLineage(scope);
+    expect(lineage).toMatchObject({
+      valid: true, completedActionIds: [], unverifiedActionIds: ['action-a'], incompleteActionIds: [],
+    });
+  });
+
   it('rejects provenance graph digest changes within one action lifecycle', async () => {
     await appendActionReceiptEvent(input());
     await expect(appendActionReceiptEvent(input({
