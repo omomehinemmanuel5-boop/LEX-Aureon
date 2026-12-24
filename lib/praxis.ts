@@ -265,10 +265,40 @@ export interface PraxisActionSamplingInput {
   risk: PraxisToolRisk;
   cacheHit: boolean;
   refused?: boolean;
-  recoveryAdvanced?: boolean;
+  recoveryAdvanced?: boolean;\n  repositoryOnly?: boolean;
   recoveryControl?: boolean;
   approvalControl?: boolean;
   simulated?: boolean;
+}
+
+/**
+ * Repository-only actions are not events in the live runtime trajectory.
+ * Exempt only the exact GitHub tool operations whose implementation validates
+ * a reviewable fix/* or govern/* branch (or a read-only patch preview). A
+ * default-branch write is deliberately NOT exempt because it can deploy.
+ */
+export function isReviewableRepositoryAction(
+  toolName: string,
+  args: Record<string, unknown>,
+): boolean {
+  const validBranch = (value: unknown): value is string =>
+    typeof value === 'string'
+    && value.length > 0
+    && value.length <= 100
+    && (value.startsWith('fix/') || value.startsWith('govern/'))
+    && !value.includes('..')
+    && !value.includes(' ')
+    && !/[\\u0000-\\u001f\\u007f]/.test(value)
+    && !value.endsWith('/')
+    && !value.includes('//');
+
+  if (toolName === 'patch_file' && args.dry_run === true) return true;
+  if (toolName === 'write_file' || toolName === 'patch_file') {
+    return validBranch(args.branch);
+  }
+  if (toolName === 'create_branch') return validBranch(args.branch);
+  if (toolName === 'open_pr') return validBranch(args.head);
+  return false;
 }
 
 /**
@@ -278,7 +308,7 @@ export interface PraxisActionSamplingInput {
  */
 export function shouldAdvanceRecoveryAfterAction(input: PraxisActionSamplingInput): boolean {
   return !input.cacheHit
-    && input.refused !== true
+    && input.repositoryOnly !== true\n    && input.refused !== true
     && input.toolName !== 'run_governance'
     && input.risk !== 'read'
     && input.risk !== 'recovery'
@@ -292,7 +322,7 @@ export function shouldAdvanceRecoveryAfterAction(input: PraxisActionSamplingInpu
  * read/recovery probes and approval controls never write trajectory evidence.
  */
 export function shouldRecordTrajectoryObservationAfterAction(input: PraxisActionSamplingInput): boolean {
-  if (input.cacheHit || input.recoveryAdvanced) return false;
+  if (input.cacheHit || input.recoveryAdvanced || input.repositoryOnly) return false;
   if (input.risk === 'read' || input.risk === 'recovery'
     || input.recoveryControl === true || input.approvalControl === true) return false;
   if (input.toolName === 'run_governance' && input.simulated === true) return false;
