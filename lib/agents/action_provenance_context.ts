@@ -47,7 +47,12 @@ export function deriveParentActionReceiptIds(
     if (node.actionHash) {
       // Pre-dispatch denials have no external effect and are not receipt parents.
       // Once dispatched, only a durably completed action can parent a child receipt.
-      if (node.receiptStatus === 'not_dispatched') return;
+      if (node.receiptStatus === 'not_dispatched') {
+        // Exclude the denied attempt itself, but preserve any completed ancestors
+        // that influenced the plan which produced that attempt.
+        for (const parent of node.parents) visit(parent);
+        return;
+      }
       if (node.receiptActionId && (node.receiptStatus === 'completed' || node.receiptStatus === undefined)) {
         actionIds.add(node.receiptActionId);
       } else {
