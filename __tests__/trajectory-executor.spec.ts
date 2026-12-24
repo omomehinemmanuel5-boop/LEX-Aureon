@@ -257,13 +257,18 @@ describe('trajectory executor integration', () => {
       resultSha256: 'b'.repeat(64),
       expectedBeforeSha: null,
     } as PlanExecutionContext;
+    const postActionVerifier = vi.fn(async () => ({
+      status: 'unknown' as const,
+      summary: 'The resource postcondition is not yet verified.',
+    }));
     const result = await executeGovernedTrajectoryAction(
       state, plan.actions[0], args,
       vi.fn(async () => 'unused'), 'trajectory-write-test', undefined, undefined,
-      'owner', undefined, 'internal', 'owner', 'tenant', context,
+      'owner', undefined, 'internal', 'owner', 'tenant', context, postActionVerifier,
     );
 
     expect(executeGovernedToolStructuredMock).toHaveBeenCalledOnce();
+    expect(executeGovernedToolStructuredMock.mock.calls[0]?.[12]).toBe(postActionVerifier);
     expect(result.governance.approved).toBe(true);
     expect(result.state.currentStep).toBe(0);
     expect(result.state.completed).toEqual([]);
