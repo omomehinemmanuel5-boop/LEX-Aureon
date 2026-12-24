@@ -63,9 +63,11 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
       },
     } as Client;
 
+    // Drop the tables rather than deleting event rows: the production schema
+    // enforces append-only history with database triggers.
+    await clientA.execute('DROP TABLE IF EXISTS action_receipt_events');
+    await clientA.execute('DROP TABLE IF EXISTS action_receipt_sequences');
     await initializeActionReceiptSchema(clientA);
-    await clientA.execute('DELETE FROM action_receipt_events');
-    await clientA.execute('DELETE FROM action_receipt_sequences');
   });
 
   afterEach(async () => {
@@ -145,6 +147,24 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
     await expect(appendActionReceiptEvent(eventInput(
       'post-migration-unverified', 'post-migration-action', 'unverified',
     ))).resolves.toMatchObject({ actionId: 'post-migration-action' });
+  });
+
+  it('rejects updates and deletes at the database boundary', async () => {
+    await appendActionReceiptEvent(eventInput('immutable-event', 'immutable-action'));
+    await expect(clientA.execute({
+      sql: "UPDATE action_receipt_events SET event_type = 'failed' WHERE event_id = ?",
+      args: ['immutable-event'],
+    })).rejects.toThrow('action_receipt_events_are_append_only');
+    await expect(clientA.execute({
+      sql: 'DELETE FROM action_receipt_events WHERE event_id = ?',
+      args: ['immutable-event'],
+    })).rejects.toThrow('action_receipt_events_are_append_only');
+
+    const persisted = await clientA.execute(
+      'SELECT event_type FROM action_receipt_events WHERE event_id = ?',
+      ['immutable-event'],
+    );
+    expect(String(persisted.rows[0]?.event_type)).toBe('admitted');
   });
 
   it('allocates unique monotonic sequences across two independent concurrent libSQL clients', async () => {
