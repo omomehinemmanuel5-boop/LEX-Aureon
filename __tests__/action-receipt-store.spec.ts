@@ -21,6 +21,21 @@ function makeClient() {
   return {
     events,
     sequences,
+    async execute({ sql, args }: { sql: string; args: unknown[] }) {
+      if (sql.includes('WHERE owner_id = ? AND tenant_id = ? AND session_id = ?')) {
+        return {
+          rows: events.filter(row => row.owner_id === args[0]
+            && row.tenant_id === args[1] && row.session_id === args[2]).map(row => ({
+            event_id: row.event_id, owner_id: row.owner_id, tenant_id: row.tenant_id,
+            session_id: row.session_id, action_id: row.action_id,
+            event_sequence: row.event_sequence, event_type: row.event_type,
+            action_hash: row.action_hash, parent_action_ids: row.parent_action_ids,
+            provenance_graph_hash: row.provenance_graph_hash,
+          })),
+        };
+      }
+      throw new Error(`unhandled_read_sql:${sql}`);
+    },
     async transaction() {
       const stagedEvents = [...events];
       const stagedSequences = new Map(sequences);
