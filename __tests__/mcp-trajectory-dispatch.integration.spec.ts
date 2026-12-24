@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 process.env.MCP_OPERATOR_SECRET = 'trajectory-test-operator';
 
@@ -195,6 +197,12 @@ describe('MCP execution deadline coordination', () => {
     expect(hasSafePlanExecutionWindow(4_999)).toBe(false);
     expect(hasSafePlanExecutionWindow(5_000)).toBe(true);
     expect(MCP_PLAN_STEP_DEADLINE_MS + MCP_PLAN_FINALIZATION_RESERVE_MS).toBe(maxDuration * 1_000);
+    const routeSource = readFileSync(resolve(process.cwd(), 'app/api/mcp/route.ts'), 'utf8');
+    expect(routeSource).toContain('const requestStartedAt = Date.now();');
+    expect(routeSource).toContain('handlePost(req, requestStartedAt)');
+    expect(routeSource).toContain('mcpExecutionDeadlineMs(true, Date.now() - requestStartedAt)');
+    expect(routeSource).toContain("outcome: 'blocked'");
+    expect(routeSource).toContain('execution_status: \'not_dispatched\'');
   });
 });
 
