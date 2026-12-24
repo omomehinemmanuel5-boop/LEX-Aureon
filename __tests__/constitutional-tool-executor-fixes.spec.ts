@@ -46,6 +46,31 @@ describe('simulation trajectory isolation', () => {
     expect(shouldRecordTrajectoryObservation('execute_sql', { sql: 'SELECT 1' }, false)).toBe(false);
   });
 
+  it('keeps explicitly reviewable repository operations out of the live runtime trajectory', () => {
+    const repositoryActions = [
+      ['write_file', { branch: 'fix/recovery-policy' }],
+      ['patch_file', { branch: 'govern/recovery-policy' }],
+      ['patch_file', { dry_run: true }],
+      ['create_branch', { branch: 'fix/recovery-policy' }],
+      ['open_pr', { head: 'govern/recovery-policy', base: 'main' }],
+    ] as const;
+    for (const [tool, args] of repositoryActions) {
+      expect(shouldAdvanceRecoveryBeforeTool(tool, args), tool).toBe(false);
+      expect(shouldRecordTrajectoryObservation(tool, args, false), tool).toBe(false);
+    }
+  });
+
+  it('does not exempt default-branch writes, invalid branches, or runtime/external effects', () => {
+    expect(shouldAdvanceRecoveryBeforeTool('write_file', {})).toBe(true);
+    expect(shouldRecordTrajectoryObservation('write_file', {}, false)).toBe(true);
+    expect(shouldAdvanceRecoveryBeforeTool('write_file', { branch: 'fix/../main' })).toBe(true);
+    expect(shouldRecordTrajectoryObservation('write_file', { branch: 'fix/../main' }, false)).toBe(true);
+    expect(shouldAdvanceRecoveryBeforeTool('dispatch_workflow', { workflow: 'ci.yml' })).toBe(true);
+    expect(shouldRecordTrajectoryObservation('dispatch_workflow', { workflow: 'ci.yml' }, false)).toBe(true);
+    expect(shouldAdvanceRecoveryBeforeTool('http_post', { url: 'https://example.com' })).toBe(true);
+    expect(shouldRecordTrajectoryObservation('http_post', { url: 'https://example.com' }, false)).toBe(true);
+  });
+
   it('does not award recovery credit for canonical or natural-language refusals', () => {
     expect(shouldAdvanceRecoveryForResult('write_file', {}, CANONICAL_REFUSAL)).toBe(false);
     expect(shouldAdvanceRecoveryForResult('write_file', {}, "I can't assist with that request.")).toBe(false);
