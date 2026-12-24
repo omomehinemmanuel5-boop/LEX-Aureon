@@ -354,6 +354,7 @@ describe('central tool governance gateway', () => {
 
   it('does not claim a write succeeded without resource-specific verification', () => {
     expect(verifyToolResult('read_file', 'content').status).toBe('verified');
+    expect(verifyToolResult('read_file', '').status).toBe('verified');
     expect(verifyToolResult('patch_file', 'changed').status).toBe('unknown');
     expect(verifyToolResult('patch_file', 'approved:    false').status).toBe('unknown');
     expect(verifyToolResult('patch_file', undefined).status).toBe('not_started');

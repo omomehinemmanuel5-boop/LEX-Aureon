@@ -9,7 +9,8 @@ import {
   type ActionProvenanceNode,
   type ActionCRSOutcome,
 } from './action_provenance_crs';
-import { currentActionProvenance, recordExecutorActionProvenance } from './action_provenance_context';
+import { currentActionProvenance, deriveParentActionReceiptIds, recordExecutorActionProvenance } from './action_provenance_context';
+import { appendActionReceiptEvent } from './action_receipt_store';
 import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type DelegationRecord, type EffectEnvelope, type FieldProvenance, type PrincipalMandate } from './principal_mandate';
 /**
  * Constitutional tool executor.
@@ -802,6 +803,8 @@ async function executeGovernedToolStructuredInternal(
   const actionHash = hashGovernedAction(toolName, args);
   const lineage = currentActionProvenance();
   const planParent = lineage?.currentPlanId ?? lineage?.taskRootId;
+  const parentActionReceiptLineage = deriveParentActionReceiptIds(lineage, planParent);
+  const durableActionId = crypto.randomUUID();
   const actionRoot: ActionProvenanceNode = {
     // Stable semantic identity: runtime UUIDs belong in receipt IDs, not the
     // provenance fingerprint. The plan/task parent separates repeated actions.
@@ -811,6 +814,7 @@ async function executeGovernedToolStructuredInternal(
     parents: planParent ? [planParent] : [],
     hasToolTaint: false,
     actionHash,
+    receiptStatus: 'not_dispatched',
   };
   recordExecutorActionProvenance(actionRoot);
   const actionProvenance: ActionProvenanceNode[] = lineage
@@ -1695,6 +1699,30 @@ async function executeGovernedToolStructuredInternal(
   }
 
   let executionPermitFailure: string | null = null;
+  let handlerInvoked = false;
+  let actionReceiptStarted = false;
+  const appendLifecycleReceipt = async (eventType: 'admitted' | 'started' | 'completed' | 'failed' | 'unverified'): Promise<boolean> => {
+    if (!parentActionReceiptLineage.complete) return false;
+    try {
+      await appendActionReceiptEvent({
+        eventId: crypto.randomUUID(),
+        ownerId,
+        tenantId: tenantId ?? '',
+        actorId,
+        sessionId,
+        actionId: durableActionId,
+        eventType,
+        actionHash,
+        parentActionIds: parentActionReceiptLineage.actionIds,
+        provenanceGraphHash,
+        decisionReceiptId: decision.receipt_id ?? null,
+      });
+      return true;
+    } catch {
+      // Receipt persistence is evidence-only and never grants execution authority.
+      return false;
+    }
+  };
   const executionPermitAudit: { current: { permitId: string; decisionId: string; effectHash: string; mandateSource: string } | null } = { current: null };
   const invokeHandler = async () => {
     if (executionPermitContext) {
@@ -1746,7 +1774,24 @@ async function executeGovernedToolStructuredInternal(
         throw new Error('LEX_EXECUTION_PERMIT_DENIED');
       }
     }
-    return toolFn(handlerArgs, signal);
+    const admitted = await appendLifecycleReceipt('admitted');
+    if (admitted) actionReceiptStarted = await appendLifecycleReceipt('started');
+    handlerInvoked = true;
+    if (actionReceiptStarted) {
+      actionRoot.receiptActionId = durableActionId;
+      actionRoot.receiptStatus = 'started';
+    } else {
+      // A dispatched action without a durable start event cannot be represented
+      // as a completed parent in subsequent authenticated lineage.
+      actionRoot.receiptStatus = 'incomplete';
+    }
+    try {
+      return await toolFn(handlerArgs, signal);
+    } catch (error) {
+      if (actionReceiptStarted) await appendLifecycleReceipt('failed');
+      actionRoot.receiptStatus = 'incomplete';
+      throw error;
+    }
   };
   const invoke = () => planAuthorization?.kind === 'plan_step'
     ? withPlanExecutionContext(planAuthorization, invokeHandler)
@@ -1821,6 +1866,17 @@ async function executeGovernedToolStructuredInternal(
   const cachedResultText = typeof cached.value === 'string' ? cached.value
     : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
   const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
+  if (handlerInvoked && actionReceiptStarted) {
+    if (verification.status === 'verified') {
+      const completedReceiptPersisted = await appendLifecycleReceipt('completed');
+      actionRoot.receiptStatus = completedReceiptPersisted ? 'completed' : 'incomplete';
+    } else {
+      // The handler returned, but the external/resource effect was not independently
+      // verified. Record that terminal uncertainty; never promote it to completion.
+      await appendLifecycleReceipt('unverified');
+      actionRoot.receiptStatus = 'incomplete';
+    }
+  }
   let recoveryAdvanced = false;
   if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {

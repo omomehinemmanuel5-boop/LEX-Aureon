@@ -8,7 +8,11 @@ import { decideApprovalRequestForOwner } from '../lib/approval_owner_decision';
 describe('atomic authenticated owner approval decision', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    execute.mockResolvedValue({ rows: [], rowsAffected: 1 });
+    execute.mockImplementation(async (query: string | { sql?: string }) => {
+      const sql = typeof query === 'string' ? query : query.sql ?? '';
+      if (sql.startsWith('PRAGMA table_info(approval_requests)')) return { rows: [{ name: 'owner_id' }, { name: 'tenant_id' }] };
+      return { rows: [], rowsAffected: 1 };
+    });
   });
 
   it('binds the conditional update to request, owner, tenant, pending status and expiry', async () => {
@@ -37,9 +41,11 @@ describe('atomic authenticated owner approval decision', () => {
     expect(await decideApprovalRequestForOwner({
       requestId: 'bad', ownerId: 'owner-a', tenantId: 'tenant-a', decision: 'approved',
     })).toBe(false);
-    execute.mockImplementation(async (query: { sql?: string } | string) => ({
-      rows: [], rowsAffected: typeof query !== 'string' && query.sql?.startsWith('UPDATE approval_requests') ? 0 : 1,
-    }));
+    execute.mockImplementation(async (query: { sql?: string } | string) => {
+      const sql = typeof query === 'string' ? query : query.sql ?? '';
+      if (sql.startsWith('PRAGMA table_info(approval_requests)')) return { rows: [{ name: 'owner_id' }, { name: 'tenant_id' }] };
+      return { rows: [], rowsAffected: sql.startsWith('UPDATE approval_requests') ? 0 : 1 };
+    });
     expect(await decideApprovalRequestForOwner({
       requestId: 'a'.repeat(22), ownerId: 'owner-a', tenantId: 'tenant-a', decision: 'denied',
     })).toBe(false);

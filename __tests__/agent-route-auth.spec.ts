@@ -95,8 +95,22 @@ describe('POST /api/agent authentication', () => {
     expect(h.runAgentLoop).toHaveBeenCalledTimes(1);
     const context = h.runAgentLoop.mock.calls[0][3];
     expect(context.actorId).toBe('api_key:key_own');
+    expect(context.tenantId).toBe('tenant_own');
     expect(context.sessionId.startsWith('key_own:')).toBe(true);
     expect(JSON.stringify(context)).not.toContain('key_victim');
+  });
+
+  it('falls back to the authenticated owner as tenant scope when the key has no tenant id', async () => {
+    h.validateApiKey.mockResolvedValue({
+      valid: true,
+      key: { id: 'key_personal', plan: 'free', tenant_id: null },
+    });
+    const res = await POST(req({ task: 'x' }, { 'x-lex-api-key': 'personal' }));
+    expect(res.status).toBe(200);
+    expect(h.runAgentLoop).toHaveBeenCalledTimes(1);
+    const context = h.runAgentLoop.mock.calls[0][3];
+    expect(context.ownerId).toBe('key_personal');
+    expect(context.tenantId).toBe('key_personal');
   });
 
   it('returns 429 with Retry-After when the per-key rate limit is reached, without running the agent', async () => {
