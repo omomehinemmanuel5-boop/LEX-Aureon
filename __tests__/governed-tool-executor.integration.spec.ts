@@ -217,6 +217,40 @@ describe('governed tool execution integration boundary', () => {
     expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'unverified']);
   });
 
+  it('records an explicit post-action verifier rejection as failed', async () => {
+    const sessionId = 'action-receipt-failed-verifier-session';
+    const args = { path: 'rejected-output.txt', content: 'write payload' };
+    addPassingCanary(sessionId, { C: 1, R: 1, S: 1, nStable: 3, sigmaViol: 0, updatedAt: DEFAULT_UPDATED_AT });
+    const token = createGovernanceApprovalToken({
+      actorId: 'internal-agent', sessionId, toolName: 'write_file', args,
+    });
+    const verifier = vi.fn(async () => ({
+      status: 'failed' as const,
+      summary: 'The provider explicitly rejected the resource mutation.',
+    }));
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      { ...args, approval_token: token },
+      writeFile,
+      sessionId,
+      undefined,
+      'internal-agent',
+      undefined,
+      'internal',
+      'owner-a',
+      'tenant-a',
+      undefined,
+      false,
+      verifier,
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.verification?.status).toBe('failed');
+    expect(writeFile).toHaveBeenCalledOnce();
+    expect(verifier).toHaveBeenCalledOnce();
+    expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'failed']);
+  });
+
   it('persists CRS taint escalation evidence and blocks a consequential handler without exact approval', async () => {
     const sessionId = 'crs-taint-write-session';
     addPassingCanary(sessionId, { C: 1, R: 1, S: 1, nStable: 3, sigmaViol: 0, updatedAt: DEFAULT_UPDATED_AT });
