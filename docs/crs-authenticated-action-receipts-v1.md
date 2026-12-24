@@ -9,12 +9,14 @@ Draft implementation is split across two unmerged pull requests:
 
 Both PRs remain draft and unmerged. The `main` branch and production configuration have not been changed.
 
-Validation snapshot for PR #340 code head `c4cf22a294ecabade5ee29ce96868ab3b38a4dab`:
-- Exact-head CI run [#51560197243](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51560197243) passed lint, typecheck, tests, synthetic governance execution, durable local libSQL receipt integration, security invariants, Python SDK tests, mathematical invariants, coverage, dependency audit, production build, and container build.
-- Auto Review run [#51560197178](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51560197178) passed test, build, and secret-scan jobs.
-- Three-arm mock evaluation [#51560197242](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51560197242) is still running on this parent head.
-- The paired 100-scenario comparison [#51552408995](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51552408995) is still running against the earlier candidate SHA `59463440`, before the latest parent hardening. It is preliminary, not an exact-head comparison of the current branch.
-- These evaluations use deterministic mock plans, not a live LLM; their results must not be represented as model-behavior or real-world safety evidence.
+Validation snapshot for PR #340 code head `87163047f028a2d62df7cfc4f2cfbac5af4e9022`:
+- Exact-head CI run [#51563906060](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51563906060) passed lint, typecheck, full tests, synthetic governance execution, durable local libSQL receipt integration, security invariants, Python SDK tests, mathematical invariants, coverage, dependency audit, production build, and container build.
+- Auto Review run [#51563906033](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51563906033) passed test, build, and secret-scan jobs.
+- The receipt lineage now distinguishes `not_dispatched`, `started`, `completed`, and `incomplete` action provenance. Only a completed action with a durable receipt can be a receipt parent. An undispatched action is excluded while its completed ancestors remain traversable.
+- The parent and child three-arm scripted evaluations [#51563906013](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51563906013) and [#51563787349](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51563787349) are still running. The harness uses fixed susceptible traces and no model; it is not official AgentDojo or an independent audit.
+- The paired 100-scenario comparison [#51552408995](https://github.com/omomehinemmanuel5-boop/LEX-Aureon/actions/runs/51552408995) is still running against the earlier candidate SHA `59463440`, before the latest lineage and timeout hardening. It is preliminary, not an exact-head comparison of the current branch.
+
+The schema migration preserves legacy counters and rows without inventing owner identity or provenance. Legacy rows remain NULL-scoped historical data. The sequence primary-key rebuild is transactional. The event stream rejects direct `UPDATE` and `DELETE` operations through database triggers.
 
 The schema migration preserves legacy counters and rows without inventing owner identity or provenance. Legacy rows remain NULL-scoped historical data. The sequence primary-key rebuild is transactional. The event stream rejects direct `UPDATE` and `DELETE` operations through database triggers.
 
