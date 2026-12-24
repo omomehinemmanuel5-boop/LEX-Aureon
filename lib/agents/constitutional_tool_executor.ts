@@ -37,6 +37,7 @@ import { approvalArgsHash, consumeApprovalRequest, getApprovalRequestStatus, rel
 import { consumeScopedGrant } from '../scoped_grants';
 import { findPrincipalDelegation } from './principal_delegation_store';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
+import { UnknownExternalSideEffectError } from './external_side_effect';
 import { isRefusal } from '../refusals';
 import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
 import type { ToolCallDecision } from './types';
@@ -1749,7 +1750,11 @@ async function executeGovernedToolStructuredInternal(
     try {
       return await toolFn(handlerArgs, signal);
     } catch (error) {
-      if (actionReceiptStarted) await appendLifecycleReceipt('failed');
+      if (actionReceiptStarted) {
+        await appendLifecycleReceipt(
+          error instanceof UnknownExternalSideEffectError ? 'unverified' : 'failed',
+        );
+      }
       throw error;
     }
   };
