@@ -89,11 +89,13 @@ export async function initializeActionReceiptSchema(
   // serializes the check-and-rebuild so only one instance performs the swap.
   const sequenceTx = await beginMigrationTransaction(client);
   try {
-    const sequenceInfo = await sequenceTx.execute('PRAGMA table_info(action_receipt_sequences)');
+    const sequenceInfo = await sequenceTx.execute(
+      "SELECT name, pk FROM pragma_table_info('action_receipt_sequences')",
+    );
     const sequencePk = sequenceInfo.rows
-      .filter(row => Number(row.pk ?? row[5] ?? 0) > 0)
-      .sort((a, b) => Number(a.pk ?? a[5] ?? 0) - Number(b.pk ?? b[5] ?? 0))
-      .map(row => String(row.name ?? row[1] ?? ''));
+      .filter(row => Number(row.pk) > 0)
+      .sort((a, b) => Number(a.pk) - Number(b.pk))
+      .map(row => String(row.name ?? ''));
     if (sequencePk.join(',') !== 'owner_id,tenant_id,session_id') {
       await sequenceTx.execute('DROP TABLE IF EXISTS action_receipt_sequences_migrating');
       await sequenceTx.execute(`CREATE TABLE action_receipt_sequences_migrating (
