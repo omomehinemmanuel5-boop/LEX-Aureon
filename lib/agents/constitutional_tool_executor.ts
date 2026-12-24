@@ -206,8 +206,9 @@ export function shouldRecordTrajectoryObservation(
   toolName: string,
   args: Record<string, unknown>,
   cacheHit: boolean,
+  recoveryAdvanced = false,
 ): boolean {
-  if (cacheHit) return false;
+  if (cacheHit || recoveryAdvanced) return false;
   if (isNonMutatingGovernanceTool(toolName, args) || RECOVERY_CONTROL_TOOLS.has(toolName)) return false;
   if (toolName === 'run_governance' && args.governance_mode === 'simulate') return false;
   if (APPROVAL_CONTROL_TOOLS.has(toolName)) return false;
@@ -1789,17 +1790,20 @@ async function executeGovernedToolStructuredInternal(
   const cachedResultText = typeof cached.value === 'string' ? cached.value
     : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
   const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
+  let recoveryAdvanced = false;
   if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
       // The handler has completed. A failed preflight, pending approval,
       // cancellation, or denied dispatch cannot reach this state-moving point.
-      await advanceRecoveryPlane(sessionId);
+      // A committed recovery pulse is itself the trajectory mutation for this
+      // request; do not immediately append a second action-CRS sample.
+      recoveryAdvanced = (await advanceRecoveryPlane(sessionId)).advanced;
     } catch {
       // Recovery is best-effort and never changes the completed tool result.
     }
   }
-  if (shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit)) {
+  if (shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit, recoveryAdvanced)) {
     try {
       const previous = await getZTraj(sessionId);
       const observationRecorded = await recordZTrajObservation(
