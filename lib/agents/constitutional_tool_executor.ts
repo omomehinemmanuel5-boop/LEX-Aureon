@@ -40,11 +40,12 @@ import { withConsumedApproval, withPlanExecutionContext } from './approval_execu
 import { isRefusal } from '../refusals';
 import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
 import type { ToolCallDecision } from './types';
-import { EXECUTOR_READ_TOOLS } from './tool_policy';
+import { EXECUTOR_READ_TOOLS, NON_MUTATING_GOVERNANCE_TOOLS } from './tool_policy';
 import {
   consumeGovernanceApprovalToken,
   releaseConsumedGovernanceApprovalToken,
   evaluateToolGovernance,
+  classifyDatabaseOperation,
   hashGovernanceArguments,
   redactGovernanceText,
   redactGovernanceValue,
@@ -58,15 +59,10 @@ import {
 } from './tool_governance_gateway';
 
 export function isNonMutatingGovernanceTool(toolName: string, args: Record<string, unknown> = {}): boolean {
-  // Keep this compatibility helper aligned with the reference monitor. Unknown
-  // tools fail closed, and argument-sensitive SQL uses the same classifier as
-  // the dispatch policy rather than a second hand-maintained allowlist.
-  try {
-    resolveToolCapability(toolName, args);
-    return classifyGovernanceRisk(toolName, args) === 'read';
-  } catch {
-    return false;
+  if (toolName === 'query_database' || toolName === 'execute_sql') {
+    return classifyDatabaseOperation(String(args.sql ?? args.query ?? '')) === 'read';
   }
+  return NON_MUTATING_GOVERNANCE_TOOLS.has(toolName);
 }
 
 // This explicit control-plane action mutates only the recovery trajectory.
