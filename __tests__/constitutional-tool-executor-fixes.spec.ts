@@ -113,9 +113,9 @@ describe('simulation trajectory isolation', () => {
     expect(shouldRecordTrajectoryObservation('simulate_agent_plan', { actions: [] }, false)).toBe(false);
   });
 
-  it('still records a trajectory observation for live run_governance', () => {
-    expect(shouldRecordTrajectoryObservation('run_governance', { governance_mode: 'live' }, false)).toBe(true);
-    expect(shouldRecordTrajectoryObservation('run_governance', {}, false)).toBe(true);
+  it('does not append a second trajectory observation for live run_governance', () => {
+    expect(shouldRecordTrajectoryObservation('run_governance', { governance_mode: 'execute' }, false)).toBe(false);
+    expect(shouldRecordTrajectoryObservation('run_governance', {}, false)).toBe(false);
   });
 
   it('keeps non-mutating tools and cache hits out of the trajectory', () => {
