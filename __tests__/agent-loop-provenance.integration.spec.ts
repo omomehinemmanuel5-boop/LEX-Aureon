@@ -35,7 +35,7 @@ beforeEach(() => {
 });
 
 import { getAgentExecutionBudget, runAgentLoop } from '@/lib/lex_crs_agent/loop';
-import { currentActionProvenance, recordExecutorActionProvenance } from '@/lib/agents/action_provenance_context';
+import { currentActionProvenance, deriveParentActionReceiptIds, recordExecutorActionProvenance } from '@/lib/agents/action_provenance_context';
 import { hashGovernedAction, propagateActionTaint } from '@/lib/agents/action_provenance_crs';
 
 describe('agent-loop executor provenance handoff', () => {
@@ -68,6 +68,51 @@ describe('agent-loop executor provenance handoff', () => {
     expect(capture.seen?.graph.some(node => node.origin === 'user_channel' && node.sourceId === 'agent-task:run-lineage')).toBe(true);
     expect(capture.seen?.graph.some(node => node.origin === 'model_plan' && node.sourceId.startsWith('agent-plan:run-lineage'))).toBe(true);
     expect(capture.seen?.currentPlanId).toMatch(/^agent-plan:run-lineage/);
+  });
+
+  it('keeps sibling calls from one model batch causally independent, then joins their outputs for the next turn', async () => {
+    const observedParents: string[][] = [];
+    let callNumber = 0;
+    h.execute.mockImplementation(async (toolName: string, args: Record<string, unknown>) => {
+      const context = currentActionProvenance();
+      if (!context?.currentPlanId) throw new Error('missing model-plan provenance');
+      observedParents.push(deriveParentActionReceiptIds(context, context.currentPlanId).actionIds);
+      callNumber += 1;
+      recordExecutorActionProvenance({
+        sourceId: `action:batch-${callNumber}`,
+        origin: 'tool_action',
+        trust: 'trusted_internal',
+        parents: [context.currentPlanId],
+        hasToolTaint: false,
+        actionHash: hashGovernedAction(toolName, args),
+        receiptActionId: `receipt-${callNumber}`,
+        receiptStatus: 'completed',
+      });
+      return { result: `batch-output-${callNumber}`, approved: true, decision: 'ALLOW', receiptId: `receipt-${callNumber}` };
+    });
+    const call = (id: string, query: string) => ({
+      id, function: { name: 'echo', arguments: JSON.stringify({ query }) },
+    });
+    h.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [call('batch-1', 'first sibling'), call('batch-2', 'second sibling')],
+      })
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [call('batch-3', 'next-turn action')],
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'done', tool_calls: [] });
+
+    await runAgentLoop('user task', undefined, undefined, {
+      sessionId: 'owner:batch-session', actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-batch-lineage',
+      executionProfile: 'interactive',
+    });
+
+    expect(observedParents).toHaveLength(3);
+    expect(observedParents[0]).toEqual([]);
+    expect(observedParents[1]).toEqual([]);
+    expect(observedParents[2]).toEqual(['receipt-1', 'receipt-2']);
   });
 
   it('re-evaluates autonomous tool choices after each governed result instead of executing stale batched proposals', async () => {
