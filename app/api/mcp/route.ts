@@ -1,5 +1,5 @@
 import { sigmaWithinBound } from '@/lib/agents/sigma_decay';
-import { mcpExecutionDeadlineMs } from '@/lib/agents/mcp_execution_deadline';
+import { hasSafePlanExecutionWindow, mcpExecutionDeadlineMs } from '@/lib/agents/mcp_execution_deadline';
 /**
  * MCP Server — Lex CRS Agent
  * Connect this to Claude at: https://lexaureon.com/api/mcp
@@ -397,7 +397,7 @@ function rateLimited(retryAfter: number, storageError = false) {
   });
 }
 
-async function handlePost(req: Request) {
+async function handlePost(req: Request, requestStartedAt: number) {
   const contentLength = Number(req.headers.get('content-length') ?? '0');
   if (Number.isFinite(contentLength) && contentLength > MAX_MCP_BODY_BYTES) {
     return requestTooLarge();
@@ -1901,6 +1901,16 @@ async function handlePost(req: Request) {
         // remaining action whose plan author explicitly marked every crossed
         // action independent. Durable manifest plans retain their immutable
         // manifest order and must never be reordered here.
+        if (sessionPlan && (dispatchToolName === 'write_file' || dispatchToolName === 'open_pr')) {
+          const availableMs = mcpExecutionDeadlineMs(true, Date.now() - requestStartedAt);
+          if (!hasSafePlanExecutionWindow(availableMs)) {
+            return mcpToolResult(id, {
+              status: 'denied', decision: 'PLAN_STEP_BUDGET_EXHAUSTED',
+              reason: 'Insufficient route execution budget remains to safely claim, execute, verify, and finalize this plan step.',
+              execution_granted: false, execution_status: 'not_dispatched',
+            });
+          }
+        }
         let replannedAction: TrajectoryAction | undefined;
         if (!sessionPlan) {
           try {
@@ -1942,6 +1952,24 @@ async function handlePost(req: Request) {
               C: planBeforeState.state.C, R: planBeforeState.state.R,
               S: planBeforeState.state.S, M: planBeforeState.state.M,
             };
+            const availableMs = mcpExecutionDeadlineMs(true, Date.now() - requestStartedAt);
+            if (!hasSafePlanExecutionWindow(availableMs)) {
+              const released = await compareAndSetTrajectoryState(
+                sessionId, { ...claimedState, inFlight: false }, claimedVersion,
+              );
+              if (!released) {
+                return NextResponse.json({
+                  jsonrpc: '2.0',
+                  error: { code: -32043, message: 'Insufficient safe execution budget; no plan step was reserved or dispatched, and the trajectory changed before its claim could be released.' },
+                  id,
+                }, { status: 409 });
+              }
+              return mcpToolResult(id, {
+                status: 'denied', decision: 'PLAN_STEP_BUDGET_EXHAUSTED',
+                reason: 'Insufficient route execution budget remains to safely execute and finalize this plan step.',
+                execution_granted: false, execution_status: 'not_dispatched',
+              });
+            }
             const reservation = await reservePlanStep({
               plan: sessionPlan, trajectoryState: claimedState,
               ownerId, tenantId: tenantId ?? '', sessionId,
@@ -2048,6 +2076,44 @@ async function handlePost(req: Request) {
               : { status: 'unknown' as const, summary: 'GitHub write evidence was returned, but the live resource postcondition could not be independently verified.' };
           }
           : undefined;
+        const executionDeadlineMs = mcpExecutionDeadlineMs(
+          planAuthorization?.kind === 'plan_step',
+          Date.now() - requestStartedAt,
+        );
+        if (planAuthorization?.kind === 'plan_step' && !hasSafePlanExecutionWindow(executionDeadlineMs) && sessionPlan) {
+          let finalized = false;
+          try {
+            finalized = await finalizePlanStep({
+              context: planAuthorization,
+              trajectoryState: { ...claimedState, inFlight: false },
+              expectedTrajectoryVersion: claimedVersion,
+              outcome: 'blocked',
+              evidence: {
+                status: 'not_dispatched',
+                reason: 'insufficient_route_budget_before_dispatch',
+                route_elapsed_ms: Date.now() - requestStartedAt,
+                available_execution_ms: executionDeadlineMs,
+              },
+            });
+          } catch {
+            finalized = false;
+          }
+          if (!finalized) {
+            await suspendPlan({
+              planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
+              reason: 'plan_step_budget_finalization_failed_before_dispatch',
+            }).catch(() => undefined);
+            await lockTrajectoryState(sessionId, 'plan_step_outcome_unknown').catch(() => undefined);
+          }
+          return mcpToolResult(id, {
+            status: 'denied', decision: 'PLAN_STEP_BUDGET_EXHAUSTED',
+            reason: finalized
+              ? 'Plan step was not dispatched because the safe execution window expired; its reservation was finalized as not dispatched.'
+              : 'Plan step was not dispatched, but its reservation could not be finalized; the plan is suspended and requires reconciliation.',
+            execution_granted: false, execution_status: 'not_dispatched',
+            plan_step_finalized: finalized,
+          });
+        }
         const trajectoryController = new AbortController();
         const trajectoryOutcome = await withDeadline(executeGovernedTrajectoryAction(
           claimedState,
@@ -2064,7 +2130,7 @@ async function handlePost(req: Request) {
           tenantId,
           planAuthorization?.kind === 'plan_step' ? planAuthorization : undefined,
           receiptPostActionVerifier,
-        ), mcpExecutionDeadlineMs(planAuthorization?.kind === 'plan_step'), trajectoryController);
+        ), executionDeadlineMs, trajectoryController);
 
         if (trajectoryOutcome.timedOut) {
           const pausedState = await lockTrajectoryState(sessionId, 'execution_unknown_after_deadline');
@@ -2530,7 +2596,8 @@ function noStore(response: Response): Response {
 export const maxDuration = 60;
 
 export async function POST(req: Request) {
-  return noStore(await handlePost(req));
+  const requestStartedAt = Date.now();
+  return noStore(await handlePost(req, requestStartedAt));
 }
 
 async function withDeadline<T>(
