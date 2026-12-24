@@ -549,6 +549,7 @@ describe('MCP constitutional dispatch boundary', () => {
     expect(response.status).toBe(200);
     expect(executeGovernedToolStructured).toHaveBeenCalledTimes(1);
     expect(executeGovernedToolStructured.mock.calls[0]?.[0]).toBe('run_recovery_canary');
+    expect(executeGovernedToolStructured.mock.calls[0]?.[9]).toBe('trusted-owner');
   });
 
   it('denies a non-allowlisted private-test key from advancing recovery before trajectory dispatch', async () => {
@@ -642,6 +643,7 @@ describe('MCP constitutional dispatch boundary', () => {
     expect(response.status).toBe(200);
     expect(executeGovernedToolStructured).toHaveBeenCalledTimes(1);
     expect(executeGovernedToolStructured.mock.calls[0]?.[0]).toBe('advance_recovery_plane');
+    expect(executeGovernedToolStructured.mock.calls[0]?.[9]).toBe('operator');
     expect(typeof executeGovernedToolStructured.mock.calls[0]?.[2]).toBe('function');
     expect(toolFn).not.toHaveBeenCalled();
     expect((response.body as unknown as { result: { structuredContent: Record<string, unknown> } }).result.structuredContent)

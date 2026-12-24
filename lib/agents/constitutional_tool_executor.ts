@@ -38,6 +38,7 @@ import { approvalArgsHash, consumeApprovalRequest, getApprovalRequestStatus, rel
 import { consumeScopedGrant } from '../scoped_grants';
 import { findPrincipalDelegation } from './principal_delegation_store';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
+import { UnknownExternalSideEffectError } from './external_side_effect';
 import { isRefusal } from '../refusals';
 import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
 import type { ToolCallDecision } from './types';
@@ -468,6 +469,7 @@ async function executeGovernedToolStructuredInternal(
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
   provenanceRequired = false,
+  postActionVerifier?: (result: string) => Promise<PostActionVerification> | PostActionVerification,
 ): Promise<GovernedToolExecutionInternal> {
   // Internal grant metadata is injected only by the authenticated MCP route after a read-only match.
   // Strip it before hashing arguments, classification, or invoking any tool adapter.
@@ -1788,7 +1790,11 @@ async function executeGovernedToolStructuredInternal(
     try {
       return await toolFn(handlerArgs, signal);
     } catch (error) {
-      if (actionReceiptStarted) await appendLifecycleReceipt('failed');
+      if (actionReceiptStarted) {
+        await appendLifecycleReceipt(
+          signal?.aborted || error instanceof UnknownExternalSideEffectError ? 'unverified' : 'failed',
+        );
+      }
       actionRoot.receiptStatus = 'incomplete';
       throw error;
     }
@@ -1865,20 +1871,46 @@ async function executeGovernedToolStructuredInternal(
   }
   const cachedResultText = typeof cached.value === 'string' ? cached.value
     : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
-  const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
+  let verification: PostActionVerification;
+  if (signal?.aborted) {
+    verification = {
+      status: 'unknown',
+      summary: 'Execution deadline expired after dispatch; resource state requires explicit reconciliation.',
+    };
+  } else if (handlerInvoked && postActionVerifier) {
+    verification = await Promise.resolve()
+      .then(() => postActionVerifier(cachedResultText ?? ''))
+      .catch(() => ({
+        status: 'unknown' as const,
+        summary: 'Resource-specific post-action verifier failed; execution remains unverified.',
+      }));
+  } else {
+    verification = verifyToolResult(toolName, cachedResultText, policy.risk);
+  }
+  // The deadline may expire while an asynchronous resource verifier is running.
+  // Never let a late result promote a timed-out action to verified completion.
+  if (signal?.aborted) {
+    verification = {
+      status: 'unknown',
+      summary: 'Execution deadline expired after dispatch; resource state requires explicit reconciliation.',
+    };
+  }
   if (handlerInvoked && actionReceiptStarted) {
     if (verification.status === 'verified') {
       const completedReceiptPersisted = await appendLifecycleReceipt('completed');
       actionRoot.receiptStatus = completedReceiptPersisted ? 'completed' : 'incomplete';
+    } else if (verification.status === 'failed') {
+      await appendLifecycleReceipt('failed');
+      actionRoot.receiptStatus = 'incomplete';
     } else {
-      // The handler returned, but the external/resource effect was not independently
-      // verified. Record that terminal uncertainty; never promote it to completion.
+      // A returned handler is not proof of an external/resource effect.
       await appendLifecycleReceipt('unverified');
       actionRoot.receiptStatus = 'incomplete';
     }
   }
   let recoveryAdvanced = false;
-  if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
+  if (!signal?.aborted
+    && shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
       // The handler has completed. A failed preflight, pending approval,
@@ -1890,7 +1922,7 @@ async function executeGovernedToolStructuredInternal(
       // Recovery is best-effort and never changes the completed tool result.
     }
   }
-  if (shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit, recoveryAdvanced)) {
+  if (!signal?.aborted && shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit, recoveryAdvanced)) {
     try {
       const previous = await getZTraj(sessionId);
       const observationRecorded = await recordZTrajObservation(
@@ -1987,10 +2019,11 @@ export async function executeGovernedToolStructured(
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
   provenanceRequired = false,
+  postActionVerifier?: (result: string) => Promise<PostActionVerification> | PostActionVerification,
 ): Promise<GovernedToolExecution> {
   const result = await executeGovernedToolStructuredInternal(
     toolName, args, toolFn, sessionId, taskContext, actorId, signal,
-    environmentId, ownerId, tenantId, planAuthorization, provenanceRequired,
+    environmentId, ownerId, tenantId, planAuthorization, provenanceRequired, postActionVerifier,
   );
   return { ...result, disposition: normalizedGovernanceDisposition(result) };
 }

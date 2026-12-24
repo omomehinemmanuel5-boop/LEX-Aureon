@@ -160,7 +160,7 @@ export async function lockTrajectoryState(sessionId: string, reason: string): Pr
   const state = await getTrajectoryState(sessionId);
   if (!state) return undefined;
   const locked: TrajectoryState = {
-    ...state, locked: true, inFlight: false, lockReason: reason,
+    ...state, locked: true, inFlight: false, lockReason: reason, updatedAt: Date.now(),
   };
   const ok = await compareAndSetTrajectoryState(sessionId, locked, state.version ?? 0);
   return ok ? { ...locked, version: (state.version ?? 0) + 1 } : (await getTrajectoryState(sessionId));

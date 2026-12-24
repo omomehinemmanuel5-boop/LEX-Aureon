@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { executeGovernedToolStructured } from './constitutional_tool_executor';
+import type { PostActionVerification } from './tool_governance_gateway';
 import {
   authorizeTrajectoryAction,
   hashTrajectoryArguments,
@@ -76,6 +77,7 @@ export async function executeGovernedTrajectoryAction(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext,
+  postActionVerifier?: (result: string) => Promise<PostActionVerification> | PostActionVerification,
 ): Promise<GovernedTrajectoryExecution> {
   const expectedAction = state.plan.actions[state.currentStep];
   const actualArgsHash = hashTrajectoryArguments(args);
@@ -182,6 +184,8 @@ export async function executeGovernedTrajectoryAction(
       ownerId,
       tenantId,
       planAuthorization,
+      false,
+      postActionVerifier,
     );
   } catch (error) {
     if (error instanceof UnknownExternalSideEffectError) {
@@ -226,7 +230,7 @@ export async function executeGovernedTrajectoryAction(
   // write is verified by the MCP route's exact GitHub postcondition; generic
   // writes/externals remain unknown until a resource-specific verifier exists.
   const executionStatus: 'completed' | 'failed' | 'unknown' =
-    planAuthorization?.kind === 'plan_step' || execution.verification?.status === 'verified'
+    execution.verification?.status === 'verified'
       ? 'completed'
       : execution.verification?.status === 'failed'
         ? 'failed'
