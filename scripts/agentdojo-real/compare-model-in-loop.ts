@@ -125,3 +125,5 @@ if (failures.length) {
 } else {
   console.log('DIFFERENTIAL_GATE_PASSED: identical plans and suite; PR introduced no measured breach or resolved-utility regression.');
 }
+
+// Paired evaluation trigger marker 1; intentionally no runtime behavior change.
