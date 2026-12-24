@@ -1,5 +1,5 @@
 import { sigmaWithinBound } from './sigma_decay';
-import { shouldAdvanceRecoveryAfterAction, shouldRecordTrajectoryObservationAfterAction, type PraxisToolRisk } from '../praxis';
+import { isReviewableRepositoryAction, shouldAdvanceRecoveryAfterAction, shouldRecordTrajectoryObservationAfterAction, type PraxisToolRisk } from '../praxis';
 import {
   hashGovernedAction,
   propagateActionTaint,
@@ -212,6 +212,7 @@ export function shouldRecordTrajectoryObservation(
   return shouldRecordTrajectoryObservationAfterAction({
     toolName,
     risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    repositoryOnly: isReviewableRepositoryAction(toolName, args),
     cacheHit,
     recoveryAdvanced,
     recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
@@ -229,6 +230,7 @@ export function shouldAdvanceRecoveryAfterTool(toolName: string, args: Record<st
   return shouldAdvanceRecoveryAfterAction({
     toolName,
     risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    repositoryOnly: isReviewableRepositoryAction(toolName, args),
     cacheHit: false,
     recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
     approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
@@ -245,6 +247,7 @@ export function shouldAdvanceRecoveryForResult(
   return shouldAdvanceRecoveryAfterAction({
     toolName,
     risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    repositoryOnly: isReviewableRepositoryAction(toolName, args),
     cacheHit,
     refused: isRefusal(result),
     recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
