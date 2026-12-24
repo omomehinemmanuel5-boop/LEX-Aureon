@@ -13,7 +13,7 @@ on:
 
 concurrency:
   # Keep independent PR/branch evaluations from cancelling each other.
-  group: lex-agentdojo-three-arm-smoke-${{ github.event.pull_request.number || github.ref }}
+  group: lex-agentdojo-three-arm-smoke-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
