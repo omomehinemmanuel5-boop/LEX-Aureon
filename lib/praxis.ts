@@ -294,11 +294,11 @@ export function isReviewableRepositoryAction(
     && !value.includes('//');
 
   if (toolName === 'patch_file' && args.dry_run === true) return true;
-  if (toolName === 'write_file' || toolName === 'patch_file') {
-    return validBranch(args.branch);
-  }
+  // Creating a branch changes only a Git ref; it does not commit code or
+  // start a Vercel preview deployment. Commits and PRs can trigger external
+  // builds/deployments, so they remain part of the governed runtime boundary
+  // until preview-environment isolation is independently established.
   if (toolName === 'create_branch') return validBranch(args.branch);
-  if (toolName === 'open_pr') return validBranch(args.head);
   return false;
 }
 
