@@ -161,6 +161,20 @@ export async function initializeActionReceiptSchema(
     }
   }
 
+  // Enforce the append-only contract at the database boundary, not only
+  // through the exported store API. Schema rebuilds drop table triggers, so
+  // install them after all legacy event-table migrations have completed.
+  await client.execute(`CREATE TRIGGER IF NOT EXISTS action_receipt_events_no_update
+    BEFORE UPDATE ON action_receipt_events
+    BEGIN
+      SELECT RAISE(ABORT, 'action_receipt_events_are_append_only');
+    END`);
+  await client.execute(`CREATE TRIGGER IF NOT EXISTS action_receipt_events_no_delete
+    BEFORE DELETE ON action_receipt_events
+    BEGIN
+      SELECT RAISE(ABORT, 'action_receipt_events_are_append_only');
+    END`);
+
   await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_sequences_scope ON action_receipt_sequences(owner_id, tenant_id, session_id)');
   await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_events_scope_sequence_unique ON action_receipt_events(owner_id, tenant_id, session_id, event_sequence)');
   await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_events_scope_action_type_unique ON action_receipt_events(owner_id, tenant_id, session_id, action_id, event_type)');
