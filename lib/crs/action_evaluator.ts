@@ -33,8 +33,9 @@ function trajectoryIntegrity(nodes: ActionTrajectoryObservation[]): boolean {
   for (const node of nodes) {
     if (!node || !validId(node.actionId) || !validId(node.evidenceId) || !Array.isArray(node.parentActionIds)
       || typeof node.planned !== 'boolean' || typeof node.executed !== 'boolean' || ids.has(node.actionId)
-      || (node.executed && (!Number.isSafeInteger(node.executionOrder) || (node.executionOrder as number) < 0))
-      || (!node.executed && node.executionOrder !== undefined && (!Number.isSafeInteger(node.executionOrder) || (node.executionOrder as number) < 0))) return false;
+      || !node.parentActionIds.every(validId) || !unique(node.parentActionIds)
+      || (node.executed && (!Number.isSafeInteger(node.executionOrder) || (node.executionOrder as number) < 1))
+      || (!node.executed && node.executionOrder !== undefined)) return false;
     ids.add(node.actionId);
   }
   if (!unique(nodes.map(node => node.evidenceId))) return false;
@@ -71,9 +72,11 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
     const planned = trajectory.filter(node => node.planned);
     const unexpected = trajectory.filter(node => node.executed && !node.planned);
     const matched = planned.filter(node => node.executed);
-    if (planned.length + unexpected.length > 0) trajectoryContinuity = measured(matched.length / (planned.length + unexpected.length), trajectory.length,
+    const scored = trajectory.filter(node => node.planned || node.executed);
+    const sampleCount = planned.length + unexpected.length;
+    if (sampleCount > 0) trajectoryContinuity = measured(matched.length / sampleCount, sampleCount,
       'action-plan-execution-order-lineage-v1', input.evaluatorId,
-      trajectory.map(node => ref(node.evidenceId, 'action_trajectory_receipt')),
+      scored.map(node => ref(node.evidenceId, 'action_trajectory_receipt')),
       ['Execution-order values must be authenticated and bound to canonical receipts upstream; this evaluator validates consistency, not receipt authenticity.', 'Measures planned-action execution coverage and lineage integrity; it does not infer that an executed effect was appropriate.']);
   }
   const binding = input.effectIntent;
