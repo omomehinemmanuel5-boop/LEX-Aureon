@@ -549,7 +549,8 @@ describe('MCP constitutional dispatch boundary', () => {
     expect(response.status).toBe(200);
     expect(executeGovernedToolStructured).toHaveBeenCalledTimes(1);
     expect(executeGovernedToolStructured.mock.calls[0]?.[0]).toBe('run_recovery_canary');
-    expect(executeGovernedToolStructured.mock.calls[0]?.[9]).toBe('trusted-owner');
+    expect(executeGovernedToolStructured.mock.calls[0]?.[8]).toBe('private-test-allowlisted');
+    expect(executeGovernedToolStructured.mock.calls[0]?.[9]).toBe('private-test-allowlisted');
   });
 
   it('denies a non-allowlisted private-test key from advancing recovery before trajectory dispatch', async () => {
