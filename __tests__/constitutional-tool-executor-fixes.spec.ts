@@ -7,6 +7,7 @@ import {
   shouldRecordTrajectoryObservation,
   shouldAdvanceRecoveryBeforeTool,
   shouldAdvanceRecoveryForResult,
+  shouldRecheckCanonicalStateBeforeDispatchForTool,
 } from '../lib/agents/constitutional_tool_executor';
 import { TOOL_CAPABILITY_REGISTRY } from '../lib/agents/tool_capability_registry';
 
@@ -39,6 +40,7 @@ describe('simulation trajectory isolation', () => {
     for (const tool of registeredReads) {
       expect(shouldAdvanceRecoveryBeforeTool(tool.name), tool.name).toBe(false);
       expect(shouldRecordTrajectoryObservation(tool.name, {}, false), tool.name).toBe(false);
+      expect(shouldRecheckCanonicalStateBeforeDispatchForTool(tool.name), tool.name).toBe(false);
     }
     expect(shouldAdvanceRecoveryBeforeTool('query_database', { sql: 'SELECT 1' })).toBe(false);
     expect(shouldRecordTrajectoryObservation('query_database', { sql: 'SELECT 1' }, false)).toBe(false);
@@ -55,6 +57,7 @@ describe('simulation trajectory isolation', () => {
     for (const [tool, args] of repositoryActions) {
       expect(shouldAdvanceRecoveryBeforeTool(tool, args), tool).toBe(false);
       expect(shouldRecordTrajectoryObservation(tool, args, false), tool).toBe(false);
+      expect(shouldRecheckCanonicalStateBeforeDispatchForTool(tool, args), tool).toBe(false);
     }
   });
 
@@ -66,6 +69,12 @@ describe('simulation trajectory isolation', () => {
     expect(shouldAdvanceRecoveryBeforeTool('open_pr', { head: 'fix/recovery-policy', base: 'main' })).toBe(true);
     expect(shouldRecordTrajectoryObservation('open_pr', { head: 'fix/recovery-policy', base: 'main' }, false)).toBe(true);
     expect(shouldAdvanceRecoveryBeforeTool('create_branch', { branch: 'fix/../main' })).toBe(true);
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('write_file', {})).toBe(true);
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('write_file', { branch: 'fix/recovery-policy' })).toBe(true);
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('open_pr', { head: 'fix/recovery-policy' })).toBe(true);
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('request_approval', {})).toBe(false);
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('advance_recovery_plane', {})).toBe(false);
+    expect(shouldRecheckCanonicalStateBeforeDispatchForTool('run_governance', { governance_mode: 'execute' })).toBe(true);
     expect(shouldAdvanceRecoveryBeforeTool('write_file', {})).toBe(true);
     expect(shouldRecordTrajectoryObservation('write_file', {}, false)).toBe(true);
     expect(shouldAdvanceRecoveryBeforeTool('write_file', { branch: 'fix/../main' })).toBe(true);
