@@ -3,8 +3,8 @@
  *
  * A plan-bound GitHub write must leave time after its handler and independent
  * postcondition verification for canonical-state refresh and atomic plan
- * finalization. The route's platform ceiling is 60 seconds; at most 40 seconds
- * are allocated to the plan action, preserving a 20-second finalization reserve.
+ * finalization. The route's platform ceiling is 60 seconds; at most 35 seconds
+ * are allocated to the plan action, preserving a 25-second finalization reserve.
  */
 export const MCP_TOOL_DEADLINE_MS = 30_000;
 export const MCP_PLAN_STEP_DEADLINE_MS = 35_000;

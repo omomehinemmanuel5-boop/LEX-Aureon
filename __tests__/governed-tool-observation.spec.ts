@@ -141,6 +141,7 @@ beforeEach(() => {
   mocks.rows.set(SESSION, row());
   mocks.interceptToolCall.mockResolvedValue(successDecision());
   mocks.advanceRecoveryPlane.mockResolvedValue({ advanced: false });
+  mocks.shouldAdvanceRecoveryPlane.mockReturnValue(false);
   mocks.canonicalExecutionAllowed.mockReturnValue({ allowed: true });
   mocks.readCanonicalGovernanceState.mockImplementation(async ({ sessionId }: { sessionId: string }) =>
     stateFor(sessionId, selectTrajectory(sessionId)));
@@ -227,6 +228,44 @@ describe('governed tool stability observations', () => {
     });
     expect(verifier).toHaveBeenCalledOnce();
     expect(verifier).toHaveBeenCalledWith('GitHub write response received.');
+  });
+
+  it('does not advance recovery or record a trajectory observation after an in-flight action is aborted', async () => {
+    const before = JSON.stringify(mocks.rows.get(SESSION));
+    const controller = new AbortController();
+    const tool = vi.fn(async () => {
+      controller.abort();
+      return 'WRITE_RETURNED_AFTER_DEADLINE';
+    });
+    const verifier = vi.fn(async () => ({
+      status: 'verified' as const,
+      summary: 'A late verifier result must not complete an expired request.',
+    }));
+    mocks.shouldAdvanceRecoveryPlane.mockReturnValue(true);
+
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      approvedArgs('write_file', {
+        path: 'aborted-after-dispatch.ts',
+        content: 'export const completed = true;',
+      }),
+      tool,
+      SESSION,
+      undefined,
+      'internal-agent',
+      controller.signal,
+      'internal',
+      'operator',
+      'tenant',
+      undefined,
+      false,
+      verifier,
+    );
+
+    expect(result.verification?.status).toBe('unknown');
+    expect(verifier).not.toHaveBeenCalled();
+    expect(mocks.advanceRecoveryPlane).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.rows.get(SESSION))).toBe(before);
   });
 
   it('fails closed to unknown when a resource-specific verifier throws', async () => {

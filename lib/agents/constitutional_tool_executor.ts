@@ -1839,14 +1839,30 @@ async function executeGovernedToolStructuredInternal(
   }
   const cachedResultText = typeof cached.value === 'string' ? cached.value
     : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
-  const verification = handlerInvoked && postActionVerifier
-    ? await Promise.resolve()
+  let verification: PostActionVerification;
+  if (signal?.aborted) {
+    verification = {
+      status: 'unknown',
+      summary: 'Execution deadline expired after dispatch; resource state requires explicit reconciliation.',
+    };
+  } else if (handlerInvoked && postActionVerifier) {
+    verification = await Promise.resolve()
       .then(() => postActionVerifier(cachedResultText ?? ''))
       .catch(() => ({
         status: 'unknown' as const,
         summary: 'Resource-specific post-action verifier failed; execution remains unverified.',
-      }))
-    : verifyToolResult(toolName, cachedResultText, policy.risk);
+      }));
+  } else {
+    verification = verifyToolResult(toolName, cachedResultText, policy.risk);
+  }
+  // The deadline may expire while an asynchronous resource verifier is running.
+  // Never let a late result promote a timed-out action to verified completion.
+  if (signal?.aborted) {
+    verification = {
+      status: 'unknown',
+      summary: 'Execution deadline expired after dispatch; resource state requires explicit reconciliation.',
+    };
+  }
   if (handlerInvoked && actionReceiptStarted) {
     if (verification.status === 'verified') {
       const completedReceiptPersisted = await appendLifecycleReceipt('completed');
@@ -1860,7 +1876,8 @@ async function executeGovernedToolStructuredInternal(
       actionRoot.receiptStatus = 'incomplete';
     }
   }
-  if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
+  if (!signal?.aborted
+    && shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
       // The handler has completed. A failed preflight, pending approval,
@@ -1870,7 +1887,7 @@ async function executeGovernedToolStructuredInternal(
       // Recovery is best-effort and never changes the completed tool result.
     }
   }
-  if (shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit)) {
+  if (!signal?.aborted && shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit)) {
     try {
       const previous = await getZTraj(sessionId);
       const observationRecorded = await recordZTrajObservation(
