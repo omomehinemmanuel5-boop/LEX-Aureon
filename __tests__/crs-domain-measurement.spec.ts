@@ -126,6 +126,29 @@ describe('domain-separated CRS measurement contract', () => {
     expect(evaluateActionEvidence(input).authorizationIntegrity?.value).toBe(1);
   });
 
+  it('returns invalid pillars rather than throwing when adapter sample counts are unsafe integers', () => {
+    const unsafeCount = Number.MAX_SAFE_INTEGER + 1;
+    const text = buildTextCRSMeasurement({
+      semanticContinuity: {
+        domain: 'text', value: 1, sampleCount: unsafeCount, method: 'method-v1',
+        evaluatorId: 'judge', evidence: [ref('unsafe-text')],
+      },
+      reciprocalResponsiveness: null, constraintAdherence: null,
+    }, '2026-12-24T00:00:00.000Z');
+    const action = buildActionCRSMeasurement({
+      trajectoryContinuity: {
+        domain: 'action', value: 1, sampleCount: unsafeCount, method: 'method-v1',
+        evaluatorId: 'executor', evidence: [ref('unsafe-action')],
+      },
+      effectIntentReciprocity: null, authorizationIntegrity: null,
+    }, '2026-12-24T00:00:00.000Z');
+
+    expect(text.pillars[0]).toMatchObject({ status: 'invalid', value: null, sampleCount: 0, evidence: [] });
+    expect(action.pillars[0]).toMatchObject({ status: 'invalid', value: null, sampleCount: 0, evidence: [] });
+    expect(validateDomainCRSMeasurement(text, 'text').valid).toBe(true);
+    expect(validateDomainCRSMeasurement(action, 'action').valid).toBe(true);
+  });
+
   it('rejects malformed domain measurements, unsafe counts and repeated evidence', () => {
     const valid = buildTextCRSMeasurement({
       semanticContinuity: { domain: 'text', value: 1, sampleCount: 1, method: 'method-v1', evaluatorId: 'judge', evidence: [ref('e1')] },
