@@ -87,7 +87,7 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
       event_id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL,
       action_id TEXT NOT NULL,
-      event_type TEXT NOT NULL,
+      event_type TEXT NOT NULL CHECK (event_type IN ('admitted', 'denied', 'deferred', 'started', 'completed', 'failed')),
       event_sequence INTEGER NOT NULL
     )`);
     await clientA.execute(
@@ -101,6 +101,10 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
     await expect(initializeActionReceiptSchema(clientA)).resolves.toBeUndefined();
     await expect(initializeActionReceiptSchema(clientA)).resolves.toBeUndefined();
 
+    const migratedDdl = await clientA.execute(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'action_receipt_events'",
+    );
+    expect(String(migratedDdl.rows[0]?.sql ?? '')).toContain("'unverified'");
     const columns = await clientA.execute('PRAGMA table_info(action_receipt_events)');
     const names = columns.rows.map(row => String(row.name ?? row[1] ?? ''));
     for (const required of [
