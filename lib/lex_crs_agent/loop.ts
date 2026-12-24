@@ -156,6 +156,8 @@ export interface AgentRunContext {
   actorId: string;
   /** Authenticated owner the run is authorized under. Set by the server, never by the model. */
   ownerId: string;
+  /** Authenticated tenant scope; set by the server, never by the model. */
+  tenantId?: string | null;
   /** Unique per execution attempt. Set by the server, one per request. */
   runId: string;
   /** Client disconnect or abort. Checked before every turn and tool call. */
@@ -196,7 +198,7 @@ export function buildLoopTools(
             ctx.signal,
             'internal',
             ctx.ownerId,
-            null,
+            ctx.tenantId ?? null,
             undefined,
             true,
           );
@@ -220,7 +222,7 @@ export function buildLoopTools(
         ctx.signal,
         'internal',
         ctx.ownerId,
-        null,
+        ctx.tenantId ?? null,
         undefined,
         true,
       );
@@ -417,7 +419,44 @@ async function runAgentLoopBody(
     return { answer, steps: state.steps, model: state.model, turns: state.turns, stop_reason: reason };
   };
 
-  if (state.provenance.graph.length > budget.maxProvenanceNodes) {
+  const preparePendingBatchProvenance = (): boolean => {
+    if (!state.pendingToolCalls.length) return true;
+    const expected = state.pendingToolCalls.map((call, index) => {
+      const toolName = call.function.name;
+      let args: Record<string, unknown> = {};
+      try { args = JSON.parse(call.function.arguments); } catch { /* malformed args are governed by the executor */ }
+      const argsHash = hashGovernedAction(toolName, args);
+      return {
+        planId: `agent-plan:${context.runId}:${state.turns}:${index}:${argsHash}`,
+      };
+    });
+    const missing = expected.filter(item => !state.provenance.graph.some(node => node.sourceId === item.planId));
+    if (!missing.length) return true;
+    // Once a sibling has executed, an older checkpoint without the predeclared
+    // batch plans cannot prove which outputs were visible when each call was chosen.
+    // Fail closed rather than reconstructing a false causal dependency.
+    if (state.pendingToolIndex > 0) return false;
+    const batchBase = state.provenance;
+    const planNodes = missing.map(({ planId }) => {
+      const planned = deriveModelPlanProvenance(batchBase, planId);
+      return planned.graph[planned.graph.length - 1];
+    });
+    const nextProvenance = {
+      ...batchBase,
+      graph: [...batchBase.graph, ...planNodes],
+      currentPlanId: undefined,
+      currentActionId: undefined,
+    };
+    if (nextProvenance.graph.length > budget.maxProvenanceNodes) return false;
+    state.provenance = nextProvenance;
+    return true;
+  };
+
+  if (state.pendingToolCalls.length && !preparePendingBatchProvenance()) {
+    return stop('Stopped safely: the pending interactive tool batch lacks authenticated sibling-isolated provenance. Reconcile the prior action receipts before resuming.', 'reconciliation_required');
+  }
+
+    if (state.provenance.graph.length > budget.maxProvenanceNodes) {
     return stop('Stopped: checkpoint provenance graph already exceeds its profile-derived safety bound.', 'max_tool_calls');
   }
   if (context.durableRun && !saved) await persist();
@@ -454,6 +493,9 @@ async function runAgentLoopBody(
       // must not be treated as still-current decisions.
       state.pendingToolCalls = selectedToolCalls;
       state.pendingToolIndex = 0;
+      if (!preparePendingBatchProvenance()) {
+        return stop('Stopped safely: the proposed tool batch exceeds the provenance safety bound.', 'max_tool_calls');
+      }
       await persist();
     }
 
@@ -660,8 +702,12 @@ async function runAgentLoopBody(
               // the model choose another action through the same executor.
             }
           } else {
-            const planId = `agent-plan:${context.runId}:${state.turns}:${state.steps.length}:${hashGovernedAction(toolName, args)}`;
-            state.provenance = deriveModelPlanProvenance(state.provenance, planId);
+            const planId = `agent-plan:${context.runId}:${state.turns}:${state.pendingToolIndex}:${hashGovernedAction(toolName, args)}`;
+            if (state.provenance.graph.some(node => node.sourceId === planId)) {
+              state.provenance = { ...state.provenance, currentPlanId: planId, currentActionId: undefined };
+            } else {
+              state.provenance = deriveModelPlanProvenance(state.provenance, planId);
+            }
             result = await withActionProvenance(state.provenance, () => toolFn(args));
             const currentGovernance = governance.length > governanceCountBefore
               ? governance[governance.length - 1]

@@ -26,7 +26,7 @@ describe('agent loop tool identity', () => {
   });
 
   it('uses the run context for session and actor, not model-supplied values', async () => {
-    const tools = buildLoopTools({ sessionId: 'key_own:mcp-abc', actorId: 'api_key:key_own', ownerId: 'key_own', runId: 'run-1' });
+    const tools = buildLoopTools({ sessionId: 'key_own:mcp-abc', actorId: 'api_key:key_own', ownerId: 'key_own', tenantId: 'tenant-own', runId: 'run-1' });
     await tools.echo({
       session_id: 'key_victim:mcp-x',
       actor_id: 'api_key:key_victim',
@@ -40,6 +40,7 @@ describe('agent loop tool identity', () => {
     expect(name).toBe('echo');
     expect(sessionId).toBe('key_own:mcp-abc');
     expect(actorId).toBe('api_key:key_own');
+    expect(h.executeGovernedToolStructured.mock.calls[0]?.[9]).toBe('tenant-own');
     expect(JSON.stringify(args)).not.toContain('key_victim');
     expect(JSON.stringify(args)).not.toContain('forged');
   });
@@ -65,7 +66,7 @@ describe('agent loop tool identity', () => {
   it('records a denied tool call with its decision and receipt, without changing the text the model sees', async () => {
     h.executeGovernedToolStructured.mockResolvedValue({ result: 'denied by policy', approved: false, decision: 'DENIED_BLOCKED', receiptId: 'R2' });
     const records: Array<Record<string, unknown>> = [];
-    const tools = buildLoopTools({ sessionId: 'key_own:mcp-abc', actorId: 'api_key:key_own', ownerId: 'key_own', runId: 'run-1' }, records as never);
+    const tools = buildLoopTools({ sessionId: 'key_own:mcp-abc', actorId: 'api_key:key_own', ownerId: 'key_own', tenantId: 'tenant-own', runId: 'run-1' }, records as never);
     const text = await tools.echo({ msg: 'hi' });
     expect(text).toBe('denied by policy');
     expect(records).toEqual([{ tool: 'echo', approved: false, decision: 'DENIED_BLOCKED', receipt_id: 'R2' }]);

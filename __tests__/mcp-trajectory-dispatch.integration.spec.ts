@@ -227,6 +227,7 @@ describe('trajectory-aware MCP dispatch', () => {
 
     expect(executeGovernedTrajectoryAction).toHaveBeenCalledTimes(1);
     expect(executeGovernedTrajectoryAction.mock.calls[0]?.[1].actionId).toBe(plan.actions[0].actionId);
+    expect(executeGovernedTrajectoryAction.mock.calls[0]?.[11]).toBe('operator');
   });
 
   it('with no declared plan, dispatches through bare executeGovernedTool as before', async () => {

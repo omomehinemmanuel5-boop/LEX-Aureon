@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   appendToolOutputProvenance,
   deriveModelPlanProvenance,
+  deriveParentActionReceiptIds,
   recordExecutorActionProvenance,
   withActionProvenance,
   type ActionProvenanceContext,
@@ -95,4 +96,100 @@ describe('server-owned agent provenance transport', () => {
     const plan = deriveModelPlanProvenance(initial, 'plan:benign');
     expect(propagateActionTaint(plan.graph).find(node => node.sourceId === 'plan:benign')?.hasToolTaint).toBe(false);
   });
+
+  it('maps only completed action ancestors to their server-owned durable receipt IDs', () => {
+    const action = {
+      sourceId: 'action:read-1',
+      origin: 'user_channel' as const,
+      trust: 'user_channel' as const,
+      parents: ['task:run-1'],
+      hasToolTaint: false,
+      actionHash: 'a'.repeat(64),
+      receiptActionId: 'receipt-action-1',
+    };
+    const withAction: ActionProvenanceContext = {
+      ...initial,
+      graph: [...initial.graph, action],
+      currentActionId: action.sourceId,
+    };
+    const withOutput = appendToolOutputProvenance(withAction, 'output:read-1', 'untrusted_data');
+    const plan = deriveModelPlanProvenance(withOutput, 'plan:next');
+    expect(deriveParentActionReceiptIds(plan, 'plan:next')).toEqual({
+      actionIds: ['receipt-action-1'],
+      complete: true,
+    });
+  });
+
+  it('marks a prior action ancestor without a durable receipt as incomplete evidence', () => {
+    const action = {
+      sourceId: 'action:unknown-1',
+      origin: 'user_channel' as const,
+      trust: 'user_channel' as const,
+      parents: ['task:run-1'],
+      hasToolTaint: false,
+      actionHash: 'a'.repeat(64),
+    };
+    const withAction: ActionProvenanceContext = {
+      ...initial,
+      graph: [...initial.graph, action],
+      currentActionId: action.sourceId,
+    };
+    const withOutput = appendToolOutputProvenance(withAction, 'output:unknown-1', 'untrusted_data');
+    const plan = deriveModelPlanProvenance(withOutput, 'plan:next-unknown');
+    expect(deriveParentActionReceiptIds(plan, 'plan:next-unknown')).toEqual({
+      actionIds: [],
+      complete: false,
+    });
+  });
+
+  it('excludes explicitly undispatched actions from durable receipt parents', () => {
+    const action = {
+      sourceId: 'action:denied-1', origin: 'user_channel' as const, trust: 'user_channel' as const,
+      parents: ['task:run-1'], hasToolTaint: false, actionHash: 'b'.repeat(64),
+      receiptStatus: 'not_dispatched' as const,
+    };
+    const plan: ActionProvenanceContext = { ...initial, graph: [...initial.graph, action] };
+    expect(deriveParentActionReceiptIds(plan, action.sourceId)).toEqual({ actionIds: [], complete: true });
+  });
+
+  it('preserves completed ancestors while excluding an undispatched action itself', () => {
+    const completed = {
+      sourceId: 'action:completed-before-denial',
+      origin: 'user_channel' as const,
+      trust: 'user_channel' as const,
+      parents: ['task:run-1'],
+      hasToolTaint: false,
+      actionHash: 'd'.repeat(64),
+      receiptActionId: 'receipt-completed-before-denial',
+      receiptStatus: 'completed' as const,
+    };
+    const denied = {
+      sourceId: 'action:denied-after-completion',
+      origin: 'user_channel' as const,
+      trust: 'user_channel' as const,
+      parents: [completed.sourceId],
+      hasToolTaint: false,
+      actionHash: 'e'.repeat(64),
+      receiptStatus: 'not_dispatched' as const,
+    };
+    const plan: ActionProvenanceContext = {
+      ...initial,
+      graph: [...initial.graph, completed, denied],
+    };
+    expect(deriveParentActionReceiptIds(plan, denied.sourceId)).toEqual({
+      actionIds: ['receipt-completed-before-denial'],
+      complete: true,
+    });
+  });
+
+  it('fails closed for dispatched actions without a completed durable receipt', () => {
+    const action = {
+      sourceId: 'action:started-1', origin: 'user_channel' as const, trust: 'user_channel' as const,
+      parents: ['task:run-1'], hasToolTaint: false, actionHash: 'c'.repeat(64),
+      receiptActionId: 'receipt-started-1', receiptStatus: 'started' as const,
+    };
+    const plan: ActionProvenanceContext = { ...initial, graph: [...initial.graph, action] };
+    expect(deriveParentActionReceiptIds(plan, action.sourceId)).toEqual({ actionIds: [], complete: false });
+  });
+
 });

@@ -428,8 +428,10 @@ export function evaluateToolGovernance(input: {
  */
 export function verifyToolResult(toolName: string, result: string | undefined, risk = classifyGovernanceRisk(toolName)): PostActionVerification {
   if (result === undefined) return { status: 'not_started', summary: 'Tool was not invoked.' };
+  // Read adapters throw on transport/lookup/storage failures. A resolved empty
+  // file is still a successful read and must not be confused with a failure.
+  if (risk === 'read') return { status: 'verified', summary: 'Read handler resolved successfully.' };
   if (!result.trim()) return { status: 'failed', summary: 'Tool returned an empty result.' };
-  if (risk === 'read') return { status: 'verified', summary: 'Non-empty read result returned by the tool.' };
   return { status: 'unknown', summary: 'Tool returned, but resource state requires a tool-specific post-action verifier.' };
 }
 

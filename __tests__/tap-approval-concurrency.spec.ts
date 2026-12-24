@@ -41,6 +41,12 @@ function installDb() {
   execute.mockImplementation(async (query: string | { sql: string; args?: unknown[] }) => {
     const sql = typeof query === 'string' ? query : query.sql;
     const args = typeof query === 'string' ? [] : query.args ?? [];
+    // This unit test uses a mocked database. Model the columns created by the
+    // CREATE TABLE statement so the production PRAGMA migration verification
+    // observes the same owner/tenant-scoped schema as a real SQLite database.
+    if (sql.startsWith('PRAGMA table_info(approval_requests)')) {
+      return { rows: [{ name: 'owner_id' }, { name: 'tenant_id' }] };
+    }
     if (sql.startsWith('INSERT INTO approval_requests')) {
       row = {
         request_id: args[0], owner_id: args[1], tenant_id: args[2], session_id: args[3], tool_name: args[4], args_hash: args[5],

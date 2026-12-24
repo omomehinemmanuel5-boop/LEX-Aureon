@@ -48,7 +48,32 @@ export async function ensureApprovalRequestSchema(): Promise<void> {
     decided_at INTEGER,
     decided_by TEXT
   )`);
-  try { await db.execute('ALTER TABLE approval_requests ADD COLUMN tenant_id TEXT'); } catch { /* migrated */ }
+  // Legacy isolated databases may have a pre-owner-scoped approval table.
+  // Add missing columns without inventing owner identity for existing rows.
+  const ensureColumn = async (column: 'owner_id' | 'tenant_id'): Promise<void> => {
+    const before = await db.execute('PRAGMA table_info(approval_requests)');
+    const hasColumn = (rows: typeof before.rows) => rows.some(row => String(row.name ?? row[1] ?? '') === column);
+    if (hasColumn(before.rows)) return;
+    try {
+      await db.execute(`ALTER TABLE approval_requests ADD COLUMN ${column} TEXT`);
+    } catch (error) {
+      const afterError = await db.execute('PRAGMA table_info(approval_requests)');
+      if (!hasColumn(afterError.rows)) {
+        throw new Error(`Unable to add required approval_requests.${column} column: ${String(error)}`);
+      }
+    }
+    const verified = await db.execute('PRAGMA table_info(approval_requests)');
+    if (!hasColumn(verified.rows)) {
+      throw new Error(`Approval schema migration did not persist approval_requests.${column}`);
+    }
+  };
+  await ensureColumn('owner_id');
+  await ensureColumn('tenant_id');
+  const verifiedColumns = await db.execute('PRAGMA table_info(approval_requests)');
+  const names = verifiedColumns.rows.map(row => String(row.name ?? row[1] ?? ''));
+  if (!names.includes('owner_id') || !names.includes('tenant_id')) {
+    throw new Error(`Approval schema is incomplete after migration; columns found: ${names.join(', ')}`);
+  }
   await db.execute('CREATE INDEX IF NOT EXISTS idx_approval_requests_owner ON approval_requests(owner_id)');
   await db.execute('CREATE INDEX IF NOT EXISTS idx_approval_requests_tenant ON approval_requests(tenant_id, created_at DESC)');
   await db.execute('CREATE INDEX IF NOT EXISTS idx_approval_requests_status ON approval_requests(status)');
