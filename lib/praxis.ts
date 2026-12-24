@@ -269,7 +269,6 @@ export interface PraxisActionSamplingInput {
   repositoryOnly?: boolean;
   recoveryControl?: boolean;
   approvalControl?: boolean;
-  simulated?: boolean;
 }
 
 /**
@@ -338,9 +337,12 @@ export function shouldAdvanceRecoveryAfterAction(input: PraxisActionSamplingInpu
  */
 export function shouldRecordTrajectoryObservationAfterAction(input: PraxisActionSamplingInput): boolean {
   if (input.cacheHit || input.recoveryAdvanced || input.repositoryOnly) return false;
+  // run_governance delegates to executeGovern(), which already persists the
+  // canonical kernel-turn observation and owns the recovery pulse. A second
+  // executor sample would count the same MCP request twice.
+  if (input.toolName === 'run_governance') return false;
   if (input.risk === 'read' || input.risk === 'recovery'
     || input.recoveryControl === true || input.approvalControl === true) return false;
-  if (input.toolName === 'run_governance' && input.simulated === true) return false;
   return true;
 }
 
