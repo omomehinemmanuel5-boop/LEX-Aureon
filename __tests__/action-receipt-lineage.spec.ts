@@ -137,6 +137,18 @@ describe('authenticated action receipt lineage verifier', () => {
     expect(result.incompleteActionIds).toEqual(['a1']);
   });
 
+  it('records an unverified terminal outcome separately from completion', () => {
+    const result = validateActionReceiptLineage([
+      event('e1', 'a1', 1, 'admitted'),
+      event('e2', 'a1', 2, 'started'),
+      event('e3', 'a1', 3, 'unverified'),
+    ], 'session-a');
+    expect(result.valid).toBe(true);
+    expect(result.completedActionIds).toEqual([]);
+    expect(result.unverifiedActionIds).toEqual(['a1']);
+    expect(result.incompleteActionIds).toEqual([]);
+  });
+
   it('rejects provenance graph hash changes across one action lifecycle', () => {
     const result = validateActionReceiptLineage([
       event('e1', 'a1', 1, 'admitted'),
