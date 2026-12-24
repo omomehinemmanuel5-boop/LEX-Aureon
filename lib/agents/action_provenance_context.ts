@@ -45,7 +45,11 @@ export function deriveParentActionReceiptIds(
     const node = byId.get(sourceId);
     if (!node) { complete = false; return; }
     if (node.actionHash) {
-      if (node.receiptActionId) actionIds.add(node.receiptActionId);
+      // Pre-dispatch denials have no external effect and are not receipt parents.
+      // Once dispatched, only a durably completed action can parent a child receipt.
+      if (node.receiptStatus === 'not_dispatched') return;
+      if (node.receiptStatus === 'completed' && node.receiptActionId) actionIds.add(node.receiptActionId);
+      else if (node.receiptActionId) actionIds.add(node.receiptActionId);
       else complete = false;
       return;
     }
