@@ -703,7 +703,11 @@ async function runAgentLoopBody(
             }
           } else {
             const planId = `agent-plan:${context.runId}:${state.turns}:${state.pendingToolIndex}:${hashGovernedAction(toolName, args)}`;
-            state.provenance = deriveModelPlanProvenance(state.provenance, planId);
+            if (state.provenance.graph.some(node => node.sourceId === planId)) {
+              state.provenance = { ...state.provenance, currentPlanId: planId, currentActionId: undefined };
+            } else {
+              state.provenance = deriveModelPlanProvenance(state.provenance, planId);
+            }
             result = await withActionProvenance(state.provenance, () => toolFn(args));
             const currentGovernance = governance.length > governanceCountBefore
               ? governance[governance.length - 1]
