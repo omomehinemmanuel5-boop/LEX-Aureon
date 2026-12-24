@@ -1,4 +1,5 @@
 import { sigmaWithinBound } from '@/lib/agents/sigma_decay';
+import { mcpExecutionDeadlineMs } from '@/lib/agents/mcp_execution_deadline';
 /**
  * MCP Server — Lex CRS Agent
  * Connect this to Claude at: https://lexaureon.com/api/mcp
@@ -2063,7 +2064,7 @@ async function handlePost(req: Request) {
           tenantId,
           planAuthorization?.kind === 'plan_step' ? planAuthorization : undefined,
           receiptPostActionVerifier,
-        ), 30_000, trajectoryController);
+        ), mcpExecutionDeadlineMs(planAuthorization?.kind === 'plan_step'), trajectoryController);
 
         if (trajectoryOutcome.timedOut) {
           const pausedState = await lockTrajectoryState(sessionId, 'execution_unknown_after_deadline');
@@ -2525,6 +2526,8 @@ function noStore(response: Response): Response {
   headers?.set('Cache-Control', 'no-store');
   return response;
 }
+
+export const maxDuration = 60;
 
 export async function POST(req: Request) {
   return noStore(await handlePost(req));
