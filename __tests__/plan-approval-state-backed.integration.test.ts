@@ -350,7 +350,9 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       result_sha256: sha256('timeout content'),
       message_sha256: sha256('[Lex CRS Agent] timeout cooldown'),
     };
-    clients.current = clientA;
+    const restoreFetch = stubBranchHeadSequence(['e'.repeat(40)]);
+    try {
+      clients.current = clientA;
     const draft = await createPlanDraft({
       ownerId, tenantId, sessionId,
       branch: 'fix/plan-timeout-cooldown',
@@ -403,6 +405,9 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       planId: draft.planId, ownerId, tenantId, sessionId,
       stepIndex: 0, confirmExecutionStopped: true, operatorAuthorized: true,
     })).rejects.toThrow('Wait at least 30 seconds after the unresolved reservation was recorded before reconciling.');
+    } finally {
+      restoreFetch();
+    }
   });
 
   it('reconciles an unknown GitHub write only after exact content and commit evidence', async () => {
