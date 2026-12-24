@@ -207,6 +207,34 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     expect(await verifyPlanPostcondition(reservation.context, {
       commit_sha: sha1a, blob_sha: sha1b, result_sha256: write.result_sha256,
     })).toBe(true);
+
+    const singleFileFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/git/ref/heads/fix/plan-runtime')) {
+        return new Response(JSON.stringify({ object: { sha: sha1a } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.includes('/contents/docs/plan-runtime.md?ref=')) {
+        return new Response(JSON.stringify({
+          sha: sha1b, content: Buffer.from(content, 'utf8').toString('base64'), encoding: 'base64',
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.endsWith('/commits/' + sha1a)) {
+        return new Response(JSON.stringify({
+          parents: [{ sha: 'e'.repeat(40) }],
+          commit: { message: '[Lex CRS Agent] ' + message },
+          files: [
+            { filename: write.path, sha: sha1b },
+            { filename: 'unexpected-extra-file.txt', sha: sha1c },
+          ],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('', { status: 404 });
+    }));
+    expect(await verifyPlanPostcondition(reservation.context, {
+      commit_sha: sha1a, blob_sha: sha1b, result_sha256: write.result_sha256,
+    })).toBe(false);
+    vi.stubGlobal('fetch', singleFileFetch);
     vi.stubGlobal('fetch', branchHeadFetch);
 
     const finalized = await finalizePlanStep({
