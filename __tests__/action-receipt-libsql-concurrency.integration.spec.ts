@@ -138,6 +138,10 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
     expect(legacySequence.rows[0]?.owner_id ?? null).toBeNull();
     expect(legacySequence.rows[0]?.tenant_id ?? null).toBeNull();
     expect(Number(legacySequence.rows[0]?.last_sequence)).toBe(7);
+    const sequenceStagingTable = await clientA.execute(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'action_receipt_sequences_migrating'",
+    );
+    expect(sequenceStagingTable.rows).toHaveLength(0);
 
     // The upgraded schema must accept a new fully scoped event while retaining
     // legacy rows as NULL-scoped, non-authenticated historical data.
