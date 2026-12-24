@@ -61,7 +61,7 @@ jobs:
 
       - name: Prepare identical evaluator in both runtime trees
         env:
-          RUN_NONCE: ${{ inputs.run_nonce }}
+          RUN_NONCE: ${{ inputs.run_nonce || github.run_id }}
         run: |
           set -euo pipefail
           mkdir -p results
