@@ -437,7 +437,7 @@ async function runAgentLoopBody(
     // Fail closed rather than reconstructing a false causal dependency.
     if (state.pendingToolIndex > 0) return false;
     const batchBase = state.provenance;
-    const planNodes = expected.map(({ planId }) => {
+    const planNodes = missing.map(({ planId }) => {
       const planned = deriveModelPlanProvenance(batchBase, planId);
       return planned.graph[planned.graph.length - 1];
     });
