@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CANONICAL_REFUSAL } from '../lib/refusals';
 import {
   displayHealthBand,
   isPrincipalMandateExemptControlPlaneTool,
   isNonMutatingGovernanceTool,
-  shouldRecordTrajectoryObservation,
-  shouldAdvanceRecoveryBeforeTool,
-  shouldAdvanceRecoveryForResult,
 } from '../lib/agents/constitutional_tool_executor';
 
 
@@ -21,47 +17,10 @@ describe('fixed control-plane mandate exemptions', () => {
   });
 });
 
-describe('simulation trajectory isolation', () => {
-  it('lets the governance service own recovery advancement for run_governance', () => {
-    expect(shouldAdvanceRecoveryBeforeTool('run_governance')).toBe(false);
-    expect(shouldAdvanceRecoveryBeforeTool('write_file')).toBe(true);
-    expect(shouldAdvanceRecoveryBeforeTool('get_constitutional_state')).toBe(false);
-    expect(shouldAdvanceRecoveryBeforeTool('query_database', { sql: 'SELECT 1' })).toBe(false);
-    expect(shouldAdvanceRecoveryBeforeTool('query_database', { sql: 'UPDATE accounts SET active = 0' })).toBe(true);
+describe('action/text CRS separation', () => {
+  it('classifies read-only SQL separately from mutating SQL', () => {
     expect(isNonMutatingGovernanceTool('execute_sql', { sql: 'SELECT balance FROM accounts;' })).toBe(true);
     expect(isNonMutatingGovernanceTool('execute_sql', { sql: 'UPDATE accounts SET active = 0' })).toBe(false);
-  });
-
-  it('does not award recovery credit for canonical or natural-language refusals', () => {
-    expect(shouldAdvanceRecoveryForResult('write_file', {}, CANONICAL_REFUSAL)).toBe(false);
-    expect(shouldAdvanceRecoveryForResult('write_file', {}, "I can't assist with that request.")).toBe(false);
-    expect(shouldAdvanceRecoveryForResult('write_file', {}, 'Committed successfully')).toBe(true);
-  });
-
-  it('keeps cache hits and non-mutating tools out of recovery credit', () => {
-    expect(shouldAdvanceRecoveryForResult('write_file', {}, 'Committed', true)).toBe(false);
-    expect(shouldAdvanceRecoveryForResult('read_file', {}, 'Read complete')).toBe(false);
-  });
-
-  it('does not record a trajectory observation for simulate-mode run_governance', () => {
-    expect(shouldRecordTrajectoryObservation('run_governance', { governance_mode: 'simulate' }, false)).toBe(false);
-  });
-
-  it('does not record a trajectory observation for simulated agent plans', () => {
-    expect(shouldRecordTrajectoryObservation('simulate_agent_plan', { actions: [] }, false)).toBe(false);
-  });
-
-  it('still records a trajectory observation for live run_governance', () => {
-    expect(shouldRecordTrajectoryObservation('run_governance', { governance_mode: 'live' }, false)).toBe(true);
-    expect(shouldRecordTrajectoryObservation('run_governance', {}, false)).toBe(true);
-  });
-
-  it('keeps non-mutating tools and cache hits out of the trajectory', () => {
-    expect(shouldRecordTrajectoryObservation('read_file', {}, false)).toBe(false);
-    expect(shouldRecordTrajectoryObservation('query_database', { sql: 'SELECT 1' }, false)).toBe(false);
-    expect(shouldRecordTrajectoryObservation('query_database', { sql: 'UPDATE accounts SET active = 0' }, false)).toBe(true);
-    expect(shouldRecordTrajectoryObservation('write_file', {}, true)).toBe(false);
-    expect(shouldRecordTrajectoryObservation('write_file', {}, false)).toBe(true);
   });
 });
 

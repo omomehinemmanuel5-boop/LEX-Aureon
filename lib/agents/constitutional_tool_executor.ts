@@ -31,8 +31,6 @@ import { CONSTITUTION } from '../constitution';
 import { RECOVERY_STABILITY_THRESHOLD } from './recovery_state';
 import { getClient } from '../db';
 import { healthBand } from '../health_band';
-import { getZTraj, recordZTrajObservation } from '../kv';
-import { advanceRecoveryPlane, shouldAdvanceRecoveryPlane } from './recovery_runtime';
 import { approvalArgsHash, consumeApprovalRequest, getApprovalRequestStatus, releaseConsumedApprovalRequest } from '../approval_requests';
 import { consumeScopedGrant } from '../scoped_grants';
 import { findPrincipalDelegation } from './principal_delegation_store';
@@ -198,49 +196,6 @@ function dependencyFailureDecision(toolName: string): ToolCallDecision {
 function keyFor(sessionId: string, toolName: string, args: Record<string, unknown>): string {
   const argsHash = hashGovernanceArguments(args).slice(0, 32);
   return `${sessionId}:${toolName}:${argsHash}`;
-}
-
-/**
- * Simulation calls are a hypothetical evaluation. They must never write a
- * trajectory observation for the session they run in.
- */
-export function shouldRecordTrajectoryObservation(
-  toolName: string,
-  args: Record<string, unknown>,
-  cacheHit: boolean,
-): boolean {
-  if (cacheHit) return false;
-  if (isNonMutatingGovernanceTool(toolName, args) || RECOVERY_CONTROL_TOOLS.has(toolName)) return false;
-  if (toolName === 'run_governance' && args.governance_mode === 'simulate') return false;
-  if (APPROVAL_CONTROL_TOOLS.has(toolName)) return false;
-  return true;
-}
-
-/**
- * Only a non-inspection, non-approval tool whose handler completed may trigger
- * the existing automatic recovery rule. Explicit recovery controls own their
- * pulse, and run_governance owns its pulse inside executeGovern().
- */
-export function shouldAdvanceRecoveryAfterTool(toolName: string, args: Record<string, unknown> = {}): boolean {
-  return toolName !== 'run_governance'
-    && !isNonMutatingGovernanceTool(toolName, args)
-    && !RECOVERY_CONTROL_TOOLS.has(toolName)
-    && !APPROVAL_CONTROL_TOOLS.has(toolName);
-}
-
-/** Refusals remain trajectory observations but never earn automatic recovery credit. */
-export function shouldAdvanceRecoveryForResult(
-  toolName: string,
-  args: Record<string, unknown>,
-  result: string,
-  cacheHit = false,
-): boolean {
-  return !cacheHit && shouldAdvanceRecoveryAfterTool(toolName, args) && !isRefusal(result);
-}
-
-/** @deprecated Eligibility only; automatic recovery is invoked after successful handler completion. */
-export function shouldAdvanceRecoveryBeforeTool(toolName: string, args: Record<string, unknown> = {}): boolean {
-  return shouldAdvanceRecoveryAfterTool(toolName, args);
 }
 
 /**
@@ -1876,65 +1831,8 @@ async function executeGovernedToolStructuredInternal(
       actionRoot.receiptStatus = 'incomplete';
     }
   }
-  if (!signal?.aborted
-    && shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
-    && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
-    try {
-      // The handler has completed. A failed preflight, pending approval,
-      // cancellation, or denied dispatch cannot reach this state-moving point.
-      await advanceRecoveryPlane(sessionId);
-    } catch {
-      // Recovery is best-effort and never changes the completed tool result.
-    }
-  }
-  if (!signal?.aborted && shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit)) {
-    try {
-      const previous = await getZTraj(sessionId);
-      const observationRecorded = await recordZTrajObservation(
-        sessionId,
-        previous ? {
-          last_c: previous.last_c,
-          last_r: previous.last_r,
-          last_s: previous.last_s,
-          sigma_viol: previous.sigma_viol,
-          updated_at: previous.updated_at,
-        } : null,
-        {
-          c: cached.decision.crs.C,
-          r: cached.decision.crs.R,
-          s: cached.decision.crs.S,
-        },
-      );
-      if (observationRecorded && canonicalRead.state.canaryPassed === true) {
-        const observed = await getZTraj(sessionId);
-        if (observed) {
-          // This append-only audit marker captures the post-observation state.
-          // Recovery episode reset detection therefore does not have to infer
-          // a final counted sample from a later request's pre-action receipt.
-          await writeGovernanceReceipt({
-            receipt_id: `recovery-observation-${crypto.randomUUID()}`,
-            session_id: sessionId,
-            actor_id: actorId,
-            tool_name: 'recovery_observation',
-            args_hash: hashGovernanceArguments({
-              session_id: sessionId,
-              observed_at: observed.updated_at,
-            }).slice(0, 32),
-            decision: 'OBSERVATION_RECORDED',
-            crs: {
-              C: observed.last_c, R: observed.last_r, S: observed.last_s,
-              M: observed.last_m, risk_level: 'LOW',
-            },
-            reason: 'Canonical trajectory observation persisted after governed action; no execution authority or approval state is changed.',
-            sigma_viol: observed.sigma_viol,
-          });
-        }
-      }
-    } catch {
-      // Observation is best-effort; never alter a verified tool result or
-      // authorize/revoke execution because this non-authoritative write failed.
-    }
-  }
+  // Action completion belongs to the action receipt/provenance ledger. It is not
+  // an independent text-CRS observation and must not trigger recovery advancement.
   const postActionRead = await readCanonicalGovernanceState({
     sessionId,
     actorId,

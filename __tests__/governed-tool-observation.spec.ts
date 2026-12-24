@@ -477,7 +477,7 @@ describe('governed tool stability observations', () => {
     );
   });
 
-  it('continues recording trajectory after an executed read-capability governance turn', async () => {
+  it('does not add a text-trajectory observation from the action executor for a governance tool result', async () => {
     const before = JSON.stringify(mocks.rows.get(SESSION));
     const tool = vi.fn(async () => 'GOVERNANCE_TURN_COMPLETED');
     const args = approvedArgs('run_governance', {
@@ -489,32 +489,34 @@ describe('governed tool stability observations', () => {
 
     expect(result.approved).toBe(true);
     expect(tool).toHaveBeenCalledOnce();
-    expect(JSON.stringify(mocks.rows.get(SESSION))).not.toBe(before);
+    expect(JSON.stringify(mocks.rows.get(SESSION))).toBe(before);
     const updates = mocks.dbExecute.mock.calls.filter(([query]) =>
       typeof query === 'object' && query !== null && 'sql' in query
       && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'),
     );
-    expect(updates).toHaveLength(1);
+    expect(updates).toHaveLength(0);
   });
 
-  it('continues recording exactly one post-action observation for an executed consequential write', async () => {
+  it('keeps a completed external write out of the text-CRS trajectory', async () => {
     const before = JSON.stringify(mocks.rows.get(SESSION));
     const tool = vi.fn(async () => 'WRITE_COMPLETED');
     const args = approvedArgs('write_file', {
       path: 'executed-consequential-write.ts',
       content: 'export const completed = true;',
     });
+    mocks.shouldAdvanceRecoveryPlane.mockReturnValue(true);
 
     const result = await executeGovernedToolStructured('write_file', args, tool, SESSION);
 
     expect(result.approved).toBe(true);
     expect(tool).toHaveBeenCalledOnce();
-    expect(JSON.stringify(mocks.rows.get(SESSION))).not.toBe(before);
+    expect(JSON.stringify(mocks.rows.get(SESSION))).toBe(before);
+    expect(mocks.advanceRecoveryPlane).not.toHaveBeenCalled();
     const updates = mocks.dbExecute.mock.calls.filter(([query]) =>
       typeof query === 'object' && query !== null && 'sql' in query
       && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'),
     );
-    expect(updates).toHaveLength(1);
+    expect(updates).toHaveLength(0);
   });
 
   it('records nothing for a cache hit', async () => {
