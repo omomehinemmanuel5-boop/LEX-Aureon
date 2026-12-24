@@ -244,6 +244,26 @@ describe('governed tool stability observations', () => {
     expect(verifier).toHaveBeenCalledOnce();
   });
 
+  it('preserves an explicit resource-verifier rejection as failed', async () => {
+    const tool = vi.fn(async () => 'GitHub adapter rejected the requested change.');
+    const verifier = vi.fn(async () => ({
+      status: 'failed' as const,
+      summary: 'The provider explicitly rejected the resource mutation.',
+    }));
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      approvedArgs('write_file', { path: 'rejected-resource.ts', content: 'rejected' }),
+      tool, SESSION, undefined, 'internal-agent', undefined, 'internal', 'operator', null, undefined, false, verifier,
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.verification).toEqual({
+      status: 'failed',
+      summary: 'The provider explicitly rejected the resource mutation.',
+    });
+    expect(verifier).toHaveBeenCalledOnce();
+  });
+
   it('does not count read-only inspections as recovery stability observations', async () => {
     const tool = vi.fn(async () => 'TOOL_OK');
     for (let count = 1; count <= 3; count += 1) {
