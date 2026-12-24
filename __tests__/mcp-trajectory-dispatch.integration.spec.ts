@@ -136,7 +136,7 @@ import { declare_trajectory_plan, simulate_agent_plan } from '../lib/lex_crs_age
 import { getTrajectoryState, clearTrajectoryState, setTrajectoryState } from '../lib/agents/trajectory_session_store';
 import { createTrajectoryState } from '../lib/agents/trajectory_governance';
 import { POST, maxDuration } from '../app/api/mcp/route';
-import { MCP_PLAN_STEP_DEADLINE_MS, MCP_TOOL_DEADLINE_MS, mcpExecutionDeadlineMs } from '../lib/agents/mcp_execution_deadline';
+import { hasSafePlanExecutionWindow, MCP_PLAN_FINALIZATION_RESERVE_MS, MCP_PLAN_MIN_EXECUTION_WINDOW_MS, MCP_PLAN_STEP_DEADLINE_MS, MCP_ROUTE_MAX_DURATION_MS, MCP_TOOL_DEADLINE_MS, mcpExecutionDeadlineMs } from '../lib/agents/mcp_execution_deadline';
 
 describe('simulation risk summary', () => {
   it('reports the highest final mapped risk, including unknown destructive actions', async () => {
@@ -182,11 +182,19 @@ async function call(name: string, args: Record<string, unknown>) {
 describe('MCP execution deadline coordination', () => {
   it('keeps plan-step verification inside the route execution budget', () => {
     expect(maxDuration).toBe(60);
+    expect(MCP_ROUTE_MAX_DURATION_MS).toBe(60_000);
     expect(MCP_TOOL_DEADLINE_MS).toBe(30_000);
-    expect(MCP_PLAN_STEP_DEADLINE_MS).toBe(50_000);
-    expect(mcpExecutionDeadlineMs(false)).toBe(30_000);
-    expect(mcpExecutionDeadlineMs(true)).toBe(50_000);
-    expect(MCP_PLAN_STEP_DEADLINE_MS).toBeLessThan(maxDuration * 1_000);
+    expect(MCP_PLAN_STEP_DEADLINE_MS).toBe(40_000);
+    expect(MCP_PLAN_FINALIZATION_RESERVE_MS).toBe(20_000);
+    expect(MCP_PLAN_MIN_EXECUTION_WINDOW_MS).toBe(5_000);
+    expect(mcpExecutionDeadlineMs(false, 50_000)).toBe(30_000);
+    expect(mcpExecutionDeadlineMs(true, 0)).toBe(40_000);
+    expect(mcpExecutionDeadlineMs(true, 10_000)).toBe(30_000);
+    expect(mcpExecutionDeadlineMs(true, 35_000)).toBe(5_000);
+    expect(mcpExecutionDeadlineMs(true, 40_000)).toBe(0);
+    expect(hasSafePlanExecutionWindow(4_999)).toBe(false);
+    expect(hasSafePlanExecutionWindow(5_000)).toBe(true);
+    expect(MCP_PLAN_STEP_DEADLINE_MS + MCP_PLAN_FINALIZATION_RESERVE_MS).toBe(maxDuration * 1_000);
   });
 });
 
