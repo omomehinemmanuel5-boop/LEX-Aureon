@@ -265,7 +265,8 @@ export interface PraxisActionSamplingInput {
   risk: PraxisToolRisk;
   cacheHit: boolean;
   refused?: boolean;
-  recoveryAdvanced?: boolean;\n  repositoryOnly?: boolean;
+  recoveryAdvanced?: boolean;
+  repositoryOnly?: boolean;
   recoveryControl?: boolean;
   approvalControl?: boolean;
   simulated?: boolean;
@@ -288,7 +289,7 @@ export function isReviewableRepositoryAction(
     && (value.startsWith('fix/') || value.startsWith('govern/'))
     && !value.includes('..')
     && !value.includes(' ')
-    && !/[\\u0000-\\u001f\\u007f]/.test(value)
+    && !/[\u0000-\u001f\u007f]/.test(value)
     && !value.endsWith('/')
     && !value.includes('//');
 
@@ -308,7 +309,8 @@ export function isReviewableRepositoryAction(
  */
 export function shouldAdvanceRecoveryAfterAction(input: PraxisActionSamplingInput): boolean {
   return !input.cacheHit
-    && input.repositoryOnly !== true\n    && input.refused !== true
+    && input.repositoryOnly !== true
+    && input.refused !== true
     && input.toolName !== 'run_governance'
     && input.risk !== 'read'
     && input.risk !== 'recovery'
