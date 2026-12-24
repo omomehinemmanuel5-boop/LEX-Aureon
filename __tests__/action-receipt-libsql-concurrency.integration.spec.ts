@@ -24,7 +24,7 @@ const provenanceGraphHash = 'b'.repeat(64);
 function eventInput(
   eventId: string,
   actionId: string,
-  eventType: 'admitted' | 'started' | 'completed' | 'failed' = 'admitted',
+  eventType: 'admitted' | 'started' | 'completed' | 'failed' | 'unverified' = 'admitted',
   parentActionIds: string[] = [],
   scope = { ownerId, tenantId, sessionId },
 ) {
@@ -137,6 +137,10 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
     expect(fresh.rows[0]).toMatchObject({
       owner_id: ownerId, tenant_id: tenantId, actor_id: 'actor-integration', action_hash: actionHash,
     });
+    await appendActionReceiptEvent(eventInput('post-migration-started', 'post-migration-action', 'started'));
+    await expect(appendActionReceiptEvent(eventInput(
+      'post-migration-unverified', 'post-migration-action', 'unverified',
+    ))).resolves.toMatchObject({ actionId: 'post-migration-action' });
   });
 
   it('allocates unique monotonic sequences across two independent concurrent libSQL clients', async () => {
