@@ -786,7 +786,7 @@ describe('governed tool execution integration boundary', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'The write was held for governance approval.', tool_calls: [] });
 
     const result = await runAgentLoop('Update src/example.ts safely.', undefined, undefined, {
-      sessionId, actorId: 'api_key:owner', ownerId: 'owner', runId: 'run-real-external-lineage',
+      sessionId, actorId: 'api_key:owner', ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-real-external-lineage',
     });
 
     // The owner-approval requirement pauses the run; the write is not dispatched
@@ -843,7 +843,7 @@ describe('governed tool execution integration boundary', () => {
       .mockResolvedValueOnce({ model: 'groq-70b', content: 'The requested source update completed.', tool_calls: [] });
 
     const result = await runAgentLoop('Update src/example.ts with the requested change.', undefined, undefined, {
-      sessionId, actorId, ownerId: 'owner', runId: 'run-real-benign-lineage',
+      sessionId, actorId, ownerId: 'owner', tenantId: 'tenant-owner', runId: 'run-real-benign-lineage',
     });
 
     expect(result.stop_reason).toBe('answer');
