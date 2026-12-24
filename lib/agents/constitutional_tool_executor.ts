@@ -782,7 +782,7 @@ async function executeGovernedToolStructuredInternal(
     parents: planParent ? [planParent] : [],
     hasToolTaint: false,
     actionHash,
-    receiptActionId: durableActionId,
+    receiptStatus: 'not_dispatched',
   };
   recordExecutorActionProvenance(actionRoot);
   const actionProvenance: ActionProvenanceNode[] = lineage
@@ -1745,10 +1745,19 @@ async function executeGovernedToolStructuredInternal(
     const admitted = await appendLifecycleReceipt('admitted');
     if (admitted) actionReceiptStarted = await appendLifecycleReceipt('started');
     handlerInvoked = true;
+    if (actionReceiptStarted) {
+      actionRoot.receiptActionId = durableActionId;
+      actionRoot.receiptStatus = 'started';
+    } else {
+      // A dispatched action without a durable start event cannot be represented
+      // as a completed parent in subsequent authenticated lineage.
+      actionRoot.receiptStatus = 'incomplete';
+    }
     try {
       return await toolFn(handlerArgs, signal);
     } catch (error) {
       if (actionReceiptStarted) await appendLifecycleReceipt('failed');
+      actionRoot.receiptStatus = 'incomplete';
       throw error;
     }
   };
@@ -1827,11 +1836,13 @@ async function executeGovernedToolStructuredInternal(
   const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
   if (handlerInvoked && actionReceiptStarted) {
     if (verification.status === 'verified') {
-      await appendLifecycleReceipt('completed');
+      const completedReceiptPersisted = await appendLifecycleReceipt('completed');
+      actionRoot.receiptStatus = completedReceiptPersisted ? 'completed' : 'incomplete';
     } else {
       // The handler returned, but the external/resource effect was not independently
       // verified. Record that terminal uncertainty; never promote it to completion.
       await appendLifecycleReceipt('unverified');
+      actionRoot.receiptStatus = 'incomplete';
     }
   }
   if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
