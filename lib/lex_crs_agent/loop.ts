@@ -441,13 +441,15 @@ async function runAgentLoopBody(
       const planned = deriveModelPlanProvenance(batchBase, planId);
       return planned.graph[planned.graph.length - 1];
     });
-    state.provenance = {
+    const nextProvenance = {
       ...batchBase,
       graph: [...batchBase.graph, ...planNodes],
       currentPlanId: undefined,
       currentActionId: undefined,
     };
-    return state.provenance.graph.length <= budget.maxProvenanceNodes;
+    if (nextProvenance.graph.length > budget.maxProvenanceNodes) return false;
+    state.provenance = nextProvenance;
+    return true;
   };
 
   if (state.pendingToolCalls.length && !preparePendingBatchProvenance()) {
