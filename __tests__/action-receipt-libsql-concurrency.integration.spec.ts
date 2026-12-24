@@ -107,6 +107,14 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
       "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'action_receipt_events'",
     );
     expect(String(migratedDdl.rows[0]?.sql ?? '')).toContain("'unverified'");
+    await expect(clientA.execute({
+      sql: "UPDATE action_receipt_events SET event_type = 'failed' WHERE event_id = ?",
+      args: ['legacy-event'],
+    })).rejects.toThrow('action_receipt_events_are_append_only');
+    await expect(clientA.execute({
+      sql: 'DELETE FROM action_receipt_events WHERE event_id = ?',
+      args: ['legacy-event'],
+    })).rejects.toThrow('action_receipt_events_are_append_only');
     const columns = await clientA.execute('PRAGMA table_info(action_receipt_events)');
     const names = columns.rows.map(row => String(row.name ?? row[1] ?? ''));
     for (const required of [
