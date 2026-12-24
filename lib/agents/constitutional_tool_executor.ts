@@ -437,6 +437,7 @@ async function executeGovernedToolStructuredInternal(
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
   provenanceRequired = false,
+  postActionVerifier?: (result: string) => Promise<PostActionVerification> | PostActionVerification,
 ): Promise<GovernedToolExecutionInternal> {
   // Internal grant metadata is injected only by the authenticated MCP route after a read-only match.
   // Strip it before hashing arguments, classification, or invoking any tool adapter.
@@ -1824,13 +1825,21 @@ async function executeGovernedToolStructuredInternal(
   }
   const cachedResultText = typeof cached.value === 'string' ? cached.value
     : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
-  const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
+  const verification = handlerInvoked && postActionVerifier
+    ? await Promise.resolve()
+      .then(() => postActionVerifier(cachedResultText ?? ''))
+      .catch(() => ({
+        status: 'unknown' as const,
+        summary: 'Resource-specific post-action verifier failed; execution remains unverified.',
+      }))
+    : verifyToolResult(toolName, cachedResultText, policy.risk);
   if (handlerInvoked && actionReceiptStarted) {
     if (verification.status === 'verified') {
       await appendLifecycleReceipt('completed');
+    } else if (verification.status === 'failed') {
+      await appendLifecycleReceipt('failed');
     } else {
-      // The handler returned, but the external/resource effect was not independently
-      // verified. Record that terminal uncertainty; never promote it to completion.
+      // A returned handler is not proof of an external/resource effect.
       await appendLifecycleReceipt('unverified');
     }
   }
@@ -1941,10 +1950,11 @@ export async function executeGovernedToolStructured(
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
   provenanceRequired = false,
+  postActionVerifier?: (result: string) => Promise<PostActionVerification> | PostActionVerification,
 ): Promise<GovernedToolExecution> {
   const result = await executeGovernedToolStructuredInternal(
     toolName, args, toolFn, sessionId, taskContext, actorId, signal,
-    environmentId, ownerId, tenantId, planAuthorization, provenanceRequired,
+    environmentId, ownerId, tenantId, planAuthorization, provenanceRequired, postActionVerifier,
   );
   return { ...result, disposition: normalizedGovernanceDisposition(result) };
 }
