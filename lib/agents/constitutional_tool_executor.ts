@@ -217,7 +217,6 @@ export function shouldRecordTrajectoryObservation(
     recoveryAdvanced,
     recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
     approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
-    simulated: toolName === 'run_governance' && args.governance_mode === 'simulate',
   });
 }
 
