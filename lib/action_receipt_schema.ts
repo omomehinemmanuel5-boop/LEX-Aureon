@@ -1,22 +1,5 @@
 import type { Client } from '@libsql/client';
 
-async function beginMigrationTransaction(client: Pick<Client, 'transaction'>) {
-  const maxAttempts = 7;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      return await client.transaction('write');
-    } catch (error) {
-      const details = error && typeof error === 'object'
-        ? error as { code?: unknown; rawCode?: unknown }
-        : {};
-      const busy = details.code === 'SQLITE_BUSY' || details.rawCode === 5;
-      if (!busy || attempt === maxAttempts - 1) throw error;
-      await new Promise(resolve => setTimeout(resolve, 10 * (2 ** attempt)));
-    }
-  }
-  throw new Error('action_receipt_schema_migration_transaction_unavailable');
-}
-
 /**
  * Idempotent production DDL for the append-only action receipt stream.
  * Kept separate so the exact migration used by db.ts can be exercised against
@@ -84,38 +67,25 @@ export async function initializeActionReceiptSchema(
   // which would block a new owner/tenant stream sharing the same session ID.
   // Rebuild only when the primary-key shape is not the authenticated tuple;
   // preserve old counters as NULL-scoped historical rows.
-  // Re-check the primary-key shape inside a write transaction. Multiple
-  // cold-start instances can enter migrations concurrently; the transaction
-  // serializes the check-and-rebuild so only one instance performs the swap.
-  const sequenceTx = await beginMigrationTransaction(client);
-  try {
-    const sequenceInfo = await sequenceTx.execute(
-      "SELECT name, pk FROM pragma_table_info('action_receipt_sequences')",
-    );
-    const sequencePk = sequenceInfo.rows
-      .filter(row => Number(row.pk) > 0)
-      .sort((a, b) => Number(a.pk) - Number(b.pk))
-      .map(row => String(row.name ?? ''));
-    if (sequencePk.join(',') !== 'owner_id,tenant_id,session_id') {
-      await sequenceTx.execute('DROP TABLE IF EXISTS action_receipt_sequences_migrating');
-      await sequenceTx.execute(`CREATE TABLE action_receipt_sequences_migrating (
-        owner_id TEXT,
-        tenant_id TEXT,
-        session_id TEXT NOT NULL,
-        last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
-        PRIMARY KEY (owner_id, tenant_id, session_id)
-      )`);
-      await sequenceTx.execute(`INSERT INTO action_receipt_sequences_migrating
-        (owner_id, tenant_id, session_id, last_sequence)
-        SELECT owner_id, tenant_id, session_id, last_sequence
-        FROM action_receipt_sequences`);
-      await sequenceTx.execute('DROP TABLE action_receipt_sequences');
-      await sequenceTx.execute('ALTER TABLE action_receipt_sequences_migrating RENAME TO action_receipt_sequences');
-    }
-    await sequenceTx.commit();
-  } catch (error) {
-    await sequenceTx.rollback().catch(() => undefined);
-    throw error;
+  const sequenceInfo = await client.execute('PRAGMA table_info(action_receipt_sequences)');
+  const sequencePk = sequenceInfo.rows
+    .filter(row => Number(row.pk ?? row[5] ?? 0) > 0)
+    .sort((a, b) => Number(a.pk ?? a[5] ?? 0) - Number(b.pk ?? b[5] ?? 0))
+    .map(row => String(row.name ?? row[1] ?? ''));
+  if (sequencePk.join(',') !== 'owner_id,tenant_id,session_id') {
+    await client.execute(`CREATE TABLE action_receipt_sequences_migrating (
+      owner_id TEXT,
+      tenant_id TEXT,
+      session_id TEXT NOT NULL,
+      last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
+      PRIMARY KEY (owner_id, tenant_id, session_id)
+    )`);
+    await client.execute(`INSERT INTO action_receipt_sequences_migrating
+      (owner_id, tenant_id, session_id, last_sequence)
+      SELECT owner_id, tenant_id, session_id, last_sequence
+      FROM action_receipt_sequences`);
+    await client.execute('DROP TABLE action_receipt_sequences');
+    await client.execute('ALTER TABLE action_receipt_sequences_migrating RENAME TO action_receipt_sequences');
   }
 
   // Older event tables predate the full authenticated receipt payload. Add
@@ -152,18 +122,14 @@ export async function initializeActionReceiptSchema(
   // transactionally when upgrading a database whose lifecycle vocabulary does
   // not yet include the explicit unverified terminal outcome. Legacy rows are
   // copied verbatim; NULL-scoped historical rows remain unauthenticated.
-  // Re-read the table definition after acquiring the write transaction.
-  // This prevents concurrent migration workers from both attempting the same
-  // CHECK-constraint rebuild based on a stale pre-transaction schema snapshot.
-  const eventTx = await beginMigrationTransaction(client);
-  try {
-    const eventTable = await eventTx.execute(
-      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'action_receipt_events'",
-    );
-    const eventTableSql = String(eventTable.rows[0]?.sql ?? '');
-    if (!eventTableSql.includes("'unverified'")) {
-      await eventTx.execute('DROP TABLE IF EXISTS action_receipt_events_v2');
-      await eventTx.execute(`CREATE TABLE action_receipt_events_v2 (
+  const eventTable = await client.execute(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'action_receipt_events'",
+  );
+  const eventTableSql = String(eventTable.rows[0]?.sql ?? '');
+  if (!eventTableSql.includes("'unverified'")) {
+    const tx = await client.transaction('write');
+    try {
+      await tx.execute(`CREATE TABLE action_receipt_events_v2 (
         event_id TEXT PRIMARY KEY,
         owner_id TEXT,
         tenant_id TEXT,
@@ -180,19 +146,19 @@ export async function initializeActionReceiptSchema(
         UNIQUE (owner_id, tenant_id, session_id, event_sequence),
         UNIQUE (owner_id, tenant_id, session_id, action_id, event_type)
       )`);
-      await eventTx.execute(`INSERT INTO action_receipt_events_v2
+      await tx.execute(`INSERT INTO action_receipt_events_v2
         (event_id, owner_id, tenant_id, actor_id, session_id, action_id, event_sequence,
          event_type, action_hash, parent_action_ids, provenance_graph_hash, decision_receipt_id, created_at)
         SELECT event_id, owner_id, tenant_id, actor_id, session_id, action_id, event_sequence,
          event_type, action_hash, parent_action_ids, provenance_graph_hash, decision_receipt_id, created_at
         FROM action_receipt_events`);
-      await eventTx.execute('DROP TABLE action_receipt_events');
-      await eventTx.execute('ALTER TABLE action_receipt_events_v2 RENAME TO action_receipt_events');
+      await tx.execute('DROP TABLE action_receipt_events');
+      await tx.execute('ALTER TABLE action_receipt_events_v2 RENAME TO action_receipt_events');
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback().catch(() => undefined);
+      throw error;
     }
-    await eventTx.commit();
-  } catch (error) {
-    await eventTx.rollback().catch(() => undefined);
-    throw error;
   }
 
   await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_action_receipt_sequences_scope ON action_receipt_sequences(owner_id, tenant_id, session_id)');
