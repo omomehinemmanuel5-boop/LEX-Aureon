@@ -209,7 +209,8 @@ export function shouldRecordTrajectoryObservation(
   recoveryAdvanced = false,
 ): boolean {
   if (cacheHit || recoveryAdvanced) return false;
-  if (isNonMutatingGovernanceTool(toolName, args) || RECOVERY_CONTROL_TOOLS.has(toolName)) return false;
+  const risk = classifyGovernanceRisk(toolName, args);
+  if (risk === 'read' || risk === 'recovery' || RECOVERY_CONTROL_TOOLS.has(toolName)) return false;
   if (toolName === 'run_governance' && args.governance_mode === 'simulate') return false;
   if (APPROVAL_CONTROL_TOOLS.has(toolName)) return false;
   return true;
@@ -221,8 +222,10 @@ export function shouldRecordTrajectoryObservation(
  * pulse, and run_governance owns its pulse inside executeGovern().
  */
 export function shouldAdvanceRecoveryAfterTool(toolName: string, args: Record<string, unknown> = {}): boolean {
+  const risk = classifyGovernanceRisk(toolName, args);
   return toolName !== 'run_governance'
-    && !isNonMutatingGovernanceTool(toolName, args)
+    && risk !== 'read'
+    && risk !== 'recovery'
     && !RECOVERY_CONTROL_TOOLS.has(toolName)
     && !APPROVAL_CONTROL_TOOLS.has(toolName);
 }
