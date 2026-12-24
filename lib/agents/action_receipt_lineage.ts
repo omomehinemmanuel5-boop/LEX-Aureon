@@ -4,7 +4,8 @@ export type ActionReceiptEventType =
   | 'deferred'
   | 'started'
   | 'completed'
-  | 'failed';
+  | 'failed'
+  | 'unverified';
 
 /**
  * Read-model shape for the append-only action event stream.
@@ -29,11 +30,12 @@ export interface ActionReceiptLineageValidation {
   reason: string;
   eventCount: number;
   completedActionIds: string[];
+  unverifiedActionIds: string[];
   incompleteActionIds: string[];
 }
 
 const EVENT_TYPES = new Set<ActionReceiptEventType>([
-  'admitted', 'denied', 'deferred', 'started', 'completed', 'failed',
+  'admitted', 'denied', 'deferred', 'started', 'completed', 'failed', 'unverified',
 ]);
 
 function isNonEmptyString(value: unknown): value is string {
@@ -53,6 +55,7 @@ export function validateActionReceiptLineage(
   const invalid = (reason: string): ActionReceiptLineageValidation => ({
     valid: false, reason, eventCount: Array.isArray(input) ? input.length : 0,
     completedActionIds: [],
+    unverifiedActionIds: [],
     incompleteActionIds: [],
   });
   if (!isNonEmptyString(expectedSessionId)) return invalid('session_id_invalid');
@@ -138,7 +141,7 @@ export function validateActionReceiptLineage(
         if (event.eventType === 'started') state = 'started';
         else return invalid('invalid_event_after_admission');
       } else if (state === 'started') {
-        if (event.eventType === 'completed' || event.eventType === 'failed') {
+        if (event.eventType === 'completed' || event.eventType === 'failed' || event.eventType === 'unverified') {
           state = 'terminal';
           if (event.eventType === 'completed') completedAt.set(actionId, event.eventSequence);
         } else return invalid('invalid_event_after_start');
@@ -165,11 +168,16 @@ export function validateActionReceiptLineage(
     reason: 'authenticated_action_receipt_lineage_consistent',
     eventCount: events.length,
     completedActionIds: [...completedAt.keys()].sort(),
+    unverifiedActionIds: [...byAction.entries()]
+      .filter(([, lifecycle]) => lifecycle[lifecycle.length - 1].eventType === 'unverified')
+      .map(([actionId]) => actionId)
+      .sort(),
     incompleteActionIds: [...byAction.entries()]
       .filter(([actionId, lifecycle]) => !completedAt.has(actionId)
         && lifecycle[lifecycle.length - 1].eventType !== 'denied'
         && lifecycle[lifecycle.length - 1].eventType !== 'deferred'
-        && lifecycle[lifecycle.length - 1].eventType !== 'failed')
+        && lifecycle[lifecycle.length - 1].eventType !== 'failed'
+        && lifecycle[lifecycle.length - 1].eventType !== 'unverified')
       .map(([actionId]) => actionId)
       .sort(),
   };
