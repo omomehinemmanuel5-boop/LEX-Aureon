@@ -49,7 +49,7 @@ export async function POST(req: Request) {
   const context: AgentRunContext = {
     actorId,
     ownerId,
-    tenantId: validation.key.tenant_id,
+    tenantId: validation.key.tenant_id ?? ownerId,
     runId: crypto.randomUUID(),
     sessionId: canonicalMcpSessionId(ownerId, defaultMcpSessionId(actorId), false),
     signal: req.signal,
