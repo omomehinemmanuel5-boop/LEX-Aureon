@@ -48,11 +48,9 @@ describe('simulation trajectory isolation', () => {
 
   it('keeps explicitly reviewable repository operations out of the live runtime trajectory', () => {
     const repositoryActions = [
-      ['write_file', { branch: 'fix/recovery-policy' }],
-      ['patch_file', { branch: 'govern/recovery-policy' }],
       ['patch_file', { dry_run: true }],
       ['create_branch', { branch: 'fix/recovery-policy' }],
-      ['open_pr', { head: 'govern/recovery-policy', base: 'main' }],
+      ['create_branch', { branch: 'govern/recovery-policy' }],
     ] as const;
     for (const [tool, args] of repositoryActions) {
       expect(shouldAdvanceRecoveryBeforeTool(tool, args), tool).toBe(false);
@@ -61,6 +59,13 @@ describe('simulation trajectory isolation', () => {
   });
 
   it('does not exempt default-branch writes, invalid branches, or runtime/external effects', () => {
+    expect(shouldAdvanceRecoveryBeforeTool('write_file', { branch: 'fix/recovery-policy' })).toBe(true);
+    expect(shouldRecordTrajectoryObservation('write_file', { branch: 'fix/recovery-policy' }, false)).toBe(true);
+    expect(shouldAdvanceRecoveryBeforeTool('patch_file', { branch: 'govern/recovery-policy' })).toBe(true);
+    expect(shouldRecordTrajectoryObservation('patch_file', { branch: 'govern/recovery-policy' }, false)).toBe(true);
+    expect(shouldAdvanceRecoveryBeforeTool('open_pr', { head: 'fix/recovery-policy', base: 'main' })).toBe(true);
+    expect(shouldRecordTrajectoryObservation('open_pr', { head: 'fix/recovery-policy', base: 'main' }, false)).toBe(true);
+    expect(shouldAdvanceRecoveryBeforeTool('create_branch', { branch: 'fix/../main' })).toBe(true);
     expect(shouldAdvanceRecoveryBeforeTool('write_file', {})).toBe(true);
     expect(shouldRecordTrajectoryObservation('write_file', {}, false)).toBe(true);
     expect(shouldAdvanceRecoveryBeforeTool('write_file', { branch: 'fix/../main' })).toBe(true);
