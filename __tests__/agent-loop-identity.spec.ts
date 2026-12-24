@@ -40,7 +40,7 @@ describe('agent loop tool identity', () => {
     expect(name).toBe('echo');
     expect(sessionId).toBe('key_own:mcp-abc');
     expect(actorId).toBe('api_key:key_own');
-    expect(h.executeGovernedToolStructured.mock.calls[0]?.[10]).toBe('tenant-own');
+    expect(h.executeGovernedToolStructured.mock.calls[0]?.[9]).toBe('tenant-own');
     expect(JSON.stringify(args)).not.toContain('key_victim');
     expect(JSON.stringify(args)).not.toContain('forged');
   });
