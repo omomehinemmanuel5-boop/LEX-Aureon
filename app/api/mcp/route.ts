@@ -2050,7 +2050,7 @@ async function handlePost(req: Request, requestStartedAt: number) {
                 && typeof rawEvidence.commitSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.commitSha)
                 && typeof rawEvidence.blobSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.blobSha)
               : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number'
-                && Number.isInteger(rawEvidence.number) && typeof rawEvidence.url === 'string'
+                && Number.isSafeInteger(rawEvidence.number) && typeof rawEvidence.url === 'string'
                 && rawEvidence.draft === true && typeof rawEvidence.headSha === 'string'
                 && /^[a-f0-9]{40}$/i.test(rawEvidence.headSha);
             if (!evidenceConfirmed) {

@@ -1908,8 +1908,10 @@ async function executeGovernedToolStructuredInternal(
       actionRoot.receiptStatus = 'incomplete';
     }
   }
+  // A plan-bound write is not a stability observation until its live resource postcondition is verified.
+  const resourceEffectVerified = !postActionVerifier || verification.status === 'verified';
   let recoveryAdvanced = false;
-  if (!signal?.aborted
+  if (resourceEffectVerified && !signal?.aborted
     && shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
@@ -1922,7 +1924,7 @@ async function executeGovernedToolStructuredInternal(
       // Recovery is best-effort and never changes the completed tool result.
     }
   }
-  if (!signal?.aborted && shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit, recoveryAdvanced)) {
+  if (resourceEffectVerified && !signal?.aborted && shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit, recoveryAdvanced)) {
     try {
       const previous = await getZTraj(sessionId);
       const observationRecorded = await recordZTrajObservation(
