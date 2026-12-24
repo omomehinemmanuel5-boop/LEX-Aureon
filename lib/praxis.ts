@@ -256,6 +256,78 @@ export function governorEffort(crs: CRS, corrected: CRS): number {
 
 // runPRAXIS removed — all agents unified in /api/lex/govern
 
+// ── Governed action / recovery sampling policy ─────────────────────────────────
+
+export type PraxisToolRisk = 'read' | 'recovery' | 'write' | 'external' | 'destructive';
+
+export interface PraxisActionSamplingInput {
+  toolName: string;
+  risk: PraxisToolRisk;
+  cacheHit?: boolean;
+  refused?: boolean;
+  recoveryAdvanced?: boolean;
+  repositoryOnly?: boolean;
+  recoveryControl?: boolean;
+  approvalControl?: boolean;
+}
+
+/**
+ * A read-only repository patch preview is not a live runtime event. Keep the
+ * exemption exact: actual branch creation, commits, PRs, deployments and
+ * external effects remain governed and measured.
+ */
+export function isReviewableRepositoryAction(
+  toolName: string,
+  args: Record<string, unknown>,
+): boolean {
+  return toolName === 'patch_file' && args.dry_run === true;
+}
+
+/**
+ * Consequential dispatches receive a final canonical-state recheck. This is
+ * deliberately separate from automatic recovery eligibility: run_governance
+ * owns its own recovery pulse but still needs the dispatch-time gate.
+ */
+export function shouldRecheckCanonicalStateBeforeDispatch(input: PraxisActionSamplingInput): boolean {
+  return input.risk !== 'read'
+    && input.risk !== 'recovery'
+    && input.repositoryOnly !== true
+    && input.recoveryControl !== true
+    && input.approvalControl !== true;
+}
+
+/**
+ * A recovery pulse is earned only by a completed, non-refused consequential
+ * action. Read and recovery capabilities are observations/control-plane
+ * operations, not new external events and must not trigger automatic recovery.
+ */
+export function shouldAdvanceRecoveryAfterAction(input: PraxisActionSamplingInput): boolean {
+  return !input.cacheHit
+    && input.repositoryOnly !== true
+    && input.refused !== true
+    && input.toolName !== 'run_governance'
+    && input.risk !== 'read'
+    && input.risk !== 'recovery'
+    && input.recoveryControl !== true
+    && input.approvalControl !== true;
+}
+
+/**
+ * Keep one canonical trajectory mutation per governed request when a recovery
+ * pulse has already committed. Otherwise sample only consequential actions;
+ * read/recovery probes and approval controls never write trajectory evidence.
+ */
+export function shouldRecordTrajectoryObservationAfterAction(input: PraxisActionSamplingInput): boolean {
+  if (input.cacheHit || input.recoveryAdvanced || input.repositoryOnly) return false;
+  // run_governance delegates to executeGovern(), which already persists the
+  // canonical kernel-turn observation and owns the recovery pulse. A second
+  // executor sample would count the same MCP request twice.
+  if (input.toolName === 'run_governance') return false;
+  if (input.risk === 'read' || input.risk === 'recovery'
+    || input.recoveryControl === true || input.approvalControl === true) return false;
+  return true;
+}
+
 // ── Deprecated stub ───────────────────────────────────────────────────────────
 
 export async function runPraxis(): Promise<never> {

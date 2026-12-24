@@ -311,6 +311,7 @@ Convention:
 | Agent | Started (UTC) | Scope (files / branch) | Task |
 |---|---|---|---|
 | ChatGPT | 2026-12-19 | MCP catalogue versioning, TypeScript SDK polling watcher, tests, and sync documentation (`fix/lex-mcp-catalogue-sync-2026-12-19`) | Implement profile-scoped catalogue versioning and SDK polling; verify and open PR only |
+| ChatGPT | 2026-12-24 | Recovery trigger/sampling policy, PRAXIS policy boundary, regression tests (`fix/recovery-single-mutation-per-action`) | Prevent read-capability tools from advancing recovery or mutating trajectory; prevent duplicate trajectory writes per governed request; validate only, no merge/deploy |
 
 ---
 
@@ -402,6 +403,8 @@ npm run build          verify TypeScript
 ---
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
+
+[2026-12-24] RECOVERY TRIGGER/SAMPLING FIX (PR #342, validation pending): Made recovery advancement, trajectory sampling, breach recording, and dispatch-time canonical rechecks use registered tool capabilities rather than an incomplete legacy read-only list. Read-only discovery/inspection/assessment tools no longer trigger recovery, write z_traj, create false breach receipts, or receive consequential-action rechecks. Added only a read-only patch-preview exemption; branch creation, code commits, PR creation, default-branch writes and runtime/external effects remain governed and sampled. A committed recovery pulse suppresses the second post-action trajectory write; a committed correction remains marked as advanced even if its follow-up read-back fails, preventing a second stale sample. Live run_governance turns are also excluded from the executor's post-action sample because executeGovern already persists the kernel-turn observation and owns recovery advancement. Centralized policy in lib/praxis.ts; cache metadata is optional for dispatch-only policy checks. Added regression tests for registered reads, dispatch rechecks, breach classification, read-only previews, branch creation, code commits/PRs, default-branch writes, invalid branches, external actions, single-mutation behavior, committed-correction read-back failure, and no duplicate run_governance sampling, with executor-level tests asserting executeGovern ownership. No CRS thresholds, recovery predicates, canary rules, approval gates, constitutional math, production data, or deployment settings changed. The latest PR CI attempt was cancelled by GitHub before full validation; a clean rerun is required. Paired branch-vs-main evaluation pending.
 
 [2026-12-21] EVALUATION HARNESS RESILIENCE (PR #324/#325): Replaced the fixed 45-second adaptive model-request deadline with bounded configurable timeouts, transient-provider retries, and a provider circuit breaker. Provider arm failures invalidate paired trials and do not count as security outcomes; Lex governance infrastructure failures remain fail-closed. Follow-up hardening narrows provider-failure classification so arbitrary harness/governance TypeErrors cannot be misreported as provider faults. Validation: provider classifier/configuration regression tests include repeated malformed-URL calls to ensure harness failures cannot open the provider circuit; CI and live-model rerun pending. No production settings, governance thresholds, approval controls, or production data changed.
 

@@ -259,6 +259,25 @@ describe('bounded recovery plane', () => {
     expect(mocks.readCanonicalGovernanceState).not.toHaveBeenCalled();
   });
 
+  it('reports a committed correction as advanced when canonical read-back fails', async () => {
+    const current = {
+      session_id: 's', velocity: 0.04, n_stable: 0, drift_dir: 'away_R',
+      sigma_viol: 0.01, last_m: 0.08, last_c: 0.46, last_r: 0.08, last_s: 0.46,
+      z_c: 1 / 3, z_r: 1 / 3, z_s: 1 / 3, attack_pressure: 0,
+      updated_at: new Date(Date.now() - 10_000).toISOString(),
+    };
+    mocks.getZTraj.mockResolvedValueOnce(current).mockResolvedValueOnce(null);
+    mocks.recordZTrajObservation.mockResolvedValue(true);
+
+    const result = await advanceRecoveryPlane('s');
+
+    expect(mocks.recordZTrajObservation).toHaveBeenCalledTimes(1);
+    expect(mocks.getZTraj).toHaveBeenCalledTimes(2);
+    expect(result.advanced).toBe(true);
+    expect(result.state).toBe('RESTORING');
+    expect(result.reason).toContain('correction committed but the canonical trajectory could not be re-read');
+  });
+
   it('counts stable no-op observations toward recovery once M reaches 0.15', async () => {
     mocks.recordZTrajObservation.mockResolvedValue(true);
     mocks.getZTraj.mockResolvedValue({

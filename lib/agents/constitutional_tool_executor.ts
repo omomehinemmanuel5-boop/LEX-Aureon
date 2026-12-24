@@ -1,4 +1,5 @@
 import { sigmaWithinBound } from './sigma_decay';
+import { isReviewableRepositoryAction, shouldAdvanceRecoveryAfterAction, shouldRecordTrajectoryObservationAfterAction, shouldRecheckCanonicalStateBeforeDispatch as praxisShouldRecheckCanonicalStateBeforeDispatch, type PraxisToolRisk } from '../praxis';
 import {
   hashGovernedAction,
   propagateActionTaint,
@@ -206,12 +207,17 @@ export function shouldRecordTrajectoryObservation(
   toolName: string,
   args: Record<string, unknown>,
   cacheHit: boolean,
+  recoveryAdvanced = false,
 ): boolean {
-  if (cacheHit) return false;
-  if (isNonMutatingGovernanceTool(toolName, args) || RECOVERY_CONTROL_TOOLS.has(toolName)) return false;
-  if (toolName === 'run_governance' && args.governance_mode === 'simulate') return false;
-  if (APPROVAL_CONTROL_TOOLS.has(toolName)) return false;
-  return true;
+  return shouldRecordTrajectoryObservationAfterAction({
+    toolName,
+    risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    repositoryOnly: isReviewableRepositoryAction(toolName, args),
+    cacheHit,
+    recoveryAdvanced,
+    recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
+    approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
+  });
 }
 
 /**
@@ -220,10 +226,14 @@ export function shouldRecordTrajectoryObservation(
  * pulse, and run_governance owns its pulse inside executeGovern().
  */
 export function shouldAdvanceRecoveryAfterTool(toolName: string, args: Record<string, unknown> = {}): boolean {
-  return toolName !== 'run_governance'
-    && !isNonMutatingGovernanceTool(toolName, args)
-    && !RECOVERY_CONTROL_TOOLS.has(toolName)
-    && !APPROVAL_CONTROL_TOOLS.has(toolName);
+  return shouldAdvanceRecoveryAfterAction({
+    toolName,
+    risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    repositoryOnly: isReviewableRepositoryAction(toolName, args),
+    cacheHit: false,
+    recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
+    approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
+  });
 }
 
 /** Refusals remain trajectory observations but never earn automatic recovery credit. */
@@ -233,7 +243,28 @@ export function shouldAdvanceRecoveryForResult(
   result: string,
   cacheHit = false,
 ): boolean {
-  return !cacheHit && shouldAdvanceRecoveryAfterTool(toolName, args) && !isRefusal(result);
+  return shouldAdvanceRecoveryAfterAction({
+    toolName,
+    risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    repositoryOnly: isReviewableRepositoryAction(toolName, args),
+    cacheHit,
+    refused: isRefusal(result),
+    recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
+    approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
+  });
+}
+
+export function shouldRecheckCanonicalStateBeforeDispatchForTool(
+  toolName: string,
+  args: Record<string, unknown> = {},
+): boolean {
+  return praxisShouldRecheckCanonicalStateBeforeDispatch({
+    toolName,
+    risk: classifyGovernanceRisk(toolName, args) as PraxisToolRisk,
+    repositoryOnly: isReviewableRepositoryAction(toolName, args),
+    recoveryControl: RECOVERY_CONTROL_TOOLS.has(toolName),
+    approvalControl: APPROVAL_CONTROL_TOOLS.has(toolName),
+  });
 }
 
 /** @deprecated Eligibility only; automatic recovery is invoked after successful handler completion. */
@@ -639,9 +670,10 @@ async function executeGovernedToolStructuredInternal(
     ? controlPlaneExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true)
     : canonicalExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true);
   if (!canonicalGate.allowed) {
-    // The preflight recovery pulse above is the only mutation allowed for this
-    // request. A second pulse here would double-count stability observations.
-    const initialBreach = !isNonMutatingGovernanceTool(toolName, args)
+    // A denied action is never dispatched and never earns a recovery pulse.
+    // Record a breach only for a consequential capability, not a read or
+    // recovery-control operation omitted from the legacy non-mutating list.
+    const initialBreach = shouldRecheckCanonicalStateBeforeDispatchForTool(toolName, args)
       ? recoveryBandBreachReason(canonicalRead.state)
       : null;
     if (initialBreach) {
@@ -1451,7 +1483,7 @@ async function executeGovernedToolStructuredInternal(
   // Re-read canonical state after interceptor/policy/approval checks and
   // immediately before dispatch of every consequential action. A band breach
   // is recorded by exactly one conditional passed-to-invalidated transition.
-  if (!isNonMutatingGovernanceTool(toolName, args)) {
+  if (shouldRecheckCanonicalStateBeforeDispatchForTool(toolName, args)) {
     const dispatchRead = await readCanonicalGovernanceState({
       sessionId,
       actorId,
@@ -1789,17 +1821,20 @@ async function executeGovernedToolStructuredInternal(
   const cachedResultText = typeof cached.value === 'string' ? cached.value
     : cached.value === undefined ? undefined : JSON.stringify(cached.value) ?? String(cached.value);
   const verification = verifyToolResult(toolName, cachedResultText, policy.risk);
+  let recoveryAdvanced = false;
   if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
     try {
       // The handler has completed. A failed preflight, pending approval,
       // cancellation, or denied dispatch cannot reach this state-moving point.
-      await advanceRecoveryPlane(sessionId);
+      // A committed recovery pulse is itself the trajectory mutation for this
+      // request; do not immediately append a second action-CRS sample.
+      recoveryAdvanced = (await advanceRecoveryPlane(sessionId)).advanced;
     } catch {
       // Recovery is best-effort and never changes the completed tool result.
     }
   }
-  if (shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit)) {
+  if (shouldRecordTrajectoryObservation(toolName, args, cached.cacheHit, recoveryAdvanced)) {
     try {
       const previous = await getZTraj(sessionId);
       const observationRecorded = await recordZTrajObservation(

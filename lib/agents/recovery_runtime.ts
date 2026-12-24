@@ -417,8 +417,11 @@ export async function advanceRecoveryPlane(sessionId: string): Promise<RecoveryP
 
   const updated = await getZTraj(sessionId);
   if (!updated) {
+    // The compare-and-set already committed. `advanced` reports the
+    // mutation outcome, not whether its subsequent read-back succeeded. This
+    // prevents the executor from appending a second, stale trajectory sample.
     return {
-      advanced: false,
+      advanced: true,
       stabilized: false,
       state: 'RESTORING',
       M,

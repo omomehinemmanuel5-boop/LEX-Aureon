@@ -382,7 +382,55 @@ describe('governed tool stability observations', () => {
     );
   });
 
-  it('continues recording trajectory after an executed read-capability governance turn', async () => {
+  it('commits exactly one trajectory mutation when the recovery pulse advances', async () => {
+    mocks.shouldAdvanceRecoveryPlane.mockReturnValueOnce(true);
+    mocks.advanceRecoveryPlane.mockImplementationOnce(async () => {
+      const current = mocks.rows.get(SESSION)!;
+      const advanced = await recordZTrajObservation(
+        SESSION,
+        expectedFrom(current),
+        { c: 0.31, r: 0.35, s: 0.35 },
+        false,
+      );
+      return { advanced, stabilized: false, state: 'RESTORING', M: 0.31, nStable: 0, velocity: 0.01, reason: 'test recovery pulse' };
+    });
+    const tool = vi.fn(async () => 'EXECUTED_WRITE');
+    const args = approvedArgs('write_file', { path: 'single-pulse-write.ts', content: 'done' });
+
+    const result = await executeGovernedToolStructured('write_file', args, tool, SESSION);
+
+    expect(result.approved).toBe(true);
+    expect(mocks.advanceRecoveryPlane).toHaveBeenCalledOnce();
+    const trajectoryWrites = mocks.dbExecute.mock.calls.filter(([query]) =>
+      typeof query === 'object' && query !== null && 'sql' in query
+      && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'),
+    );
+    expect(trajectoryWrites).toHaveLength(1);
+    expect(mocks.rows.get(SESSION)?.last_c).toBe(0.31);
+  });
+
+  it('records one ordinary action observation when a recovery pulse is rate-limited', async () => {
+    mocks.shouldAdvanceRecoveryPlane.mockReturnValueOnce(true);
+    mocks.advanceRecoveryPlane.mockResolvedValueOnce({
+      advanced: false, stabilized: false, state: 'RESTORING',
+      M: 0.30, nStable: 0, velocity: 0.01, reason: 'observation interval has not elapsed',
+    });
+    const tool = vi.fn(async () => 'EXECUTED_WRITE');
+    const args = approvedArgs('write_file', { path: 'rate-limited-pulse-write.ts', content: 'done' });
+
+    const result = await executeGovernedToolStructured('write_file', args, tool, SESSION);
+
+    expect(result.approved).toBe(true);
+    expect(mocks.advanceRecoveryPlane).toHaveBeenCalledOnce();
+    const trajectoryWrites = mocks.dbExecute.mock.calls.filter(([query]) =>
+      typeof query === 'object' && query !== null && 'sql' in query
+      && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'),
+    );
+    expect(trajectoryWrites).toHaveLength(1);
+    expect(mocks.rows.get(SESSION)?.last_c).toBe(MEASURED.C);
+  });
+
+  it('does not append an executor trajectory sample for run_governance', async () => {
     const before = JSON.stringify(mocks.rows.get(SESSION));
     const tool = vi.fn(async () => 'GOVERNANCE_TURN_COMPLETED');
     const args = approvedArgs('run_governance', {
@@ -394,12 +442,15 @@ describe('governed tool stability observations', () => {
 
     expect(result.approved).toBe(true);
     expect(tool).toHaveBeenCalledOnce();
-    expect(JSON.stringify(mocks.rows.get(SESSION))).not.toBe(before);
+    // The production run_governance handler persists through executeGovern;
+    // this stub deliberately does not emulate that inner service.
+    expect(JSON.stringify(mocks.rows.get(SESSION))).toBe(before);
     const updates = mocks.dbExecute.mock.calls.filter(([query]) =>
       typeof query === 'object' && query !== null && 'sql' in query
       && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'),
     );
-    expect(updates).toHaveLength(1);
+    expect(updates).toHaveLength(0);
+    expect(mocks.advanceRecoveryPlane).not.toHaveBeenCalled();
   });
 
   it('continues recording exactly one post-action observation for an executed consequential write', async () => {
