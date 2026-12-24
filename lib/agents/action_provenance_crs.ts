@@ -16,6 +16,8 @@ export interface ActionProvenanceNode {
   actionHash?: string | null;
   /** Server-generated durable action receipt ID; excluded from provenance fingerprinting. */
   receiptActionId?: string;
+  /** Lifecycle state distinguishes an undispatched attempt from missing durable evidence. */
+  receiptStatus?: 'not_dispatched' | 'started' | 'completed' | 'incomplete';
 }
 
 export interface ActionRatification {
