@@ -275,7 +275,7 @@ export interface PraxisActionSamplingInput {
 /**
  * Repository-only actions are not events in the live runtime trajectory.
  * Exempt only the exact GitHub tool operations whose implementation validates
- * a reviewable fix/* or govern/* branch (or a read-only patch preview). A
+ * a reviewable `fix/` or `govern/` branch (or a read-only patch preview). A
  * default-branch write is deliberately NOT exempt because it can deploy.
  */
 export function isReviewableRepositoryAction(
