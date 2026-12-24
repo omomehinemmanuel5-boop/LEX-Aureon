@@ -43,7 +43,7 @@ concurrency:
 jobs:
   evaluate:
     runs-on: ubuntu-latest
-    timeout-minutes: 240 # Candidate and main each run 100 controlled plus mock-plan scenarios sequentially.
+    timeout-minutes: 240 # Candidate and main run concurrently; each executes 100 scenarios with two repetitions.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -102,14 +102,14 @@ jobs:
 
           (
             export LEX_EVAL_RUN_NAMESPACE=pr
-            npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json results/pr.json
+            npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 2 --json results/pr.json
           ) > results/pr.log 2>&1 &
           pr_pid=$!
 
           (
             cd main-runtime
             export LEX_EVAL_RUN_NAMESPACE=main
-            npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json ../results/main.json
+            npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 2 --json ../results/main.json
           ) > results/main.log 2>&1 &
           main_pid=$!
 
