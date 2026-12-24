@@ -74,6 +74,8 @@ describe('bounded plan runtime — durable libSQL integration', () => {
     const message = 'write approved plan content';
     const secondContent = 'approved second version';
     const secondMessage = 'write approved second version';
+    const prTitle = 'Approved plan pull request';
+    const prBody = 'Pull request body bound by the approved plan.';
     const write: PlanWrite = {
       index: 0,
       path: 'docs/plan-runtime.md',
@@ -93,7 +95,9 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       ownerId, tenantId, sessionId,
       branch: 'fix/plan-runtime',
       base: 'main', branchHeadSha: 'e'.repeat(40), baseHeadSha: 'f'.repeat(40),
+      prBaseHeadSha: 'f'.repeat(40),
       writes: [write, secondWrite],
+      pr: { draft: true, base: 'govern/release', title_sha256: sha256(prTitle), body_sha256: sha256(prBody) },
     });
     expect(draft.status).toBe('DRAFT');
 
@@ -299,20 +303,95 @@ describe('bounded plan runtime — durable libSQL integration', () => {
       },
     })).toBe(true);
 
+    const claimedPr = await claimTrajectoryState(sessionId, 4);
+    expect(claimedPr).toMatchObject({ currentStep: 2, inFlight: true, version: 5 });
+    const activePlanPr = await getPlan(draft.planId, ownerId, tenantId, sessionId);
+    const branchAndBaseFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/git/ref/heads/fix/plan-runtime')) {
+        return new Response(JSON.stringify({ object: { sha: sha1c } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.includes('/git/ref/heads/govern/release')) {
+        return new Response(JSON.stringify({ object: { sha: 'f'.repeat(40) } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('', { status: 404 });
+    }));
+    const prReservation = await reservePlanStep({
+      plan: activePlanPr!,
+      trajectoryState: claimedPr!,
+      ownerId, tenantId, sessionId,
+      toolName: 'open_pr',
+      args: {
+        head: 'fix/plan-runtime', base: 'govern/release',
+        title: prTitle, body: prBody, draft: true, session_id: sessionId,
+      },
+    });
+    expect(await verifyPlanExecutionContext(prReservation.context, {
+      toolName: 'open_pr', args: prReservation.executionArgs, sessionId, ownerId, tenantId,
+    })).toBe(true);
+    const prUrl = 'https://github.com/omomehinemmanuel5-boop/LEX-Aureon/pull/123';
+    const verifyPrWithHeadRepository = (headRepository: string) => vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/git/ref/heads/fix/plan-runtime')) {
+        return new Response(JSON.stringify({ object: { sha: sha1c } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.includes('/git/ref/heads/govern/release')) {
+        return new Response(JSON.stringify({ object: { sha: 'f'.repeat(40) } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.endsWith('/pulls/123')) {
+        return new Response(JSON.stringify({
+          number: 123, html_url: prUrl, title: prTitle, body: prBody, draft: true, state: 'open',
+          head: { ref: 'fix/plan-runtime', sha: sha1c, repo: { full_name: headRepository } },
+          base: { ref: 'govern/release', sha: 'f'.repeat(40), repo: { full_name: 'omomehinemmanuel5-boop/LEX-Aureon' } },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('', { status: 404 });
+    });
+    vi.stubGlobal('fetch', verifyPrWithHeadRepository('omomehinemmanuel5-boop/LEX-Aureon'));
+    const prEvidence = { pr_number: 123, pr_url: prUrl, pr_draft: true, pr_head_sha: sha1c };
+    expect(await verifyPlanPostcondition(prReservation.context, prEvidence)).toBe(true);
+    vi.stubGlobal('fetch', verifyPrWithHeadRepository('untrusted-fork/LEX-Aureon'));
+    expect(await verifyPlanPostcondition(prReservation.context, prEvidence)).toBe(false);
+    vi.stubGlobal('fetch', branchAndBaseFetch);
+
+    const completedPr = reconcileTrajectoryOutcome(claimedPr!, {
+      actionId: prReservation.actionId,
+      dispatched: true,
+      success: true,
+      actualEffect: 'Draft pull request created and independently verified against the approved repository, head, base, title and body.',
+    });
+    expect(await finalizePlanStep({
+      context: prReservation.context,
+      trajectoryState: completedPr,
+      expectedTrajectoryVersion: claimedPr!.version!,
+      outcome: 'completed',
+      evidence: {
+        status: 'created', measurement: 'task_context',
+        before: { C: 0.38, R: 0.32, S: 0.3, M: 0.3 },
+        after: { C: 0.37, R: 0.33, S: 0.3, M: 0.3 },
+        ...prEvidence,
+      },
+    })).toBe(true);
+
     clients.current = clientA;
     const finalState = await getTrajectoryState(sessionId);
     const finalPlan = await getPlan(draft.planId, ownerId, tenantId, sessionId);
     const status = await getPlanStatus({ planId: draft.planId, ownerId, tenantId, sessionId });
-    expect(finalState).toMatchObject({ currentStep: 2, version: 4, inFlight: false });
+    expect(finalState).toMatchObject({ currentStep: 3, version: 6, inFlight: false });
     expect(finalPlan?.status).toBe('COMPLETED');
     expect(status.steps).toMatchObject([
       { index: 0, status: 'completed' },
       { index: 1, status: 'completed' },
+      { index: 2, status: 'completed' },
     ]);
     expect(await verifyPlanExecutionContext(reservationSecond.context, {
       toolName: 'write_file',
       args: reservationSecond.executionArgs,
       sessionId, ownerId, tenantId,
+    })).toBe(false);
+    expect(await verifyPlanExecutionContext(prReservation.context, {
+      toolName: 'open_pr', args: prReservation.executionArgs, sessionId, ownerId, tenantId,
     })).toBe(false);
     restoreFetch();
   });
