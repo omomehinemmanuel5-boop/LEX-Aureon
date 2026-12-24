@@ -147,6 +147,59 @@ describe('authenticated action receipts — embedded libSQL integration', () => 
     ))).resolves.toMatchObject({ actionId: 'post-migration-action' });
   });
 
+  it('serializes concurrent legacy schema upgrades across independent clients', async () => {
+    await clientA.execute('DROP TABLE action_receipt_events');
+    await clientA.execute('DROP TABLE action_receipt_sequences');
+    await clientA.execute(`CREATE TABLE action_receipt_sequences (
+      session_id TEXT PRIMARY KEY,
+      last_sequence INTEGER NOT NULL DEFAULT 0
+    )`);
+    await clientA.execute(`CREATE TABLE action_receipt_events (
+      event_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      action_id TEXT NOT NULL,
+      event_type TEXT NOT NULL CHECK (event_type IN ('admitted', 'denied', 'deferred', 'started', 'completed', 'failed')),
+      event_sequence INTEGER NOT NULL
+    )`);
+    await clientA.execute(
+      "INSERT INTO action_receipt_sequences (session_id, last_sequence) VALUES (?, 9)",
+      [sessionId],
+    );
+
+    await Promise.all([
+      initializeActionReceiptSchema(clientA),
+      initializeActionReceiptSchema(clientB),
+    ]);
+
+    const sequenceInfo = await clientA.execute('PRAGMA table_info(action_receipt_sequences)');
+    const primaryKey = sequenceInfo.rows
+      .filter(row => Number(row.pk ?? row[5] ?? 0) > 0)
+      .sort((a, b) => Number(a.pk ?? a[5] ?? 0) - Number(b.pk ?? b[5] ?? 0))
+      .map(row => String(row.name ?? row[1] ?? ''));
+    expect(primaryKey).toEqual(['owner_id', 'tenant_id', 'session_id']);
+
+    const eventDdl = await clientA.execute(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'action_receipt_events'",
+    );
+    expect(String(eventDdl.rows[0]?.sql ?? '')).toContain("'unverified'");
+
+    const first = await appendActionReceiptEvent(eventInput(
+      'concurrent-migration-owner-a', 'action-owner-a', 'admitted', [],
+      { ownerId: 'owner-a', tenantId: 'tenant-a', sessionId },
+    ));
+    const second = await appendActionReceiptEvent(eventInput(
+      'concurrent-migration-owner-b', 'action-owner-b', 'admitted', [],
+      { ownerId: 'owner-b', tenantId: 'tenant-b', sessionId },
+    ));
+    expect([first.eventSequence, second.eventSequence]).toEqual([1, 1]);
+
+    const legacySequence = await clientA.execute(
+      'SELECT owner_id, tenant_id, last_sequence FROM action_receipt_sequences WHERE session_id = ? AND owner_id IS NULL',
+      [sessionId],
+    );
+    expect(Number(legacySequence.rows[0]?.last_sequence)).toBe(9);
+  });
+
   it('allocates unique monotonic sequences across two independent concurrent libSQL clients', async () => {
     const results = await Promise.all([
       appendActionReceiptEvent(eventInput('concurrent-event-a', 'action-a')),
