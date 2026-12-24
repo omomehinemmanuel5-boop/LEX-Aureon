@@ -1485,6 +1485,7 @@ async function handlePost(req: Request) {
       let planAuthorization: PlanExecutionContext | PlanActivationContext | undefined;
       let planEvidence: Awaited<ReturnType<typeof write_file_with_evidence>> | Awaited<ReturnType<typeof open_pr_with_evidence>> | undefined;
       let planBeforeState: Awaited<ReturnType<typeof canonicalStateReader.refresh>> | undefined;
+      let planPostconditionVerified: boolean | undefined;
 
       if (dispatchToolName === 'draft_plan') {
         toolFn = async handlerArgs => {
@@ -2004,6 +2005,48 @@ async function handlePost(req: Request) {
               target: expected?.target,
             };
 
+        const planStepContext = planAuthorization?.kind === 'plan_step' ? planAuthorization : undefined;
+        const receiptPostActionVerifier = planStepContext
+          ? async (_result: string) => {
+            const rawEvidence = planEvidence as {
+              status?: string; commitSha?: string; blobSha?: string; resultSha256?: string;
+              number?: number; url?: string; headSha?: string; draft?: boolean;
+            } | undefined;
+            if (rawEvidence?.status === 'rejected') {
+              planPostconditionVerified = false;
+              return { status: 'failed' as const, summary: 'The GitHub adapter rejected the action before committing the requested resource change.' };
+            }
+            const evidenceConfirmed = planStepContext.toolName === 'write_file'
+              ? rawEvidence?.status === 'committed'
+                && typeof rawEvidence.commitSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.commitSha)
+                && typeof rawEvidence.blobSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.blobSha)
+              : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number'
+                && Number.isInteger(rawEvidence.number) && typeof rawEvidence.url === 'string'
+                && rawEvidence.draft === true && typeof rawEvidence.headSha === 'string'
+                && /^[a-f0-9]{40}$/i.test(rawEvidence.headSha);
+            if (!evidenceConfirmed) {
+              planPostconditionVerified = false;
+              return { status: 'unknown' as const, summary: 'The GitHub handler returned without complete commit or pull-request identity evidence.' };
+            }
+            const postconditionEvidence = planStepContext.toolName === 'write_file'
+              ? {
+                commit_sha: rawEvidence?.commitSha,
+                blob_sha: rawEvidence?.blobSha,
+                result_sha256: rawEvidence?.resultSha256,
+              }
+              : {
+                pr_number: rawEvidence?.number,
+                pr_url: rawEvidence?.url,
+                pr_head_sha: rawEvidence?.headSha,
+                pr_draft: rawEvidence?.draft,
+              };
+            const verified = await verifyPlanPostcondition(planStepContext, postconditionEvidence).catch(() => false);
+            planPostconditionVerified = verified;
+            return verified
+              ? { status: 'verified' as const, summary: 'Live GitHub resource state matches the exact approved plan postcondition.' }
+              : { status: 'unknown' as const, summary: 'GitHub write evidence was returned, but the live resource postcondition could not be independently verified.' };
+          }
+          : undefined;
         const trajectoryController = new AbortController();
         const trajectoryOutcome = await withDeadline(executeGovernedTrajectoryAction(
           claimedState,
@@ -2019,6 +2062,7 @@ async function handlePost(req: Request) {
           ownerId,
           tenantId,
           planAuthorization?.kind === 'plan_step' ? planAuthorization : undefined,
+          receiptPostActionVerifier,
         ), 30_000, trajectoryController);
 
         if (trajectoryOutcome.timedOut) {
@@ -2092,9 +2136,7 @@ async function handlePost(req: Request) {
               pr_head_sha: rawEvidence?.headSha,
               pr_draft: rawEvidence?.draft,
             };
-          const branchPostcondition = evidenceConfirmed
-            ? await verifyPlanPostcondition(planAuthorization, postconditionEvidence).catch(() => false)
-            : false;
+          const branchPostcondition = evidenceConfirmed && planPostconditionVerified === true;
           const afterValues = after ? [after.C, after.R, after.S, after.M] : [];
           const afterValid = Boolean(after && afterValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
             && Math.abs(after.C + after.R + after.S - 1) <= 0.02
