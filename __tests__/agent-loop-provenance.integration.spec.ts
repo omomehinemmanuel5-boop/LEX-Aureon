@@ -80,8 +80,8 @@ describe('agent-loop executor provenance handoff', () => {
       callNumber += 1;
       recordExecutorActionProvenance({
         sourceId: `action:batch-${callNumber}`,
-        origin: 'tool_action',
-        trust: 'trusted_internal',
+        origin: 'user_channel',
+        trust: 'user_channel',
         parents: [context.currentPlanId],
         hasToolTaint: false,
         actionHash: hashGovernedAction(toolName, args),
