@@ -188,14 +188,15 @@ describe('MCP execution deadline coordination', () => {
     expect(MCP_TOOL_DEADLINE_MS).toBe(30_000);
     expect(MCP_PLAN_STEP_DEADLINE_MS).toBe(40_000);
     expect(MCP_PLAN_FINALIZATION_RESERVE_MS).toBe(20_000);
-    expect(MCP_PLAN_MIN_EXECUTION_WINDOW_MS).toBe(5_000);
+    expect(MCP_PLAN_MIN_EXECUTION_WINDOW_MS).toBe(10_000);
     expect(mcpExecutionDeadlineMs(false, 50_000)).toBe(30_000);
     expect(mcpExecutionDeadlineMs(true, 0)).toBe(40_000);
     expect(mcpExecutionDeadlineMs(true, 10_000)).toBe(30_000);
+    expect(mcpExecutionDeadlineMs(true, 30_000)).toBe(10_000);
     expect(mcpExecutionDeadlineMs(true, 35_000)).toBe(5_000);
     expect(mcpExecutionDeadlineMs(true, 40_000)).toBe(0);
-    expect(hasSafePlanExecutionWindow(4_999)).toBe(false);
-    expect(hasSafePlanExecutionWindow(5_000)).toBe(true);
+    expect(hasSafePlanExecutionWindow(9_999)).toBe(false);
+    expect(hasSafePlanExecutionWindow(10_000)).toBe(true);
     expect(MCP_PLAN_STEP_DEADLINE_MS + MCP_PLAN_FINALIZATION_RESERVE_MS).toBe(maxDuration * 1_000);
     const routeSource = readFileSync(resolve(process.cwd(), 'app/api/mcp/route.ts'), 'utf8');
     expect(routeSource).toContain('const requestStartedAt = Date.now();');
