@@ -1,5 +1,22 @@
 import type { Client } from '@libsql/client';
 
+async function beginMigrationTransaction(client: Pick<Client, 'transaction'>) {
+  const maxAttempts = 7;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      return await client.transaction('write');
+    } catch (error) {
+      const details = error && typeof error === 'object'
+        ? error as { code?: unknown; rawCode?: unknown }
+        : {};
+      const busy = details.code === 'SQLITE_BUSY' || details.rawCode === 5;
+      if (!busy || attempt === maxAttempts - 1) throw error;
+      await new Promise(resolve => setTimeout(resolve, 10 * (2 ** attempt)));
+    }
+  }
+  throw new Error('action_receipt_schema_migration_transaction_unavailable');
+}
+
 /**
  * Idempotent production DDL for the append-only action receipt stream.
  * Kept separate so the exact migration used by db.ts can be exercised against
@@ -70,7 +87,7 @@ export async function initializeActionReceiptSchema(
   // Re-check the primary-key shape inside a write transaction. Multiple
   // cold-start instances can enter migrations concurrently; the transaction
   // serializes the check-and-rebuild so only one instance performs the swap.
-  const sequenceTx = await client.transaction('write');
+  const sequenceTx = await beginMigrationTransaction(client);
   try {
     const sequenceInfo = await sequenceTx.execute('PRAGMA table_info(action_receipt_sequences)');
     const sequencePk = sequenceInfo.rows
@@ -136,7 +153,7 @@ export async function initializeActionReceiptSchema(
   // Re-read the table definition after acquiring the write transaction.
   // This prevents concurrent migration workers from both attempting the same
   // CHECK-constraint rebuild based on a stale pre-transaction schema snapshot.
-  const eventTx = await client.transaction('write');
+  const eventTx = await beginMigrationTransaction(client);
   try {
     const eventTable = await eventTx.execute(
       "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'action_receipt_events'",
