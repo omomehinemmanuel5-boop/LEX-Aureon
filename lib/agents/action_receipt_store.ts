@@ -127,7 +127,7 @@ export async function appendActionReceiptEvent(
       const lastType = rows[rows.length - 1].event_type;
       const allowedNext: Record<string, ActionReceiptEventType[]> = {
         admitted: ['started'],
-        started: ['completed', 'failed'],
+        started: ['completed', 'failed', 'unverified'],
       };
       if (!allowedNext[String(lastType)]?.includes(input.eventType)) {
         throw new Error('action_receipt_lifecycle_transition_invalid');
