@@ -272,33 +272,15 @@ export interface PraxisActionSamplingInput {
 }
 
 /**
- * Repository-only actions are not events in the live runtime trajectory.
- * Exempt only the exact GitHub tool operations whose implementation validates
- * a reviewable `fix/` or `govern/` branch (or a read-only patch preview). A
- * default-branch write is deliberately NOT exempt because it can deploy.
+ * A read-only repository patch preview is not a live runtime event. Keep the
+ * exemption exact: actual branch creation, commits, PRs, deployments and
+ * external effects remain governed and measured.
  */
 export function isReviewableRepositoryAction(
   toolName: string,
   args: Record<string, unknown>,
 ): boolean {
-  const validBranch = (value: unknown): value is string =>
-    typeof value === 'string'
-    && value.length > 0
-    && value.length <= 100
-    && (value.startsWith('fix/') || value.startsWith('govern/'))
-    && !value.includes('..')
-    && !value.includes(' ')
-    && !/[\u0000-\u001f\u007f]/.test(value)
-    && !value.endsWith('/')
-    && !value.includes('//');
-
-  if (toolName === 'patch_file' && args.dry_run === true) return true;
-  // Creating a branch changes only a Git ref; it does not commit code or
-  // start a Vercel preview deployment. Commits and PRs can trigger external
-  // builds/deployments, so they remain part of the governed runtime boundary
-  // until preview-environment isolation is independently established.
-  if (toolName === 'create_branch') return validBranch(args.branch);
-  return false;
+  return toolName === 'patch_file' && args.dry_run === true;
 }
 
 /**
