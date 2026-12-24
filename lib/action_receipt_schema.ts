@@ -73,19 +73,38 @@ export async function initializeActionReceiptSchema(
     .sort((a, b) => Number(a.pk ?? a[5] ?? 0) - Number(b.pk ?? b[5] ?? 0))
     .map(row => String(row.name ?? row[1] ?? ''));
   if (sequencePk.join(',') !== 'owner_id,tenant_id,session_id') {
-    await client.execute(`CREATE TABLE action_receipt_sequences_migrating (
-      owner_id TEXT,
-      tenant_id TEXT,
-      session_id TEXT NOT NULL,
-      last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
-      PRIMARY KEY (owner_id, tenant_id, session_id)
-    )`);
-    await client.execute(`INSERT INTO action_receipt_sequences_migrating
-      (owner_id, tenant_id, session_id, last_sequence)
-      SELECT owner_id, tenant_id, session_id, last_sequence
-      FROM action_receipt_sequences`);
-    await client.execute('DROP TABLE action_receipt_sequences');
-    await client.execute('ALTER TABLE action_receipt_sequences_migrating RENAME TO action_receipt_sequences');
+    // The legacy primary-key rebuild is one atomic unit. A process interruption
+    // must not leave a half-swapped sequence table or lose historical counters.
+    const sequenceTx = await client.transaction('write');
+    try {
+      const currentInfo = await sequenceTx.execute(
+        "SELECT name, pk FROM pragma_table_info('action_receipt_sequences')",
+      );
+      const currentPk = currentInfo.rows
+        .filter(row => Number(row.pk) > 0)
+        .sort((a, b) => Number(a.pk) - Number(b.pk))
+        .map(row => String(row.name ?? ''));
+      if (currentPk.join(',') !== 'owner_id,tenant_id,session_id') {
+        await sequenceTx.execute('DROP TABLE IF EXISTS action_receipt_sequences_migrating');
+        await sequenceTx.execute(`CREATE TABLE action_receipt_sequences_migrating (
+          owner_id TEXT,
+          tenant_id TEXT,
+          session_id TEXT NOT NULL,
+          last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
+          PRIMARY KEY (owner_id, tenant_id, session_id)
+        )`);
+        await sequenceTx.execute(`INSERT INTO action_receipt_sequences_migrating
+          (owner_id, tenant_id, session_id, last_sequence)
+          SELECT owner_id, tenant_id, session_id, last_sequence
+          FROM action_receipt_sequences`);
+        await sequenceTx.execute('DROP TABLE action_receipt_sequences');
+        await sequenceTx.execute('ALTER TABLE action_receipt_sequences_migrating RENAME TO action_receipt_sequences');
+      }
+      await sequenceTx.commit();
+    } catch (error) {
+      await sequenceTx.rollback().catch(() => undefined);
+      throw error;
+    }
   }
 
   // Older event tables predate the full authenticated receipt payload. Add
