@@ -157,7 +157,7 @@ export interface AgentRunContext {
   /** Authenticated owner the run is authorized under. Set by the server, never by the model. */
   ownerId: string;
   /** Authenticated tenant scope; set by the server, never by the model. */
-  tenantId?: string;
+  tenantId?: string | null;
   /** Unique per execution attempt. Set by the server, one per request. */
   runId: string;
   /** Client disconnect or abort. Checked before every turn and tool call. */
