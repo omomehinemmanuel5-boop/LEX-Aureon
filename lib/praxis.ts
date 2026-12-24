@@ -263,7 +263,7 @@ export type PraxisToolRisk = 'read' | 'recovery' | 'write' | 'external' | 'destr
 export interface PraxisActionSamplingInput {
   toolName: string;
   risk: PraxisToolRisk;
-  cacheHit: boolean;
+  cacheHit?: boolean;
   refused?: boolean;
   recoveryAdvanced?: boolean;
   repositoryOnly?: boolean;
