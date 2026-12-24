@@ -156,6 +156,8 @@ export interface AgentRunContext {
   actorId: string;
   /** Authenticated owner the run is authorized under. Set by the server, never by the model. */
   ownerId: string;
+  /** Authenticated tenant scope; set by the server, never by the model. */
+  tenantId?: string;
   /** Unique per execution attempt. Set by the server, one per request. */
   runId: string;
   /** Client disconnect or abort. Checked before every turn and tool call. */
@@ -196,7 +198,7 @@ export function buildLoopTools(
             ctx.signal,
             'internal',
             ctx.ownerId,
-            null,
+            ctx.tenantId ?? null,
             undefined,
             true,
           );
@@ -220,7 +222,7 @@ export function buildLoopTools(
         ctx.signal,
         'internal',
         ctx.ownerId,
-        null,
+        ctx.tenantId ?? null,
         undefined,
         true,
       );
