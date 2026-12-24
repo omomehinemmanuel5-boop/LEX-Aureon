@@ -1201,7 +1201,7 @@ export async function log_decision({
 export async function narrate_origin({ component }: { component?: string }): Promise<string> {
   try {
     return await narrateOrigin(component);
-  } catch (e) { return `Error: ${String(e)}`; }
+  } catch (e) { throw new Error(`Origin narrative read failed: ${String(e)}`); }
 }
 
 // ── declare_trajectory_plan / get_trajectory_status (2026-09-06) ──────────────
