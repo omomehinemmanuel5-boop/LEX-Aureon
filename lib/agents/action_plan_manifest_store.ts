@@ -209,7 +209,7 @@ export async function createActionPlanManifest(
         input.manifest.source, manifestHash, json, input.manifest.createdAt],
     });
     const selected = await tx.execute({
-      sql: `SELECT owner_id, tenant_id, session_id, plan_id, source, manifest_hash, manifest_json
+      sql: `SELECT owner_id, tenant_id, session_id, plan_id, source, manifest_hash, manifest_json, created_at
         FROM action_plan_manifests
         WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND plan_id = ? LIMIT 1`,
       args: [input.ownerId, input.tenantId, input.sessionId, input.manifest.planId],
@@ -238,7 +238,7 @@ export async function readActionPlanManifest(scope: {
   const client = getClient() as unknown as SqlClient;
   await ensureSchema(client);
   const result = await client.execute({
-    sql: `SELECT owner_id, tenant_id, session_id, plan_id, source, manifest_hash, manifest_json
+    sql: `SELECT owner_id, tenant_id, session_id, plan_id, source, manifest_hash, manifest_json, created_at
       FROM action_plan_manifests
       WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND plan_id = ? LIMIT 1`,
     args: [scope.ownerId, scope.tenantId, scope.sessionId, scope.planId],
