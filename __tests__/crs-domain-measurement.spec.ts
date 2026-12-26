@@ -22,7 +22,7 @@ function actionInput(): ActionEvaluationInput {
       principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
       capabilityAllowed: true, policyAllowed: true, mandateSatisfied: false,
       approvalRequired: false, approvalSatisfied: false,
-      evidenceIds: Array.from({ length: 8 }, (_, i) => `auth-${i + 1}`),
+      evidence: { principal: 'auth-1', owner: 'auth-2', tenant: 'auth-3', session: 'auth-4', capability: 'auth-5', policy: 'auth-6', mandate: 'auth-7', approval: 'auth-8' },
     },
   };
 }
