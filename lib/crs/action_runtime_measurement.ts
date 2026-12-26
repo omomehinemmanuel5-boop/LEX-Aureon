@@ -1,4 +1,4 @@
-import { getClient } from '../db';
+import { readActionReceiptEvidence } from '../agents/action_receipt_store';
 import {
   validateActionReceiptLineage,
   type ActionReceiptLineageEvent,
@@ -136,33 +136,15 @@ export async function measureActionSession(
     };
   }
 
-  const result = await getClient().execute({
-    sql: `SELECT event_id, owner_id, tenant_id, session_id, action_id, event_sequence,
-      event_type, action_hash, parent_action_ids, provenance_graph_hash
-      FROM action_receipt_events
-      WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
-      ORDER BY event_sequence ASC`,
-    args: [scope.ownerId, scope.tenantId, scope.sessionId],
-  });
-
-  const events: ActionReceiptLineageEvent[] = (result.rows ?? []).map(row => {
-    let parents: unknown = row.parent_action_ids;
-    if (typeof parents === 'string') {
-      try { parents = JSON.parse(parents); } catch { parents = null; }
-    }
+  const receiptRead = await readActionReceiptEvidence(scope);
+  if (!receiptRead.validation.valid && receiptRead.events.length === 0) {
     return {
-      eventId: String(row.event_id ?? ''),
-      ownerId: String(row.owner_id ?? ''),
-      tenantId: String(row.tenant_id ?? ''),
-      sessionId: String(row.session_id ?? ''),
-      actionId: String(row.action_id ?? ''),
-      eventSequence: Number(row.event_sequence),
-      eventType: row.event_type as ActionReceiptLineageEvent['eventType'],
-      actionHash: String(row.action_hash ?? ''),
-      provenanceGraphHash: String(row.provenance_graph_hash ?? ''),
-      parentActionIds: Array.isArray(parents) ? parents as string[] : [],
+      status: 'invalid',
+      measurement: null,
+      reason: receiptRead.validation.reason,
+      sourceEventCount: 0,
+      completedActionCount: 0,
     };
-  });
-
-  return buildActionMeasurementFromEvents(events, scope);
+  }
+  return buildActionMeasurementFromEvents(receiptRead.events, scope);
 }
