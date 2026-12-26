@@ -1885,10 +1885,20 @@ async function executeGovernedToolStructuredInternal(
   // recovery decision, approval state, or canonical CRS state.
   let actionMeasurement: ActionRuntimeMeasurementResult | undefined;
   if (handlerInvoked && actionReceiptStarted && tenantId) {
+    let measurementTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      actionMeasurement = await measureActionSession({ ownerId, tenantId, sessionId });
+      // Bound the evidence-only sidecar so a slow receipt read cannot consume
+      // the governed action's route budget or delay its authoritative result.
+      actionMeasurement = await Promise.race([
+        measureActionSession({ ownerId, tenantId, sessionId }),
+        new Promise<undefined>(resolve => {
+          measurementTimer = setTimeout(() => resolve(undefined), 750);
+        }),
+      ]);
     } catch {
       actionMeasurement = undefined;
+    } finally {
+      if (measurementTimer) clearTimeout(measurementTimer);
     }
   }
   let recoveryAdvanced = false;
