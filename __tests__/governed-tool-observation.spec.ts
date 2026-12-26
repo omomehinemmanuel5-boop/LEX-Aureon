@@ -265,6 +265,8 @@ describe('governed tool stability observations', () => {
 
   it('fails closed to unknown when a resource-specific verifier throws', async () => {
     const tool = vi.fn(async () => 'GitHub write response received.');
+    const before = JSON.stringify(mocks.rows.get(SESSION));
+    mocks.shouldAdvanceRecoveryPlane.mockReturnValue(true);
     const verifier = vi.fn(async () => { throw new Error('verification endpoint unavailable'); });
     const result = await executeGovernedToolStructured(
       'write_file',
@@ -276,10 +278,15 @@ describe('governed tool stability observations', () => {
     expect(result.verification?.status).toBe('unknown');
     expect(result.verification?.summary).toContain('verifier failed');
     expect(verifier).toHaveBeenCalledOnce();
+    expect(mocks.advanceRecoveryPlane).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.rows.get(SESSION))).toBe(before);
+    expect(mocks.dbExecute.mock.calls.some(([query]) => typeof query === 'object' && query !== null && 'sql' in query && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'))).toBe(false);
   });
 
   it('preserves an explicit resource-verifier rejection as failed', async () => {
     const tool = vi.fn(async () => 'GitHub adapter rejected the requested change.');
+    const before = JSON.stringify(mocks.rows.get(SESSION));
+    mocks.shouldAdvanceRecoveryPlane.mockReturnValue(true);
     const verifier = vi.fn(async () => ({
       status: 'failed' as const,
       summary: 'The provider explicitly rejected the resource mutation.',
@@ -296,6 +303,9 @@ describe('governed tool stability observations', () => {
       summary: 'The provider explicitly rejected the resource mutation.',
     });
     expect(verifier).toHaveBeenCalledOnce();
+    expect(mocks.advanceRecoveryPlane).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.rows.get(SESSION))).toBe(before);
+    expect(mocks.dbExecute.mock.calls.some(([query]) => typeof query === 'object' && query !== null && 'sql' in query && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'))).toBe(false);
   });
 
   it('does not count read-only inspections as recovery stability observations', async () => {
