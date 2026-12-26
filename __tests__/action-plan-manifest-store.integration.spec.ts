@@ -22,8 +22,8 @@ const manifest = {
 };
 
 describe('action plan manifest — embedded libSQL integration', () => {
-  let client: Client | undefined;
-  let directory: string | undefined;
+  let client!: Client;
+  let directory!: string;
 
   beforeEach(async () => {
     if (!directory) directory = await mkdtemp(join(tmpdir(), 'lex-action-plan-manifest-'));
@@ -32,10 +32,10 @@ describe('action plan manifest — embedded libSQL integration', () => {
     await client.execute('DROP TABLE IF EXISTS action_plan_manifests');
   });
 
-  afterEach(async () => { if (client) await client.close(); });
+  afterEach(async () => { await client.close(); });
 
   afterAll(async () => {
-    if (directory) await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   });
 
   it('persists an immutable manifest and verifies its canonical hash on read', async () => {
