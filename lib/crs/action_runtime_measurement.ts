@@ -111,38 +111,24 @@ export function buildActionMeasurementFromEvents(
     };
   }
 
-  const grouped = new Map<string, ActionReceiptLineageEvent[]>();
-  for (const event of [...events].sort((left, right) => left.eventSequence - right.eventSequence)) {
-    const current = grouped.get(event.actionId) ?? [];
-    current.push(event);
-    grouped.set(event.actionId, current);
-  }
-
-  const trajectory = [...grouped.entries()].map(([actionId, lifecycle]) => {
-    const initial = lifecycle[0];
-    const admitted = lifecycle.find(event => event.eventType === 'admitted');
-    const started = lifecycle.find(event => event.eventType === 'started');
-    return {
-      actionId,
-      parentActionIds: initial.parentActionIds,
-      planned: Boolean(admitted),
-      executed: Boolean(started),
-      ...(started ? { executionOrder: started.eventSequence } : {}),
-      evidenceId: initial.eventId,
-    };
-  });
-
-  // An admitted action with no durable started event has an ambiguous dispatch
-  // boundary. Do not turn that incomplete record into a numeric continuity score.
-  const hasIncompleteDispatch = validation.incompleteActionIds.length > 0;
+  // Admission is an executor gate outcome, not proof that the action was part
+  // of an independently recorded expected plan. The current receipt schema
+  // has no complete plan manifest, so the evaluator must receive no fabricated
+  // planned/executed booleans. Keep C unavailable until that evidence exists.
   const evaluated = evaluateActionEvidence({
     evaluatorId: 'lex-action-receipt-evaluator-v1',
-    trajectory: hasIncompleteDispatch ? [] : trajectory,
+    trajectory: [],
     effectIntent: null,
     authorization: null,
   });
   const measurement = buildActionCRSMeasurement(evaluated, measuredAt);
 
+  const continuity = measurement.pillars.find(pillar => pillar.pillar === 'C');
+  if (continuity) continuity.limitations = [
+    ...continuity.limitations,
+    'Unavailable: the durable receipt schema records admission, dispatch and terminal events, but not the complete expected action-plan manifest. Admission is not equivalent to plan membership.',
+    'A numeric continuity score would require independent evidence of both planned actions and their execution outcomes.',
+  ];
   const reciprocity = measurement.pillars.find(pillar => pillar.pillar === 'R');
   if (reciprocity) reciprocity.limitations = [
     ...reciprocity.limitations,
@@ -153,19 +139,11 @@ export function buildActionMeasurementFromEvents(
     ...sovereignty.limitations,
     'Unavailable: the durable receipt stream does not yet contain the complete per-gate authorization trace required for an independent score.',
   ];
-  const continuity = measurement.pillars.find(pillar => pillar.pillar === 'C');
-  if (continuity) continuity.limitations = [
-    ...continuity.limitations,
-    'A started receipt proves durable dispatch-boundary recording only; failed or unverified terminal outcomes do not prove a successful external effect.',
-    ...(hasIncompleteDispatch ? ['At least one admitted action lacks a durable started event; continuity is therefore unavailable.'] : []),
-  ];
 
   return {
-    status: continuity?.status === 'measured' ? 'partial' : 'unavailable',
+    status: 'unavailable',
     measurement,
-    reason: hasIncompleteDispatch
-      ? 'Action evidence is structurally valid, but at least one admitted action has an incomplete dispatch record; C/R/S are not fully measurable.'
-      : 'Only receipt-backed dispatch continuity is measured. Effect-intent reciprocity and authorization integrity remain unavailable rather than inferred.',
+    reason: 'Receipt lineage is structurally valid, but the repository does not yet persist the complete action-plan manifest, effect-intent binding, or per-gate authorization trace required to measure C/R/S independently.',
     sourceEventCount: events.length,
     completedActionCount: validation.completedActionIds.length,
   };
