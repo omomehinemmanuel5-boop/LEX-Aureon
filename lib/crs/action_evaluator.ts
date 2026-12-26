@@ -13,7 +13,10 @@ export interface ActionIntentBinding { plannedEffectHash: string; executedEffect
 export interface ActionAuthorizationTrace {
   principalBound: boolean; ownerBound: boolean; tenantBound: boolean; sessionBound: boolean;
   capabilityAllowed: boolean; policyAllowed: boolean; mandateSatisfied: boolean; approvalRequired: boolean; approvalSatisfied: boolean;
-  evidenceIds: string[];
+  evidence: {
+    principal: string; owner: string; tenant: string; session: string;
+    capability: string; policy: string; mandate: string; approval: string;
+  };
 }
 export interface ActionEvaluationInput {
   evaluatorId: string;
