@@ -11,7 +11,7 @@ import {
 } from './action_provenance_crs';
 import { currentActionProvenance, deriveParentActionReceiptIds, recordExecutorActionProvenance } from './action_provenance_context';
 import { appendActionReceiptEvent } from './action_receipt_store';
-import { measureActionSession, type ActionRuntimeMeasurementResult } from '../crs/action_runtime_measurement';
+import { isActionMeasurementShadowEnabled, measureActionSession, type ActionRuntimeMeasurementResult } from '../crs/action_runtime_measurement';
 import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type DelegationRecord, type EffectEnvelope, type FieldProvenance, type PrincipalMandate } from './principal_mandate';
 /**
  * Constitutional tool executor.
@@ -1884,11 +1884,11 @@ async function executeGovernedToolStructuredInternal(
   // intentionally non-authoritative: failures cannot change the action result,
   // recovery decision, approval state, or canonical CRS state.
   let actionMeasurement: ActionRuntimeMeasurementResult | undefined;
-  if (handlerInvoked && actionReceiptStarted && tenantId) {
+  if (isActionMeasurementShadowEnabled() && handlerInvoked && actionReceiptStarted && tenantId) {
     let measurementTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      // Bound the evidence-only sidecar so a slow receipt read cannot consume
-      // the governed action's route budget or delay its authoritative result.
+      // The opt-in evidence-only sidecar can delay this response by at most
+      // 750ms, but cannot alter the already-determined action or governance result.
       actionMeasurement = await Promise.race([
         measureActionSession({ ownerId, tenantId, sessionId }),
         new Promise<undefined>(resolve => {
