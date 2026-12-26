@@ -312,6 +312,7 @@ Convention:
 |---|---|---|---|
 | ChatGPT | 2026-12-19 | MCP catalogue versioning, TypeScript SDK polling watcher, tests, and sync documentation (`fix/lex-mcp-catalogue-sync-2026-12-19`) | Implement profile-scoped catalogue versioning and SDK polling; verify and open PR only |
 | ChatGPT | 2026-12-24 | Recovery trigger/sampling policy, PRAXIS policy boundary, regression tests (`fix/recovery-single-mutation-per-action`) | Prevent read-capability tools from advancing recovery or mutating trajectory; prevent duplicate trajectory writes per governed request; validate only, no merge/deploy |
+| ChatGPT | 2026-12-26 | Receipt-backed action measurement service, executor result propagation, tests (`feat/crs-action-measurement-runtime-v1`) | Wire descriptive action-domain measurement from authenticated receipt evidence; keep R/S unavailable without independent evidence; no authority or live CRS mutation |
 
 ---
 
@@ -691,3 +692,5 @@ Build it like it matters — because it does.
 [2026-12-24] FIX: Read receipt verification now treats any normally resolved read handler as successful, including an empty file. This is safe because all registered read adapters throw on transport, lookup, and storage failures rather than returning in-band error text. Write handlers retain the non-empty/unknown semantics. Validation: gateway and read-adapter regression tests passed on c23450e2.
 
 [2026-12-24] FIX: Simulated `run_governance` now throws on a non-success HTTP response, so a failed simulation cannot be marked as a completed read receipt. Corrected function-specific error labels for governance, receipt, Vercel-log and self-reflection readers. Validation: new 503 regression and exact-head CI pending.
+
+[2026-12-26] CRS MEASUREMENT WIRING: Added a read-only action-domain measurement path over the authenticated owner/tenant/session receipt stream and surfaced its result from governed executor/trajectory responses. C measures admitted-to-started dispatch coverage only; failed/unverified terminal receipts do not prove external success. R remains unavailable without an independently authenticated planned/executed effect binding, and S remains unavailable without per-gate authorization evidence. Invalid/cross-scope or incomplete receipt streams do not produce a numeric C score. Measurement is descriptive only and cannot authorize, advance recovery, or mutate live CRS state. Validation: targeted tests and exact-head CI pending.
