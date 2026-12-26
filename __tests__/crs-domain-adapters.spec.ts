@@ -395,7 +395,7 @@ it('passes deterministic action evaluator outputs through the action adapter', (
       principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
       capabilityAllowed: true, policyAllowed: true, mandateSatisfied: true,
       approvalRequired: false, approvalSatisfied: false,
-      evidenceIds: ['g1','g2','g3','g4','g5','g6','g7','g8'],
+      evidence: { principal: 'g1', owner: 'g2', tenant: 'g3', session: 'g4', capability: 'g5', policy: 'g6', mandate: 'g7', approval: 'g8' },
     },
   });
   const measurement = buildActionCRSMeasurement(evaluated, '2026-12-23T00:00:00.000Z');
