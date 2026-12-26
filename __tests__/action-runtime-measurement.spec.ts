@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildActionMeasurementFromEvents,
+  isActionMeasurementShadowEnabled,
   type ActionMeasurementScope,
 } from '@/lib/crs/action_runtime_measurement';
 import type { ActionReceiptLineageEvent } from '@/lib/agents/action_receipt_lineage';
@@ -36,6 +37,13 @@ function event(
 }
 
 describe('receipt-backed action runtime measurement', () => {
+  it('keeps the runtime receipt-read sidecar disabled unless explicitly opted in', () => {
+    expect(isActionMeasurementShadowEnabled(undefined)).toBe(false);
+    expect(isActionMeasurementShadowEnabled('0')).toBe(false);
+    expect(isActionMeasurementShadowEnabled('true')).toBe(false);
+    expect(isActionMeasurementShadowEnabled('1')).toBe(true);
+  });
+
   it('withholds all action scores when plan, effect-binding and authorization evidence are absent', () => {
     const result = buildActionMeasurementFromEvents([
       event('admitted-a', 1, 'admitted'),
