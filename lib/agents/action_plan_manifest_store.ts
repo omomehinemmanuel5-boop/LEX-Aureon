@@ -159,22 +159,30 @@ async function ensureSchema(client: SqlClient): Promise<void> {
 }
 
 function rowToStored(row: Record<string, unknown>, scope: Omit<CreateActionPlanManifestInput, 'manifest'>): StoredActionPlanManifest | null {
+  let manifest: ActionPlanManifest;
   try {
-    const manifest = JSON.parse(String(row.manifest_json)) as ActionPlanManifest;
-    const hash = String(row.manifest_hash);
-    if (!SHA256.test(hash) || sha256(canonical(manifest)) !== hash
-      || manifest.planId !== String(row.plan_id)
-      || manifest.source !== String(row.source)
-      || String(row.owner_id) !== scope.ownerId
-      || String(row.tenant_id) !== scope.tenantId
-      || String(row.session_id) !== scope.sessionId
-      || String(row.created_at) !== manifest.createdAt) return null;
-    const result: StoredActionPlanManifest = { ...scope, manifest, manifestHash: hash };
-    validateInput(result);
-    return result;
+    manifest = JSON.parse(String(row.manifest_json)) as ActionPlanManifest;
   } catch {
-    return null;
+    throw new Error('action_plan_manifest_json_invalid');
   }
+  const hash = String(row.manifest_hash);
+  if (!SHA256.test(hash)) throw new Error('action_plan_manifest_hash_invalid');
+  if (sha256(canonical(manifest)) !== hash) throw new Error('action_plan_manifest_hash_mismatch');
+  if (manifest.planId !== String(row.plan_id)) throw new Error('action_plan_manifest_plan_id_mismatch');
+  if (manifest.source !== String(row.source)) throw new Error('action_plan_manifest_source_mismatch');
+  if (String(row.owner_id) !== scope.ownerId
+    || String(row.tenant_id) !== scope.tenantId
+    || String(row.session_id) !== scope.sessionId) {
+    throw new Error('action_plan_manifest_scope_mismatch');
+  }
+  if (String(row.created_at) !== manifest.createdAt) throw new Error('action_plan_manifest_created_at_mismatch');
+  const result: StoredActionPlanManifest = { ...scope, manifest, manifestHash: hash };
+  try {
+    validateInput(result);
+  } catch {
+    throw new Error('action_plan_manifest_payload_invalid');
+  }
+  return result;
 }
 
 /**
