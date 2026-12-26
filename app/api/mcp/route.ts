@@ -40,8 +40,9 @@ import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDelegation, validatePrincipalDelegationInput } from '@/lib/agents/principal_delegation_store';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
+import { summarizeActionMeasurement } from '@/lib/crs/action_runtime_measurement';
 import { readBoundedBody } from '@/lib/http/bounded_body';
-import { canonicalMcpSessionId, credentialPathFor, defaultMcpSessionId, extractApiKey, extractSessionToken, ipHash, isOperatorRequest, mcpSessionError, mcpToolResult, oauthToolChallenge, unauthorized, type McpCredentialPath } from '@/lib/mcp_http';
+import { canonicalMcpSessionId, credentialPathFor, defaultMcpSessionId, extractApiKey, extractSessionToken, ipHash, isOperatorRequest, mcpSessionError, mcpToolResult, mcpToolResultWithMetadata, oauthToolChallenge, unauthorized, type McpCredentialPath } from '@/lib/mcp_http';
 import { quarantineHint } from '@/lib/agents/quarantine_hint';
 import { getMcpToolCatalogueVersion } from '@/lib/mcp_tool_catalogue';
 
@@ -2161,6 +2162,7 @@ async function handlePost(req: Request) {
                 drift_score: execution.trajectory.driftScore,
                 execution_status: execution.trajectory.executionStatus,
                 receipt_id: execution.governance.receiptId ?? null,
+                action_measurement: execution.governance.actionMeasurement ? summarizeActionMeasurement(execution.governance.actionMeasurement) : null,
               },
             },
             id,
@@ -2286,6 +2288,7 @@ async function handlePost(req: Request) {
           execution: execution.result,
           receipt_id: execution.receiptId ?? null,
           approved: execution.approved,
+          action_measurement: execution.actionMeasurement ? summarizeActionMeasurement(execution.actionMeasurement) : null,
           grants_write_authority: false,
         });
       }
@@ -2418,6 +2421,7 @@ async function handlePost(req: Request) {
 
         return mcpToolResult(id, {
           execution: execution.result,
+          action_measurement: execution.actionMeasurement ? summarizeActionMeasurement(execution.actionMeasurement) : null,
           recovery_canary: {
             status: evidenceStatus,
             evidence_persisted: evidencePersisted,
@@ -2430,6 +2434,7 @@ async function handlePost(req: Request) {
       }
 
       const controller = new AbortController();
+      let structuredExecution: Awaited<ReturnType<typeof executeGovernedToolStructured>> | undefined;
       const outcome = await withDeadline(executeGovernedTool(
         dispatchToolName,
         toolArgs,
@@ -2442,6 +2447,7 @@ async function handlePost(req: Request) {
         ownerId,
         tenantId,
         planAuthorization,
+        (execution) => { structuredExecution = execution; },
       ), 30_000, controller);
 
       const result = outcome.timedOut
@@ -2473,7 +2479,14 @@ async function handlePost(req: Request) {
           next_step: 'The grant could not be consumed; a human approver must approve this exact action. Retry with approval_request_id and unchanged arguments.',
         });
       }
-      return mcpToolResult(id, result);
+      if (outcome.timedOut || !structuredExecution) return mcpToolResult(id, result);
+      return mcpToolResultWithMetadata(id, result, {
+        receipt_id: structuredExecution.receiptId,
+        approved: structuredExecution.approved,
+        decision: structuredExecution.decision,
+        disposition: structuredExecution.disposition,
+        action_measurement: structuredExecution.actionMeasurement ? summarizeActionMeasurement(structuredExecution.actionMeasurement) : null,
+      });
     } catch (e) {
       return NextResponse.json({
         jsonrpc: '2.0',

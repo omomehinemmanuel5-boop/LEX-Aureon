@@ -11,6 +11,7 @@ import {
 } from './action_provenance_crs';
 import { currentActionProvenance, deriveParentActionReceiptIds, recordExecutorActionProvenance } from './action_provenance_context';
 import { appendActionReceiptEvent } from './action_receipt_store';
+import { isActionMeasurementShadowEnabled, measureActionSession, type ActionRuntimeMeasurementResult } from '../crs/action_runtime_measurement';
 import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type DelegationRecord, type EffectEnvelope, type FieldProvenance, type PrincipalMandate } from './principal_mandate';
 /**
  * Constitutional tool executor.
@@ -450,6 +451,8 @@ export interface GovernedToolExecution {
   /** True only when the interceptor admitted this exact call before policy evaluation. */
   interceptorApproved?: boolean;
   verification?: PostActionVerification;
+  /** Descriptive receipt-backed action measurement; never an authorization input. */
+  actionMeasurement?: ActionRuntimeMeasurementResult;
   disposition: GovernanceDisposition;
 }
 
@@ -1877,6 +1880,27 @@ async function executeGovernedToolStructuredInternal(
       actionRoot.receiptStatus = 'incomplete';
     }
   }
+  // Measurement is a read-only sidecar over the durable receipt stream. It is
+  // intentionally non-authoritative: failures cannot change the action result,
+  // recovery decision, approval state, or canonical CRS state.
+  let actionMeasurement: ActionRuntimeMeasurementResult | undefined;
+  if (isActionMeasurementShadowEnabled() && handlerInvoked && actionReceiptStarted && tenantId) {
+    let measurementTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // The opt-in evidence-only sidecar can delay this response by at most
+      // 750ms, but cannot alter the already-determined action or governance result.
+      actionMeasurement = await Promise.race([
+        measureActionSession({ ownerId, tenantId, sessionId }),
+        new Promise<undefined>(resolve => {
+          measurementTimer = setTimeout(() => resolve(undefined), 750);
+        }),
+      ]);
+    } catch {
+      actionMeasurement = undefined;
+    } finally {
+      if (measurementTimer) clearTimeout(measurementTimer);
+    }
+  }
   let recoveryAdvanced = false;
   if (shouldAdvanceRecoveryForResult(toolName, args, cachedResultText ?? '', cached.cacheHit)
     && shouldAdvanceRecoveryPlane(canonicalRead.state)) {
@@ -1959,6 +1983,7 @@ async function executeGovernedToolStructuredInternal(
     risk: policy.risk,
     policy,
     verification,
+    ...(actionMeasurement ? { actionMeasurement } : {}),
   };
 }
 
@@ -2008,6 +2033,7 @@ export async function executeGovernedTool(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
+  onStructuredResult?: (execution: GovernedToolExecution) => void,
 ): Promise<string> {
   const execution = await executeGovernedToolStructured(
     toolName,
@@ -2022,5 +2048,6 @@ export async function executeGovernedTool(
     tenantId,
     planAuthorization,
   );
+  onStructuredResult?.(execution);
   return execution.result;
 }
