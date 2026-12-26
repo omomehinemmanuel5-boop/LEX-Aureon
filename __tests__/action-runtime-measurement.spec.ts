@@ -36,34 +36,35 @@ function event(
 }
 
 describe('receipt-backed action runtime measurement', () => {
-  it('measures dispatch continuity while keeping effect reciprocity and sovereignty unavailable', () => {
+  it('withholds all action scores when plan, effect-binding and authorization evidence are absent', () => {
     const result = buildActionMeasurementFromEvents([
       event('admitted-a', 1, 'admitted'),
       event('started-a', 2, 'started'),
       event('completed-a', 3, 'completed'),
     ], scope, '2026-12-26T00:00:00.000Z');
 
-    expect(result.status).toBe('partial');
+    expect(result.status).toBe('unavailable');
     expect(result.measurement?.domain).toBe('action');
     expect(result.measurement?.pillars).toMatchObject([
-      { pillar: 'C', status: 'measured', value: 1, sampleCount: 1 },
+      { pillar: 'C', status: 'unavailable', value: null, sampleCount: 0 },
       { pillar: 'R', status: 'unavailable', value: null, sampleCount: 0 },
       { pillar: 'S', status: 'unavailable', value: null, sampleCount: 0 },
     ]);
+    expect(result.measurement?.pillars[0].limitations.join(' ')).toContain('complete expected action-plan manifest');
     expect(result.measurement?.pillars[1].limitations.join(' ')).toContain('planned-versus-executed effect binding');
     expect(result.measurement?.pillars[2].limitations.join(' ')).toContain('per-gate authorization trace');
   });
 
-  it('does not equate an unverified terminal outcome with verified external success', () => {
+  it('does not infer a continuity score from an unverified terminal receipt', () => {
     const result = buildActionMeasurementFromEvents([
       event('admitted-a', 1, 'admitted'),
       event('started-a', 2, 'started'),
       event('unverified-a', 3, 'unverified'),
     ], scope);
 
-    expect(result.status).toBe('partial');
-    expect(result.measurement?.pillars[0]).toMatchObject({ status: 'measured', value: 1 });
-    expect(result.measurement?.pillars[0].limitations.join(' ')).toContain('do not prove a successful external effect');
+    expect(result.status).toBe('unavailable');
+    expect(result.measurement?.pillars[0]).toMatchObject({ status: 'unavailable', value: null });
+    expect(result.measurement?.pillars[0].limitations.join(' ')).toContain('complete expected action-plan manifest');
     expect(result.completedActionCount).toBe(0);
   });
 
