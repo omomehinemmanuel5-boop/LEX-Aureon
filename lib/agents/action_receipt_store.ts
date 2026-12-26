@@ -200,53 +200,7 @@ export async function appendActionReceiptEvent(
 export async function readActionReceiptLineage(
   scope: { ownerId: string; tenantId: string; sessionId: string },
 ): Promise<ActionReceiptLineageValidation> {
-  if (!nonEmpty(scope?.ownerId) || scope.ownerId.length > 256
-    || !nonEmpty(scope?.tenantId) || scope.tenantId.length > 256
-    || !nonEmpty(scope?.sessionId) || scope.sessionId.length > 256) {
-    return validateActionReceiptLineage(null, scope?.sessionId ?? '');
-  }
-  const client = getClient() as ReturnType<typeof getClient> & {
-    execute?: (statement: { sql: string; args: unknown[] }) => Promise<{
-      rows?: Array<Record<string, unknown>>;
-    }>;
-  };
-  if (typeof client.execute !== 'function') {
-    return validateActionReceiptLineage(null, scope.sessionId);
-  }
-  const result = await client.execute({
-    sql: `SELECT event_id, owner_id, tenant_id, session_id, action_id, event_sequence,
-      event_type, action_hash, parent_action_ids, provenance_graph_hash
-      FROM action_receipt_events
-      WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
-      ORDER BY event_sequence ASC`,
-    args: [scope.ownerId, scope.tenantId, scope.sessionId],
-  });
-  const events = (result.rows ?? []).map(row => {
-    let parents: unknown = row.parent_action_ids;
-    if (typeof parents === 'string') {
-      try {
-        parents = JSON.parse(parents);
-      } catch {
-        parents = null;
-      }
-    }
-    return {
-      eventId: row.event_id,
-      ownerId: row.owner_id,
-      tenantId: row.tenant_id,
-      sessionId: row.session_id,
-      actionId: row.action_id,
-      eventSequence: Number(row.event_sequence),
-      eventType: row.event_type,
-      actionHash: row.action_hash,
-      provenanceGraphHash: row.provenance_graph_hash,
-      parentActionIds: parents,
-    };
-  });
-  return validateActionReceiptLineage(events, scope.sessionId, {
-    ownerId: scope.ownerId,
-    tenantId: scope.tenantId,
-  });
+  return (await readActionReceiptEvidence(scope)).validation;
 }
 
 export interface ActionReceiptEvidenceRead {
@@ -303,7 +257,7 @@ export async function readActionReceiptEvidence(
       eventType: row.event_type as ActionReceiptLineageEvent['eventType'],
       actionHash: String(row.action_hash ?? ''),
       provenanceGraphHash: String(row.provenance_graph_hash ?? ''),
-      parentActionIds: (Array.isArray(parents) ? parents : parents) as string[],
+      parentActionIds: parents as string[],
     };
   });
   return {
