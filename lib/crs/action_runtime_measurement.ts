@@ -137,12 +137,12 @@ export async function measureActionSession(
   }
 
   const receiptRead = await readActionReceiptEvidence(scope);
-  if (!receiptRead.validation.valid && receiptRead.events.length === 0) {
+  if (!receiptRead.validation.valid && receiptRead.validation.reason !== 'events_empty') {
     return {
       status: 'invalid',
       measurement: null,
       reason: receiptRead.validation.reason,
-      sourceEventCount: 0,
+      sourceEventCount: receiptRead.events.length,
       completedActionCount: 0,
     };
   }
