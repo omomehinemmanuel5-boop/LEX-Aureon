@@ -21,6 +21,58 @@ export interface ActionRuntimeMeasurementResult {
   completedActionCount: number;
 }
 
+export interface ActionMeasurementSummary {
+  status: ActionRuntimeMeasurementResult['status'];
+  reason: string;
+  source_event_count: number;
+  completed_action_count: number;
+  measurement: null | {
+    contract_version: string;
+    domain: 'action';
+    adapter_version: string;
+    measured_at: string;
+    pillars: Array<{
+      pillar: 'C' | 'R' | 'S';
+      status: 'measured' | 'unavailable' | 'invalid';
+      value: number | null;
+      sample_count: number;
+      method: string;
+      evaluator_id?: string;
+      evidence_count: number;
+      limitations: string[];
+    }>;
+  };
+}
+
+/** Compact transport view; raw receipt evidence remains in the immutable receipt stream. */
+export function summarizeActionMeasurement(
+  result: ActionRuntimeMeasurementResult,
+): ActionMeasurementSummary {
+  const measurement = result.measurement;
+  return {
+    status: result.status,
+    reason: result.reason,
+    source_event_count: result.sourceEventCount,
+    completed_action_count: result.completedActionCount,
+    measurement: measurement ? {
+      contract_version: measurement.contractVersion,
+      domain: 'action',
+      adapter_version: measurement.adapterVersion,
+      measured_at: measurement.measuredAt,
+      pillars: measurement.pillars.map(pillar => ({
+        pillar: pillar.pillar,
+        status: pillar.status,
+        value: pillar.value,
+        sample_count: pillar.sampleCount,
+        method: pillar.method,
+        ...(pillar.evaluatorId ? { evaluator_id: pillar.evaluatorId } : {}),
+        evidence_count: pillar.evidence.length,
+        limitations: pillar.limitations,
+      })),
+    } : null,
+  };
+}
+
 /**
  * Build a descriptive action-domain measurement from authenticated receipt
  * events. This function never mutates CRS state or grants execution authority.
