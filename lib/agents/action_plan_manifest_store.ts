@@ -90,7 +90,8 @@ function validateInput(input: CreateActionPlanManifestInput): void {
   }
   const ids = new Set<string>();
   const evidence = new Set<string>();
-  for (const action of input.manifest.actions) {
+  const positions = new Map<string, number>();
+  for (const [index, action] of input.manifest.actions.entries()) {
     if (!action || !nonEmpty(action.actionId, 128) || !nonEmpty(action.toolName, 128)
       || !SHA256.test(action.argsHash) || (action.effectHash !== null && !SHA256.test(action.effectHash))
       || !nonEmpty(action.evidenceId, 128) || !Array.isArray(action.parentActionIds)
@@ -103,6 +104,7 @@ function validateInput(input: CreateActionPlanManifestInput): void {
     }
     ids.add(action.actionId);
     evidence.add(action.evidenceId);
+    positions.set(action.actionId, index);
     const parents = [...action.parentActionIds].sort((a, b) => a.localeCompare(b));
     if (new Set(parents).size !== parents.length
       || parents.some((parent, index) => parent !== action.parentActionIds[index])
@@ -110,9 +112,12 @@ function validateInput(input: CreateActionPlanManifestInput): void {
       throw new Error('action_plan_manifest_parent_ids_invalid');
     }
   }
-  for (const action of input.manifest.actions) {
+  for (const [index, action] of input.manifest.actions.entries()) {
     if (action.parentActionIds.some(parent => !ids.has(parent))) {
       throw new Error('action_plan_manifest_parent_missing');
+    }
+    if (action.parentActionIds.some(parent => positions.get(parent)! >= index)) {
+      throw new Error('action_plan_manifest_parent_order_invalid');
     }
   }
 }
