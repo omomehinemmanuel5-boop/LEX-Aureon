@@ -87,12 +87,19 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
     : null;
   const auth = input.authorization;
   const authKeys = ['principalBound','ownerBound','tenantBound','sessionBound','capabilityAllowed','policyAllowed','mandateSatisfied','approvalSatisfied'] as const;
-  const authorizationIntegrity = auth && Array.isArray(auth.evidenceIds) && auth.evidenceIds.length === 8
-    && auth.evidenceIds.every(validId) && unique(auth.evidenceIds) && authKeys.every(key => typeof auth[key] === 'boolean')
+  const evidenceKeys = ['principal','owner','tenant','session','capability','policy','mandate','approval'] as const;
+  const namedEvidence = auth?.evidence;
+  const evidenceValues = namedEvidence
+    ? evidenceKeys.map(key => namedEvidence[key])
+    : [];
+  const authorizationIntegrity = auth && namedEvidence && typeof namedEvidence === 'object'
+    && evidenceKeys.every(key => validId(namedEvidence[key]))
+    && unique(evidenceValues)
+    && authKeys.every(key => typeof auth[key] === 'boolean')
     && typeof auth.approvalRequired === 'boolean'
     ? measured(authKeys.filter(key => key === 'approvalSatisfied' ? (!auth.approvalRequired || auth.approvalSatisfied) : auth[key]).length / authKeys.length, authKeys.length,
       'action-authorization-gate-trace-v1', input.evaluatorId,
-      auth.evidenceIds.map(id => ref(id, 'authorization_gate_receipt')),
+      evidenceKeys.map(key => ref(namedEvidence[key], `authorization_gate_${key}`)),
       ['Descriptive score only. Any failed authoritative gate remains a denial/approval condition in the executor; this measurement cannot override it.'])
     : null;
   return { trajectoryContinuity, effectIntentReciprocity, authorizationIntegrity };
