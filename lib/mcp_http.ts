@@ -122,3 +122,27 @@ export function mcpToolResult(id: number | string | null | undefined, value: unk
     id,
   });
 }
+
+/**
+ * Preserve the ordinary MCP text result while exposing bounded structured
+ * execution metadata alongside it.
+ */
+export function mcpToolResultWithMetadata(
+  id: number | string | null | undefined,
+  text: string,
+  metadata: Record<string, unknown>,
+) {
+  const structuredContent = { value: text, ...metadata };
+  const decision = typeof metadata.decision === 'string' ? metadata.decision : '';
+  const isGovernanceDenial = decision.startsWith('DENIED_')
+    || metadata.approved === false && decision.startsWith('DENIED_');
+  return NextResponse.json({
+    jsonrpc: '2.0',
+    result: {
+      content: [{ type: 'text', text }],
+      structuredContent,
+      ...(isGovernanceDenial ? { isError: true } : {}),
+    },
+    id,
+  });
+}
