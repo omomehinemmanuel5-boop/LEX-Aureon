@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,7 +23,7 @@ const manifest = {
 
 describe('action plan manifest — embedded libSQL integration', () => {
   let client: Client;
-  let directory: string;
+  let directory: string | undefined;
 
   beforeEach(async () => {
     if (!directory) directory = await mkdtemp(join(tmpdir(), 'lex-action-plan-manifest-'));
@@ -32,8 +32,10 @@ describe('action plan manifest — embedded libSQL integration', () => {
     await client.execute('DROP TABLE IF EXISTS action_plan_manifests');
   });
 
+  afterEach(async () => { await client.close(); });
+
   afterAll(async () => {
-    await rm(directory, { recursive: true, force: true });
+    if (directory) await rm(directory, { recursive: true, force: true });
   });
 
   it('persists an immutable manifest and verifies its canonical hash on read', async () => {
