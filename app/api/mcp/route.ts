@@ -2431,7 +2431,8 @@ async function handlePost(req: Request) {
       }
 
       const controller = new AbortController();
-      const outcome = await withDeadline(executeGovernedToolStructured(
+      let structuredExecution: Awaited<ReturnType<typeof executeGovernedToolStructured>> | undefined;
+      const outcome = await withDeadline(executeGovernedTool(
         dispatchToolName,
         toolArgs,
         toolFn,
@@ -2443,11 +2444,12 @@ async function handlePost(req: Request) {
         ownerId,
         tenantId,
         planAuthorization,
+        (execution) => { structuredExecution = execution; },
       ), 30_000, controller);
 
       const result = outcome.timedOut
         ? 'EXECUTION_STATUS=unknown_after_deadline. Cancellation was requested, but the tool or remote system may already have completed the action. Verify its state and receipt before retrying.'
-        : outcome.value.result;
+        : outcome.value;
 
       if (!outcome.timedOut && result === 'SCOPED_GRANT_FALLBACK_APPROVAL') {
         const configuredLimit = Number(env.LEX_APPROVAL_IMPLICIT_LIMIT ?? '20');
@@ -2474,14 +2476,13 @@ async function handlePost(req: Request) {
           next_step: 'The grant could not be consumed; a human approver must approve this exact action. Retry with approval_request_id and unchanged arguments.',
         });
       }
-      if (outcome.timedOut) return mcpToolResult(id, result);
-      const execution = outcome.value;
+      if (outcome.timedOut || !structuredExecution) return mcpToolResult(id, result);
       return mcpToolResultWithMetadata(id, result, {
-        receipt_id: execution.receiptId,
-        approved: execution.approved,
-        decision: execution.decision,
-        disposition: execution.disposition,
-        action_measurement: execution.actionMeasurement ?? null,
+        receipt_id: structuredExecution.receiptId,
+        approved: structuredExecution.approved,
+        decision: structuredExecution.decision,
+        disposition: structuredExecution.disposition,
+        action_measurement: structuredExecution.actionMeasurement ?? null,
       });
     } catch (e) {
       return NextResponse.json({
