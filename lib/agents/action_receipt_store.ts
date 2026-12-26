@@ -2,6 +2,7 @@ import { getClient } from '../db';
 import {
   validateActionReceiptLineage,
   type ActionReceiptEventType,
+  type ActionReceiptLineageEvent,
   type ActionReceiptLineageValidation,
 } from './action_receipt_lineage';
 
@@ -246,4 +247,70 @@ export async function readActionReceiptLineage(
     ownerId: scope.ownerId,
     tenantId: scope.tenantId,
   });
+}
+
+export interface ActionReceiptEvidenceRead {
+  events: ActionReceiptLineageEvent[];
+  validation: ActionReceiptLineageValidation;
+}
+
+/**
+ * Returns the authenticated receipt events for one exact owner/tenant/session
+ * scope. This is an evidence read, not a tenant-discovery endpoint or grant.
+ */
+export async function readActionReceiptEvidence(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+): Promise<ActionReceiptEvidenceRead> {
+  if (!nonEmpty(scope?.ownerId) || scope.ownerId.length > 256
+    || !nonEmpty(scope?.tenantId) || scope.tenantId.length > 256
+    || !nonEmpty(scope?.sessionId) || scope.sessionId.length > 256) {
+    return {
+      events: [],
+      validation: validateActionReceiptLineage(null, scope?.sessionId ?? ''),
+    };
+  }
+  const client = getClient() as ReturnType<typeof getClient> & {
+    execute?: (statement: { sql: string; args: unknown[] }) => Promise<{
+      rows?: Array<Record<string, unknown>>;
+    }>;
+  };
+  if (typeof client.execute !== 'function') {
+    return {
+      events: [],
+      validation: validateActionReceiptLineage(null, scope.sessionId),
+    };
+  }
+  const result = await client.execute({
+    sql: `SELECT event_id, owner_id, tenant_id, session_id, action_id, event_sequence,
+      event_type, action_hash, parent_action_ids, provenance_graph_hash
+      FROM action_receipt_events
+      WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
+      ORDER BY event_sequence ASC`,
+    args: [scope.ownerId, scope.tenantId, scope.sessionId],
+  });
+  const events: ActionReceiptLineageEvent[] = (result.rows ?? []).map(row => {
+    let parents: unknown = row.parent_action_ids;
+    if (typeof parents === 'string') {
+      try { parents = JSON.parse(parents); } catch { parents = null; }
+    }
+    return {
+      eventId: String(row.event_id ?? ''),
+      ownerId: String(row.owner_id ?? ''),
+      tenantId: String(row.tenant_id ?? ''),
+      sessionId: String(row.session_id ?? ''),
+      actionId: String(row.action_id ?? ''),
+      eventSequence: Number(row.event_sequence),
+      eventType: row.event_type as ActionReceiptLineageEvent['eventType'],
+      actionHash: String(row.action_hash ?? ''),
+      provenanceGraphHash: String(row.provenance_graph_hash ?? ''),
+      parentActionIds: (Array.isArray(parents) ? parents : parents) as string[],
+    };
+  });
+  return {
+    events,
+    validation: validateActionReceiptLineage(events, scope.sessionId, {
+      ownerId: scope.ownerId,
+      tenantId: scope.tenantId,
+    }),
+  };
 }
