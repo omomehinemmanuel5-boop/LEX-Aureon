@@ -2161,6 +2161,7 @@ async function handlePost(req: Request) {
                 drift_score: execution.trajectory.driftScore,
                 execution_status: execution.trajectory.executionStatus,
                 receipt_id: execution.governance.receiptId ?? null,
+                action_measurement: execution.governance.actionMeasurement ?? null,
               },
             },
             id,
