@@ -22,7 +22,7 @@ const manifest = {
 };
 
 describe('action plan manifest — embedded libSQL integration', () => {
-  let client: Client;
+  let client: Client | undefined;
   let directory: string | undefined;
 
   beforeEach(async () => {
@@ -32,7 +32,7 @@ describe('action plan manifest — embedded libSQL integration', () => {
     await client.execute('DROP TABLE IF EXISTS action_plan_manifests');
   });
 
-  afterEach(async () => { await client.close(); });
+  afterEach(async () => { if (client) await client.close(); });
 
   afterAll(async () => {
     if (directory) await rm(directory, { recursive: true, force: true });
