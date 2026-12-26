@@ -134,8 +134,7 @@ export function mcpToolResultWithMetadata(
 ) {
   const structuredContent = { value: text, ...metadata };
   const decision = typeof metadata.decision === 'string' ? metadata.decision : '';
-  const isGovernanceDenial = decision.startsWith('DENIED_')
-    || metadata.approved === false && decision.startsWith('DENIED_');
+  const isGovernanceDenial = decision.startsWith('DENIED_');
   return NextResponse.json({
     jsonrpc: '2.0',
     result: {
