@@ -247,6 +247,7 @@ export async function POST(req: Request) {
           tool: g.tool, approved: g.approved, decision: g.decision,
           ...(g.disposition ? { disposition: g.disposition } : {}),
           receipt_id: g.receipt_id,
+          ...(g.action_measurement ? { action_measurement: g.action_measurement } : {}),
         })),
         next_action: result.stop_reason === 'reconciliation_required'
           ? 'A governance action was deferred or its dispatch state is uncertain. Reconcile its governance receipt and restore governance health before retrying.'
