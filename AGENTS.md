@@ -312,7 +312,7 @@ Convention:
 |---|---|---|---|
 | ChatGPT | 2026-12-19 | MCP catalogue versioning, TypeScript SDK polling watcher, tests, and sync documentation (`fix/lex-mcp-catalogue-sync-2026-12-19`) | Implement profile-scoped catalogue versioning and SDK polling; verify and open PR only |
 | ChatGPT | 2026-12-24 | Recovery trigger/sampling policy, PRAXIS policy boundary, regression tests (`fix/recovery-single-mutation-per-action`) | Prevent read-capability tools from advancing recovery or mutating trajectory; prevent duplicate trajectory writes per governed request; validate only, no merge/deploy |
-| ChatGPT | 2026-12-26 | Receipt-backed action measurement service, executor result propagation, tests (`feat/crs-action-measurement-runtime-v1`) | Wire descriptive action-domain measurement from authenticated receipt evidence; keep R/S unavailable without independent evidence; no authority or live CRS mutation |
+| ChatGPT | 2026-12-26 | Receipt-backed action measurement service, executor result propagation, tests (`feat/crs-action-measurement-runtime-v1`) | Expose action-measurement availability from server-scoped receipts; keep C/R/S unavailable without independent plan/effect/authorization evidence; no authority or live CRS mutation |
 
 ---
 
