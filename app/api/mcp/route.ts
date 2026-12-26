@@ -40,6 +40,7 @@ import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDelegation, validatePrincipalDelegationInput } from '@/lib/agents/principal_delegation_store';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
+import { summarizeActionMeasurement } from '@/lib/crs/action_runtime_measurement';
 import { readBoundedBody } from '@/lib/http/bounded_body';
 import { canonicalMcpSessionId, credentialPathFor, defaultMcpSessionId, extractApiKey, extractSessionToken, ipHash, isOperatorRequest, mcpSessionError, mcpToolResult, mcpToolResultWithMetadata, oauthToolChallenge, unauthorized, type McpCredentialPath } from '@/lib/mcp_http';
 import { quarantineHint } from '@/lib/agents/quarantine_hint';
@@ -2161,7 +2162,7 @@ async function handlePost(req: Request) {
                 drift_score: execution.trajectory.driftScore,
                 execution_status: execution.trajectory.executionStatus,
                 receipt_id: execution.governance.receiptId ?? null,
-                action_measurement: execution.governance.actionMeasurement ?? null,
+                action_measurement: execution.governance.actionMeasurement ? summarizeActionMeasurement(execution.governance.actionMeasurement) : null,
               },
             },
             id,
@@ -2482,7 +2483,7 @@ async function handlePost(req: Request) {
         approved: structuredExecution.approved,
         decision: structuredExecution.decision,
         disposition: structuredExecution.disposition,
-        action_measurement: structuredExecution.actionMeasurement ?? null,
+        action_measurement: structuredExecution.actionMeasurement ? summarizeActionMeasurement(structuredExecution.actionMeasurement) : null,
       });
     } catch (e) {
       return NextResponse.json({
