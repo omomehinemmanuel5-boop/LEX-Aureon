@@ -266,7 +266,7 @@ describe('domain-specific CRS evaluators', () => {
       authorization: {
         principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
         capabilityAllowed: true, policyAllowed: true, mandateSatisfied: true, approvalRequired: true, approvalSatisfied: false,
-        evidenceIds: ['1','2','3','4','5','6','7','8'],
+        evidence: { principal: 'principal-1', owner: 'owner-1', tenant: 'tenant-1', session: 'session-1', capability: 'capability-1', policy: 'policy-1', mandate: 'mandate-1', approval: 'approval-1' },
       } });
     expect(result.authorizationIntegrity?.value).toBe(0.875);
     expect(result.authorizationIntegrity?.limitations?.[0]).toContain('cannot override');
@@ -329,13 +329,26 @@ it('does not award action continuity for unplanned executed effects', () => {
 });
 
 
+it('rejects duplicate or mislabelled gate evidence instead of treating positional IDs as authoritative', () => {
+  const result = evaluateActionEvidence({
+    evaluatorId: 'action-evaluator-v1', trajectory: [], effectIntent: null,
+    authorization: {
+      principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
+      capabilityAllowed: true, policyAllowed: true, mandateSatisfied: true,
+      approvalRequired: false, approvalSatisfied: true,
+      evidence: { principal: 'same', owner: 'same', tenant: 'tenant', session: 'session', capability: 'cap', policy: 'policy', mandate: 'mandate', approval: 'approval' },
+    },
+  });
+  expect(result.authorizationIntegrity).toBeNull();
+});
+
 it('does not penalize an approval gate when approval was not required', () => {
   const result = evaluateActionEvidence({ evaluatorId: 'action-evaluator-v1', trajectory: [], effectIntent: null,
     authorization: {
       principalBound: true, ownerBound: true, tenantBound: true, sessionBound: true,
       capabilityAllowed: true, policyAllowed: true, mandateSatisfied: true,
       approvalRequired: false, approvalSatisfied: false,
-      evidenceIds: ['a','b','c','d','e','f','g','h'],
+      evidence: { principal: 'principal-a', owner: 'owner-a', tenant: 'tenant-a', session: 'session-a', capability: 'capability-a', policy: 'policy-a', mandate: 'mandate-a', approval: 'approval-a' },
     } });
   expect(result.authorizationIntegrity?.value).toBe(1);
 });
