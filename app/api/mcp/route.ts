@@ -41,7 +41,7 @@ import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDel
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
 import { readBoundedBody } from '@/lib/http/bounded_body';
-import { canonicalMcpSessionId, credentialPathFor, defaultMcpSessionId, extractApiKey, extractSessionToken, ipHash, isOperatorRequest, mcpSessionError, mcpToolResult, oauthToolChallenge, unauthorized, type McpCredentialPath } from '@/lib/mcp_http';
+import { canonicalMcpSessionId, credentialPathFor, defaultMcpSessionId, extractApiKey, extractSessionToken, ipHash, isOperatorRequest, mcpSessionError, mcpToolResult, mcpToolResultWithMetadata, oauthToolChallenge, unauthorized, type McpCredentialPath } from '@/lib/mcp_http';
 import { quarantineHint } from '@/lib/agents/quarantine_hint';
 import { getMcpToolCatalogueVersion } from '@/lib/mcp_tool_catalogue';
 
@@ -2430,7 +2430,7 @@ async function handlePost(req: Request) {
       }
 
       const controller = new AbortController();
-      const outcome = await withDeadline(executeGovernedTool(
+      const outcome = await withDeadline(executeGovernedToolStructured(
         dispatchToolName,
         toolArgs,
         toolFn,
@@ -2446,7 +2446,7 @@ async function handlePost(req: Request) {
 
       const result = outcome.timedOut
         ? 'EXECUTION_STATUS=unknown_after_deadline. Cancellation was requested, but the tool or remote system may already have completed the action. Verify its state and receipt before retrying.'
-        : outcome.value;
+        : outcome.value.result;
 
       if (!outcome.timedOut && result === 'SCOPED_GRANT_FALLBACK_APPROVAL') {
         const configuredLimit = Number(env.LEX_APPROVAL_IMPLICIT_LIMIT ?? '20');
@@ -2473,7 +2473,15 @@ async function handlePost(req: Request) {
           next_step: 'The grant could not be consumed; a human approver must approve this exact action. Retry with approval_request_id and unchanged arguments.',
         });
       }
-      return mcpToolResult(id, result);
+      if (outcome.timedOut) return mcpToolResult(id, result);
+      const execution = outcome.value;
+      return mcpToolResultWithMetadata(id, result, {
+        receipt_id: execution.receiptId,
+        approved: execution.approved,
+        decision: execution.decision,
+        disposition: execution.disposition,
+        action_measurement: execution.actionMeasurement ?? null,
+      });
     } catch (e) {
       return NextResponse.json({
         jsonrpc: '2.0',
