@@ -209,7 +209,7 @@ export interface ActionReceiptEvidenceRead {
 }
 
 /**
- * Returns the authenticated receipt events for one exact owner/tenant/session
+ * Returns the server-scoped durable receipt events for one exact owner/tenant/session
  * scope. This is an evidence read, not a tenant-discovery endpoint or grant.
  */
 export async function readActionReceiptEvidence(
