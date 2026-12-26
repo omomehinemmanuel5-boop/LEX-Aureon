@@ -14,7 +14,7 @@ export interface ActionMeasurementScope {
 }
 
 export interface ActionRuntimeMeasurementResult {
-  status: 'partial' | 'unavailable' | 'invalid';
+  status: 'unavailable' | 'invalid';
   measurement: DomainCRSMeasurement | null;
   reason: string;
   sourceEventCount: number;
@@ -74,13 +74,16 @@ export function summarizeActionMeasurement(
 }
 
 /**
- * Build a descriptive action-domain measurement from authenticated receipt
+ * Build a descriptive action-domain measurement from server-scoped receipt
  * events. This function never mutates CRS state or grants execution authority.
  *
- * C measures durable dispatch coverage of admitted actions. A started event
- * means the handler crossed the dispatch boundary; it does not prove that an
- * external effect succeeded. R and S remain unavailable until canonical
- * effect-binding and per-gate authorization evidence are durably represented.
+ * The current receipt stream is insufficient to score any pillar:
+ * - C requires the complete expected action-plan manifest; admission is not plan membership.
+ * - R requires a separately evidenced planned-versus-executed effect binding.
+ * - S requires the complete per-gate authorization trace.
+ *
+ * Missing evidence remains unavailable rather than being inferred from
+ * executor admission, dispatch, or terminal receipt status.
  */
 export function buildActionMeasurementFromEvents(
   events: ActionReceiptLineageEvent[],
