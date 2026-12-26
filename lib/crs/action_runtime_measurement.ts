@@ -91,7 +91,7 @@ export function buildActionMeasurementFromEvents(
     return {
       status: 'unavailable',
       measurement: null,
-      reason: 'No authenticated action receipt events are available for this owner/tenant/session.',
+      reason: 'No durable action receipt events are available for this owner/tenant/session.',
       sourceEventCount: Array.isArray(events) ? events.length : 0,
       completedActionCount: 0,
     };
