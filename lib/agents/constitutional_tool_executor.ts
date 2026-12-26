@@ -2023,6 +2023,7 @@ export async function executeGovernedTool(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
+  onStructuredResult?: (execution: GovernedToolExecution) => void,
 ): Promise<string> {
   const execution = await executeGovernedToolStructured(
     toolName,
@@ -2037,5 +2038,6 @@ export async function executeGovernedTool(
     tenantId,
     planAuthorization,
   );
+  onStructuredResult?.(execution);
   return execution.result;
 }
