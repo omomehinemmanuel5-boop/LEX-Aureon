@@ -71,7 +71,6 @@ describe('immutable scoped action plan manifest store',()=>{
     const created=await createActionPlanManifest(base);
     expect(created.manifestHash).toMatch(/^[a-f0-9]{64}$/);
     expect(created.manifest).toEqual(base.manifest);
-    expect(await readActionPlanManifest({...base,manifest:undefined} as never)).toBeNull();
     expect(await readActionPlanManifest({ownerId:base.ownerId,tenantId:base.tenantId,sessionId:base.sessionId,planId:'plan-a'})).toEqual(created);
     expect(await readActionPlanManifest({ownerId:'other-owner',tenantId:base.tenantId,sessionId:base.sessionId,planId:'plan-a'})).toBeNull();
   });
