@@ -2288,6 +2288,7 @@ async function handlePost(req: Request) {
           execution: execution.result,
           receipt_id: execution.receiptId ?? null,
           approved: execution.approved,
+          action_measurement: execution.actionMeasurement ? summarizeActionMeasurement(execution.actionMeasurement) : null,
           grants_write_authority: false,
         });
       }
@@ -2420,6 +2421,7 @@ async function handlePost(req: Request) {
 
         return mcpToolResult(id, {
           execution: execution.result,
+          action_measurement: execution.actionMeasurement ? summarizeActionMeasurement(execution.actionMeasurement) : null,
           recovery_canary: {
             status: evidenceStatus,
             evidence_persisted: evidencePersisted,
