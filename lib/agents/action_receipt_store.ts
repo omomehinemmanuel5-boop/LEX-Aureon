@@ -223,17 +223,7 @@ export async function readActionReceiptEvidence(
       validation: validateActionReceiptLineage(null, scope?.sessionId ?? ''),
     };
   }
-  const client = getClient() as ReturnType<typeof getClient> & {
-    execute?: (statement: { sql: string; args: unknown[] }) => Promise<{
-      rows?: Array<Record<string, unknown>>;
-    }>;
-  };
-  if (typeof client.execute !== 'function') {
-    return {
-      events: [],
-      validation: validateActionReceiptLineage(null, scope.sessionId),
-    };
-  }
+  const client = getClient();
   const result = await client.execute({
     sql: `SELECT event_id, owner_id, tenant_id, session_id, action_id, event_sequence,
       event_type, action_hash, parent_action_ids, provenance_graph_hash
