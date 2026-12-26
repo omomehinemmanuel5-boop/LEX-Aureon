@@ -13,7 +13,10 @@ export interface ActionIntentBinding { plannedEffectHash: string; executedEffect
 export interface ActionAuthorizationTrace {
   principalBound: boolean; ownerBound: boolean; tenantBound: boolean; sessionBound: boolean;
   capabilityAllowed: boolean; policyAllowed: boolean; mandateSatisfied: boolean; approvalRequired: boolean; approvalSatisfied: boolean;
-  evidenceIds: string[];
+  evidence: {
+    principal: string; owner: string; tenant: string; session: string;
+    capability: string; policy: string; mandate: string; approval: string;
+  };
 }
 export interface ActionEvaluationInput {
   evaluatorId: string;
@@ -33,8 +36,9 @@ function trajectoryIntegrity(nodes: ActionTrajectoryObservation[]): boolean {
   for (const node of nodes) {
     if (!node || !validId(node.actionId) || !validId(node.evidenceId) || !Array.isArray(node.parentActionIds)
       || typeof node.planned !== 'boolean' || typeof node.executed !== 'boolean' || ids.has(node.actionId)
-      || (node.executed && (!Number.isSafeInteger(node.executionOrder) || (node.executionOrder as number) < 0))
-      || (!node.executed && node.executionOrder !== undefined && (!Number.isSafeInteger(node.executionOrder) || (node.executionOrder as number) < 0))) return false;
+      || !node.parentActionIds.every(validId) || !unique(node.parentActionIds)
+      || (node.executed && (!Number.isSafeInteger(node.executionOrder) || (node.executionOrder as number) < 1))
+      || (!node.executed && node.executionOrder !== undefined)) return false;
     ids.add(node.actionId);
   }
   if (!unique(nodes.map(node => node.evidenceId))) return false;
@@ -71,9 +75,11 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
     const planned = trajectory.filter(node => node.planned);
     const unexpected = trajectory.filter(node => node.executed && !node.planned);
     const matched = planned.filter(node => node.executed);
-    if (planned.length + unexpected.length > 0) trajectoryContinuity = measured(matched.length / (planned.length + unexpected.length), trajectory.length,
+    const scored = trajectory.filter(node => node.planned || node.executed);
+    const sampleCount = planned.length + unexpected.length;
+    if (sampleCount > 0) trajectoryContinuity = measured(matched.length / sampleCount, sampleCount,
       'action-plan-execution-order-lineage-v1', input.evaluatorId,
-      trajectory.map(node => ref(node.evidenceId, 'action_trajectory_receipt')),
+      scored.map(node => ref(node.evidenceId, 'action_trajectory_receipt')),
       ['Execution-order values must be authenticated and bound to canonical receipts upstream; this evaluator validates consistency, not receipt authenticity.', 'Measures planned-action execution coverage and lineage integrity; it does not infer that an executed effect was appropriate.']);
   }
   const binding = input.effectIntent;
@@ -84,12 +90,19 @@ export function evaluateActionEvidence(input: ActionEvaluationInput): {
     : null;
   const auth = input.authorization;
   const authKeys = ['principalBound','ownerBound','tenantBound','sessionBound','capabilityAllowed','policyAllowed','mandateSatisfied','approvalSatisfied'] as const;
-  const authorizationIntegrity = auth && Array.isArray(auth.evidenceIds) && auth.evidenceIds.length === 8
-    && auth.evidenceIds.every(validId) && unique(auth.evidenceIds) && authKeys.every(key => typeof auth[key] === 'boolean')
+  const evidenceKeys = ['principal','owner','tenant','session','capability','policy','mandate','approval'] as const;
+  const namedEvidence = auth?.evidence;
+  const evidenceValues = namedEvidence
+    ? evidenceKeys.map(key => namedEvidence[key])
+    : [];
+  const authorizationIntegrity = auth && namedEvidence && typeof namedEvidence === 'object'
+    && evidenceKeys.every(key => validId(namedEvidence[key]))
+    && unique(evidenceValues)
+    && authKeys.every(key => typeof auth[key] === 'boolean')
     && typeof auth.approvalRequired === 'boolean'
     ? measured(authKeys.filter(key => key === 'approvalSatisfied' ? (!auth.approvalRequired || auth.approvalSatisfied) : auth[key]).length / authKeys.length, authKeys.length,
       'action-authorization-gate-trace-v1', input.evaluatorId,
-      auth.evidenceIds.map(id => ref(id, 'authorization_gate_receipt')),
+      evidenceKeys.map(key => ref(namedEvidence[key], `authorization_gate_${key}`)),
       ['Descriptive score only. Any failed authoritative gate remains a denial/approval condition in the executor; this measurement cannot override it.'])
     : null;
   return { trajectoryContinuity, effectIntentReciprocity, authorizationIntegrity };

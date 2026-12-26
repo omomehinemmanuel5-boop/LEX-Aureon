@@ -145,7 +145,7 @@ export function validateDomainCRSMeasurement(
       if (typeof item.value !== 'number' || !Number.isFinite(item.value) || item.value < 0 || item.value > 1) {
         errors.push(`measured_value_out_of_range_${typedPillar}`);
       }
-      if (!Number.isInteger(item.sampleCount) || (item.sampleCount as number) < 1) {
+      if (!Number.isSafeInteger(item.sampleCount) || (item.sampleCount as number) < 1) {
         errors.push(`measured_sample_count_invalid_${typedPillar}`);
       }
       if (item.evidence.length === 0) errors.push(`measured_evidence_missing_${typedPillar}`);
