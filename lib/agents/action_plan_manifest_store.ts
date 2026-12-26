@@ -164,7 +164,11 @@ function rowToStored(row: Record<string, unknown>, scope: Omit<CreateActionPlanM
     const hash = String(row.manifest_hash);
     if (!SHA256.test(hash) || sha256(canonical(manifest)) !== hash
       || manifest.planId !== String(row.plan_id)
-      || manifest.source !== String(row.source)) return null;
+      || manifest.source !== String(row.source)
+      || String(row.owner_id) !== scope.ownerId
+      || String(row.tenant_id) !== scope.tenantId
+      || String(row.session_id) !== scope.sessionId
+      || String(row.created_at) !== manifest.createdAt) return null;
     const result: StoredActionPlanManifest = { ...scope, manifest, manifestHash: hash };
     validateInput(result);
     return result;
