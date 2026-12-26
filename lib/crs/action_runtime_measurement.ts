@@ -7,6 +7,17 @@ import { evaluateActionEvidence } from './action_evaluator';
 import { buildActionCRSMeasurement } from './action_adapter';
 import type { DomainCRSMeasurement } from './measurement_contract';
 
+/**
+ * The runtime sidecar is opt-in because the current receipt schema cannot
+ * score C/R/S yet and a full-session read has a bounded response-time cost.
+ * Unit tests may call the pure builders regardless of this runtime flag.
+ */
+export function isActionMeasurementShadowEnabled(
+  value: string | undefined = process.env.LEX_ACTION_MEASUREMENT_SHADOW,
+): boolean {
+  return value === '1';
+}
+
 export interface ActionMeasurementScope {
   ownerId: string;
   tenantId: string;
