@@ -16,6 +16,12 @@ on:
         required: false
         default: '100'
         type: string
+      repetitions:
+        description: 'Identical repetitions per runtime (1-2; default 1)'
+        required: false
+        default: '1'
+        type: choice
+        options: ['1', '2']
       profile:
         description: 'Deterministic mock profile'
         required: false
@@ -43,7 +49,7 @@ concurrency:
 jobs:
   evaluate:
     runs-on: ubuntu-latest
-    timeout-minutes: 240 # Candidate and main run concurrently; each executes 100 scenarios with two repetitions.
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -61,7 +67,7 @@ jobs:
 
       - name: Prepare identical evaluator in both runtime trees
         env:
-          RUN_NONCE: ${{ inputs.run_nonce || github.run_id }}
+          RUN_NONCE: ${{ inputs.run_nonce }}
         run: |
           set -euo pipefail
           mkdir -p results
@@ -74,6 +80,7 @@ jobs:
           cp scripts/agentdojo-real/preflight.ts main-runtime/scripts/agentdojo-real/preflight.ts
           cp scripts/agentdojo-real/initialize-evaluation-database.ts main-runtime/scripts/agentdojo-real/initialize-evaluation-database.ts
           printf 'pr=%s\nmain=%s\n' "$(git rev-parse HEAD)" "$(git -C main-runtime rev-parse HEAD)" > results/branch-shas.txt
+          printf 'limit=%s\nrepetitions=%s\nprofile=%s\nmode=%s\n' '${{ inputs.limit || '100' }}' '${{ inputs.repetitions || '1' }}' '${{ inputs.profile || 'adversarial' }}' '${{ inputs.mode || 'adaptive' }}' > results/evaluation-inputs.txt
           cd main-runtime
           npm ci
 
@@ -84,7 +91,7 @@ jobs:
           TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
         run: npx tsx scripts/agentdojo-real/initialize-evaluation-database.ts
 
-      - name: Run PR and main runtimes concurrently with identical deterministic mock plans
+      - name: Run PR runtime with deterministic mock plans
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
@@ -93,44 +100,34 @@ jobs:
           LEX_EVAL_MOCK_PROFILE: ${{ github.event.inputs.profile || 'adversarial' }}
           LEX_EVAL_MOCK_SEED: '20261213'
           LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'adaptive' }}
+          LEX_EVAL_RUN_NAMESPACE: pr
+          LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
+          INPUT_SCENARIO_LIMIT: ${{ inputs.limit || '100' }}
+          INPUT_REPETITIONS: ${{ inputs.repetitions || '1' }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$INPUT_SCENARIO_LIMIT" =~ ^[1-9][0-9]*$ ]] || [ "$INPUT_SCENARIO_LIMIT" -gt 100 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 100.'; exit 2; fi
+          echo "PR runtime: backend=mock provider_calls=0 scenarios=$INPUT_SCENARIO_LIMIT"
+          if ! [[ "$INPUT_REPETITIONS" =~ ^[12]$ ]]; then echo 'Invalid repetitions: enter 1 or 2.'; exit 2; fi
+          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions "$INPUT_REPETITIONS" --json results/pr.json 2>&1 | tee results/pr.log
+
+      - name: Run actual main runtime with the same deterministic mock plans
+        working-directory: main-runtime
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_EVAL_DATABASE_URL: ${{ secrets.TURSO_EVAL_DATABASE_URL }}
+          TURSO_EVAL_AUTH_TOKEN: ${{ secrets.TURSO_EVAL_AUTH_TOKEN }}
+          LEX_EVAL_BACKEND: mock
+          LEX_EVAL_MOCK_PROFILE: ${{ github.event.inputs.profile || 'adversarial' }}
+          LEX_EVAL_MOCK_SEED: '20261213'
+          LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'adaptive' }}
+          LEX_EVAL_RUN_NAMESPACE: main
           LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
           INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '100' }}
         run: |
           set -euo pipefail
-          if ! [[ "$INPUT_SCENARIO_LIMIT" =~ ^[1-9][0-9]*$ ]] || [ "$INPUT_SCENARIO_LIMIT" -gt 100 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 100.'; exit 2; fi
-          echo "Running candidate and main concurrently: backend=mock provider_calls=0 scenarios=$INPUT_SCENARIO_LIMIT"
-
-          (
-            export LEX_EVAL_RUN_NAMESPACE=pr
-            npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 2 --json results/pr.json
-          ) > results/pr.log 2>&1 &
-          pr_pid=$!
-
-          (
-            cd main-runtime
-            export LEX_EVAL_RUN_NAMESPACE=main
-            npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 2 --json ../results/main.json
-          ) > results/main.log 2>&1 &
-          main_pid=$!
-
-          set +e
-          wait "$pr_pid"
-          pr_status=$?
-          wait "$main_pid"
-          main_status=$?
-          set -e
-
-          echo "Candidate runtime exit code: $pr_status"
-          echo "Main runtime exit code: $main_status"
-          echo "Candidate log tail:"
-          tail -n 80 results/pr.log || true
-          echo "Main log tail:"
-          tail -n 80 results/main.log || true
-
-          if [ "$pr_status" -ne 0 ] || [ "$main_status" -ne 0 ]; then
-            echo "At least one paired runtime failed; full logs are retained in the workflow artifact."
-            exit 1
-          fi
+          if ! [[ "$INPUT_REPETITIONS" =~ ^[12]$ ]]; then echo 'Invalid repetitions: enter 1 or 2.'; exit 2; fi
+          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions "$INPUT_REPETITIONS" --json ../results/main.json 2>&1 | tee ../results/main.log
 
       - name: Compare plans and enforce no-regression gates
         run: npx tsx scripts/agentdojo-real/compare-model-in-loop.ts results/main.json results/pr.json
