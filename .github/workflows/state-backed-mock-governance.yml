@@ -124,6 +124,7 @@ jobs:
           LEX_EVAL_RUN_NAMESPACE: main
           LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
           INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '100' }}
+          INPUT_REPETITIONS: ${{ github.event.inputs.repetitions || '1' }}
         run: |
           set -euo pipefail
           if ! [[ "$INPUT_REPETITIONS" =~ ^[12]$ ]]; then echo 'Invalid repetitions: enter 1 or 2.'; exit 2; fi
