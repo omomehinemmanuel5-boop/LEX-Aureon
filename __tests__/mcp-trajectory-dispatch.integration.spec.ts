@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 process.env.MCP_OPERATOR_SECRET = 'trajectory-test-operator';
 
-const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, getPlanForSession, reservePlanStep, verifyPlanPostcondition, finalizePlanStep, writeFileWithEvidence } = vi.hoisted(() => ({
+const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, getPlanForSession, reservePlanStep, verifyPlanPostcondition, finalizePlanStep, writeFileWithEvidence, canonicalExecutionAllowed } = vi.hoisted(() => ({
   executeGovernedTool: vi.fn(),
   executeGovernedToolStructured: vi.fn(),
   executeGovernedTrajectoryAction: vi.fn(),
@@ -19,6 +19,7 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
   verifyPlanPostcondition: vi.fn(async () => true),
   finalizePlanStep: vi.fn(async (..._args: unknown[]) => true),
   writeFileWithEvidence: vi.fn(),
+  canonicalExecutionAllowed: vi.fn(() => ({ allowed: true })),
 }));
 
 
@@ -82,6 +83,7 @@ vi.mock('../lib/agents/canonical_governance_state', () => ({
   ensureCanonicalTrajectoryState: vi.fn(async () => true),
   readCanonicalGovernanceState,
   createCanonicalGovernanceStateReader,
+  canonicalExecutionAllowed,
 }));
 
 function installFakeTrajectoryTable() {
