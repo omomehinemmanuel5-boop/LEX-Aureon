@@ -223,6 +223,11 @@ describe('trajectory-aware MCP dispatch', () => {
     vi.clearAllMocks();
     installFakeTrajectoryTable();
     await clearTrajectoryState(sessionId);
+    getPlanForSession.mockReset().mockResolvedValue(undefined);
+    reservePlanStep.mockReset();
+    verifyPlanPostcondition.mockReset().mockResolvedValue(true);
+    finalizePlanStep.mockReset().mockResolvedValue(true);
+    writeFileWithEvidence.mockReset();
     executeGovernedTool.mockResolvedValue('approved:    true\ncache_hit:   false\nBARE_RESULT');
     // Dynamic, not static: reflects the REAL state/plan passed in (advancing
     // currentStep by one), so tests that declare a real plan and then check
@@ -347,6 +352,11 @@ describe('trajectory-aware MCP dispatch', () => {
     });
 
     expect(response.status).toBe(200);
+    expect(getPlanForSession).toHaveBeenCalledOnce();
+    expect(reservePlanStep).toHaveBeenCalledOnce();
+    if (!writeFileWithEvidence.mock.calls.length) {
+      throw new Error('Plan route did not invoke the evidence handler: ' + JSON.stringify(response.body));
+    }
     expect(writeFileWithEvidence).toHaveBeenCalledOnce();
     expect(verifyPlanPostcondition).toHaveBeenCalledOnce();
     expect(verifyPlanPostcondition).toHaveBeenCalledWith(planContext, {
