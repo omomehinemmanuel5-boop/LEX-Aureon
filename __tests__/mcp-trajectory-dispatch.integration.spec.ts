@@ -348,7 +348,8 @@ describe('trajectory-aware MCP dispatch', () => {
 
     const response = await call('write_file', {
       path: 'docs/route-test.md', content: 'approved content',
-      branch: 'fix/route-test', repo: 'omomehinemmanuel5-boop/LEX-Aureon', session_id: sessionId,
+      branch: 'fix/route-test', repo: 'omomehinemmanuel5-boop/LEX-Aureon',
+      session_id: sessionId, approval_token: 'synthetic-approved-token',
     });
 
     expect(response.status).toBe(200);
