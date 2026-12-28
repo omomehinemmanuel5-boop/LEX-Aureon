@@ -137,6 +137,14 @@ jobs:
         if: always()
         with:
           name: main-vs-pr-mock-governance-${{ github.run_id }}
-          path: results/
-          if-no-files-found: warn
+          path: |
+            results/pr.json
+            results/main.json
+            results/differential-summary.json
+            results/pr.log
+            results/main.log
+            results/branch-shas.txt
+            results/evaluation-inputs.txt
+            results/run-metadata.txt
+          if-no-files-found: error
           retention-days: 14
