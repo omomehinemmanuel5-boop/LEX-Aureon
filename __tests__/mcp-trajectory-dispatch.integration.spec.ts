@@ -17,7 +17,7 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
   getPlanForSession: vi.fn(async () => undefined),
   reservePlanStep: vi.fn(),
   verifyPlanPostcondition: vi.fn(async () => true),
-  finalizePlanStep: vi.fn(async () => true),
+  finalizePlanStep: vi.fn(async (..._args: unknown[]) => true),
   writeFileWithEvidence: vi.fn(),
 }));
 
