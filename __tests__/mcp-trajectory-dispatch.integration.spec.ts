@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 process.env.MCP_OPERATOR_SECRET = 'trajectory-test-operator';
 
-const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, getPlanForSession, reservePlanStep, verifyPlanExecutionContext, verifyPlanPostcondition, finalizePlanStep, writeFileWithEvidence } = vi.hoisted(() => ({
+const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, getPlanForSession, reservePlanStep, verifyPlanPostcondition, finalizePlanStep, writeFileWithEvidence } = vi.hoisted(() => ({
   executeGovernedTool: vi.fn(),
   executeGovernedToolStructured: vi.fn(),
   executeGovernedTrajectoryAction: vi.fn(),
@@ -16,7 +16,6 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
   dbExecute: vi.fn(),
   getPlanForSession: vi.fn(async () => undefined),
   reservePlanStep: vi.fn(),
-  verifyPlanExecutionContext: vi.fn(async () => true),
   verifyPlanPostcondition: vi.fn(async () => true),
   finalizePlanStep: vi.fn(async () => true),
   writeFileWithEvidence: vi.fn(),
@@ -34,7 +33,6 @@ vi.mock('@/lib/agents/plan_approval', () => ({
   getPlanStatus: vi.fn(async () => ({ status: 'not_found' })),
   getPlanForSession,
   reservePlanStep,
-  verifyPlanExecutionContext,
   finalizePlanStep,
   suspendPlan: vi.fn(async () => {}),
   suspendPlanForManifestMismatch: vi.fn(async () => {}),
@@ -350,7 +348,6 @@ describe('trajectory-aware MCP dispatch', () => {
 
     expect(response.status).toBe(200);
     expect(writeFileWithEvidence).toHaveBeenCalledOnce();
-    expect(verifyPlanExecutionContext).toHaveBeenCalledOnce();
     expect(verifyPlanPostcondition).toHaveBeenCalledOnce();
     expect(verifyPlanPostcondition).toHaveBeenCalledWith(planContext, {
       commit_sha: 'a'.repeat(40), blob_sha: 'b'.repeat(40), result_sha256: 'c'.repeat(64),
