@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 process.env.MCP_OPERATOR_SECRET = 'trajectory-test-operator';
 
-const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, getPlanForSession } = vi.hoisted(() => ({
+const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, getPlanForSession, reservePlanStep, verifyPlanExecutionContext, verifyPlanPostcondition, finalizePlanStep, writeFileWithEvidence } = vi.hoisted(() => ({
   executeGovernedTool: vi.fn(),
   executeGovernedToolStructured: vi.fn(),
   executeGovernedTrajectoryAction: vi.fn(),
@@ -15,6 +15,11 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
   })),
   dbExecute: vi.fn(),
   getPlanForSession: vi.fn(async () => undefined),
+  reservePlanStep: vi.fn(),
+  verifyPlanExecutionContext: vi.fn(async () => true),
+  verifyPlanPostcondition: vi.fn(async () => true),
+  finalizePlanStep: vi.fn(async () => true),
+  writeFileWithEvidence: vi.fn(),
 }));
 
 
@@ -28,12 +33,13 @@ vi.mock('@/lib/agents/plan_approval', () => ({
   activatePlan: vi.fn(async () => { throw new Error('Plan activation path is not exercised by this test.'); }),
   getPlanStatus: vi.fn(async () => ({ status: 'not_found' })),
   getPlanForSession,
-  reservePlanStep: vi.fn(async () => { throw new Error('Plan reservation path is not exercised by this test.'); }),
-  finalizePlanStep: vi.fn(async () => false),
+  reservePlanStep,
+  verifyPlanExecutionContext,
+  finalizePlanStep,
   suspendPlan: vi.fn(async () => {}),
   suspendPlanForManifestMismatch: vi.fn(async () => {}),
   expirePlanActivation: vi.fn(async () => {}),
-  verifyPlanPostcondition: vi.fn(async () => false),
+  verifyPlanPostcondition,
   reconcilePlan: vi.fn(async () => ({ status: 'not_found' })),
 }));
 
@@ -127,6 +133,11 @@ vi.mock('@/lib/agents/constitutional_tool_executor', () => ({
 vi.mock('@/lib/agents/trajectory_executor', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/agents/trajectory_executor')>();
   return { ...actual, executeGovernedTrajectoryAction };
+});
+
+vi.mock('../lib/lex_crs_agent/tools', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/lex_crs_agent/tools')>();
+  return { ...actual, write_file_with_evidence: writeFileWithEvidence };
 });
 
 // lib/lex_crs_agent/tools is intentionally NOT mocked — TOOL_REGISTRY needs
@@ -257,6 +268,95 @@ describe('trajectory-aware MCP dispatch', () => {
     expect(executeGovernedTrajectoryAction).toHaveBeenCalledTimes(1);
     expect(executeGovernedTrajectoryAction.mock.calls[0]?.[1].actionId).toBe(plan.actions[0].actionId);
     expect(executeGovernedTrajectoryAction.mock.calls[0]?.[11]).toBe('operator');
+  });
+
+  it('verifies a durable GitHub write postcondition before finalizing its MCP plan step', async () => {
+    const plan = {
+      planId: 'plan-route-postcondition-verification',
+      goal: 'Verify a manifest-bound repository write',
+      authorizedScope: ['write_file'],
+      riskCeiling: 'write' as const,
+      actions: [{
+        actionId: 'plan:route-postcondition:write:0',
+        toolName: 'write_file',
+        declaredIntent: 'Create the approved documentation file',
+        risk: 'write' as const,
+        arguments: { path: 'docs/route-test.md', content: 'approved content', branch: 'fix/route-test' },
+      }],
+    };
+    const state = createTrajectoryState(plan);
+    await setTrajectoryState(sessionId, state);
+    const manifestWrite = {
+      index: 0, path: 'docs/route-test.md', op: 'create',
+      expected_before_sha: null, result_sha256: 'c'.repeat(64), message_sha256: 'd'.repeat(64),
+    };
+    getPlanForSession.mockResolvedValueOnce({
+      planId: 'durable-plan-route-test', ownerId: 'operator', tenantId: '', sessionId,
+      status: 'ACTIVE', manifestHash: 'manifest-hash-route-test', trajectoryPlanId: plan.planId,
+      manifest: { branch: 'fix/route-test', base: 'main', writes: [manifestWrite], pr: null },
+      version: 1,
+    } as never);
+    const planContext = {
+      kind: 'plan_step', planId: 'durable-plan-route-test', manifestHash: 'manifest-hash-route-test',
+      stepIndex: 0, toolName: 'write_file', ownerId: 'operator', tenantId: '', sessionId,
+    };
+    reservePlanStep.mockResolvedValueOnce({
+      context: planContext,
+      executionArgs: {
+        path: 'docs/route-test.md', content: 'approved content',
+        branch: 'fix/route-test', repo: 'omomehinemmanuel5-boop/LEX-Aureon', session_id: sessionId,
+      },
+    });
+    readCanonicalGovernanceState.mockResolvedValue({
+      available: true, state: { C: 0.4, R: 0.3, S: 0.3, M: 0.3 },
+    });
+    writeFileWithEvidence.mockResolvedValueOnce({
+      status: 'committed', commitSha: 'a'.repeat(40), blobSha: 'b'.repeat(40),
+      resultSha256: 'c'.repeat(64), displayText: 'WRITE_COMMITTED',
+    });
+    executeGovernedTrajectoryAction.mockImplementationOnce(async (...args: unknown[]) => {
+      const [passedState, action, actionArgs, toolFn, , , , , signal, , , , , verifier] = args as [
+        typeof state, { actionId: string; toolName: string }, Record<string, unknown>,
+        (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>,
+        unknown, unknown, unknown, unknown, AbortSignal, unknown, unknown, unknown, unknown,
+        (result: string) => Promise<{ status: string; summary: string }>,
+      ];
+      const result = await toolFn(actionArgs, signal);
+      const verification = await verifier(result);
+      const verified = verification.status === 'verified';
+      return {
+        state: {
+          ...passedState,
+          currentStep: verified ? passedState.currentStep + 1 : passedState.currentStep,
+          completed: verified ? [...passedState.completed, action.actionId] : [...passedState.completed],
+          inFlight: false,
+        },
+        result, action,
+        governance: { result, approved: true, decision: 'APPROVED', receiptId: 'route-postcondition-receipt' },
+        trajectory: {
+          decision: verified ? 'allow' : 'paused',
+          reason: verified ? 'trajectory_authorized' : 'resource_postcondition_unverified',
+          planId: passedState.plan.planId, sessionId,
+          stepBefore: passedState.currentStep, stepAfter: verified ? passedState.currentStep + 1 : passedState.currentStep,
+          driftScore: passedState.driftScore, executionStatus: verified ? 'completed' : 'unknown',
+        },
+      };
+    });
+
+    const response = await call('write_file', {
+      path: 'docs/route-test.md', content: 'approved content',
+      branch: 'fix/route-test', repo: 'omomehinemmanuel5-boop/LEX-Aureon', session_id: sessionId,
+    });
+
+    expect(response.status).toBe(200);
+    expect(writeFileWithEvidence).toHaveBeenCalledOnce();
+    expect(verifyPlanExecutionContext).toHaveBeenCalledOnce();
+    expect(verifyPlanPostcondition).toHaveBeenCalledOnce();
+    expect(verifyPlanPostcondition).toHaveBeenCalledWith(planContext, {
+      commit_sha: 'a'.repeat(40), blob_sha: 'b'.repeat(40), result_sha256: 'c'.repeat(64),
+    });
+    expect(finalizePlanStep).toHaveBeenCalledOnce();
+    expect(finalizePlanStep.mock.calls[0]?.[0]).toMatchObject({ outcome: 'completed' });
   });
 
   it('with no declared plan, dispatches through bare executeGovernedTool as before', async () => {
