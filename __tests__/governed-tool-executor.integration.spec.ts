@@ -794,7 +794,7 @@ describe('governed tool execution integration boundary', () => {
 
     expect(tool).not.toHaveBeenCalled();
     expect(result.approved).toBe(false);
-    expect(result.result).toContain('Canonical M=0.040 < τ_floor=0.05');
+    expect(result.result).toContain('Canonical M=0.040000 < τ_floor=0.05');
   });
 
   it('lets run_governance initialize the same session that the executor gates', async () => {

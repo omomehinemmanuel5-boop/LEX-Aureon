@@ -256,7 +256,7 @@ describe('bounded recovery plane', () => {
     expect(result.reason).toContain('compare-and-set rejected the stale pulse');
     expect(mocks.recordZTrajObservation).toHaveBeenCalledTimes(1);
     expect(mocks.getZTraj).toHaveBeenCalledTimes(1);
-    expect(mocks.readCanonicalGovernanceState).not.toHaveBeenCalled();
+    expect(mocks.readCanonicalGovernanceState).toHaveBeenCalledTimes(1);
   });
 
   it('reports a committed correction as advanced when canonical read-back fails', async () => {

@@ -15,6 +15,21 @@ export type RecoveryState =
 /** Existing recovery stability criterion; exposed for diagnostics without changing it. */
 export const RECOVERY_STABILITY_THRESHOLD = 0.02;
 
+/** Enough digits that a below-threshold M cannot round up to the threshold. */
+export function formatCanonicalMargin(M: number): string {
+  if (!Number.isFinite(M)) return String(M);
+  const thresholds = [CONSTITUTION.TAU_FLOOR, CONSTITUTION.TAU_RECOVERY, CONSTITUTION.OPTIMAL_M_THRESHOLD];
+  for (let digits = 6; digits <= 17; digits += 1) {
+    const text = M.toFixed(digits);
+    const shown = Number(text);
+    const contradictory = thresholds.some((threshold) =>
+      (M < threshold && shown >= threshold) || (M >= threshold && shown < threshold),
+    );
+    if (!contradictory) return text;
+  }
+  return String(M);
+}
+
 
 /** Shared full canary predicate; metrics must come from canonical server state. */
 export function recoveryCanaryPredicateFailures(input: {
@@ -29,8 +44,8 @@ export function recoveryCanaryPredicateFailures(input: {
   if (!Number.isFinite(input.M)) {
     unmet.push('M must be finite before canary verification');
   } else {
-    if (input.M < CONSTITUTION.TAU_FLOOR) unmet.push(`M ${input.M.toFixed(3)} < τ_floor ${CONSTITUTION.TAU_FLOOR}`);
-    if (input.M < CONSTITUTION.TAU_RECOVERY) unmet.push(`M ${input.M.toFixed(3)} < τ_recovery ${CONSTITUTION.TAU_RECOVERY}`);
+    if (input.M < CONSTITUTION.TAU_FLOOR) unmet.push(`M ${formatCanonicalMargin(input.M)} < τ_floor ${CONSTITUTION.TAU_FLOOR}`);
+    if (input.M < CONSTITUTION.TAU_RECOVERY) unmet.push(`M ${formatCanonicalMargin(input.M)} < τ_recovery ${CONSTITUTION.TAU_RECOVERY}`);
   }
   if (!Number.isFinite(input.nStable) || input.nStable < CONSTITUTION.N_MIN) {
     unmet.push(`n_stable ${String(input.nStable)} must be finite and >= N_MIN ${CONSTITUTION.N_MIN}`);
@@ -93,7 +108,7 @@ export function recoveryCapabilityAllowed(
     return {
       allowed: false,
       state,
-      reason: `Canonical M=${M.toFixed(3)} < τ_floor=${CONSTITUTION.TAU_FLOOR}; all governed execution remains suspended. Owner self-reset is available: POST /api/lex/session/reset with your API key.`,
+      reason: `Canonical M=${formatCanonicalMargin(M)} < τ_floor=${CONSTITUTION.TAU_FLOOR}; all governed execution remains suspended. Owner self-reset is available: POST /api/lex/session/reset with your API key.`,
     };
   }
 
@@ -118,7 +133,7 @@ export function recoveryCapabilityAllowed(
     return {
       allowed: false,
       state,
-      reason: `Recovery state ${state}: M=${M.toFixed(3)} is below τ_recovery=${CONSTITUTION.TAU_RECOVERY}; only recovery-probe/read capabilities are restored.`,
+      reason: `Recovery state ${state}: M=${formatCanonicalMargin(M)} is below τ_recovery=${CONSTITUTION.TAU_RECOVERY}; only recovery-probe/read capabilities are restored.`,
     };
   }
 
