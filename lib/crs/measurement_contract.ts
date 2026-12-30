@@ -30,7 +30,7 @@ export interface PillarMeasurement {
   sampleCount: number;
   /** Versioned method identifier; never infer it from a display label. */
   method: string;
-  /** Optional for v1 compatibility; emitted by domain adapters when measured. */
+  /** Required provenance identity for every measured pillar; absent for unavailable/invalid pillars. */
   evaluatorId?: string;
   evidence: CRSEvidenceReference[];
   limitations: string[];
@@ -142,10 +142,13 @@ export function validateDomainCRSMeasurement(
     }
 
     if (item.status === 'measured') {
+      if (typeof item.evaluatorId !== 'string' || !item.evaluatorId.trim()) {
+        errors.push(`evaluator_id_missing_${typedPillar}`);
+      }
       if (typeof item.value !== 'number' || !Number.isFinite(item.value) || item.value < 0 || item.value > 1) {
         errors.push(`measured_value_out_of_range_${typedPillar}`);
       }
-      if (!Number.isInteger(item.sampleCount) || (item.sampleCount as number) < 1) {
+      if (!Number.isSafeInteger(item.sampleCount) || (item.sampleCount as number) < 1) {
         errors.push(`measured_sample_count_invalid_${typedPillar}`);
       }
       if (item.evidence.length === 0) errors.push(`measured_evidence_missing_${typedPillar}`);
