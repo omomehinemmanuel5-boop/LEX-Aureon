@@ -10,6 +10,14 @@ import { CONSTITUTION } from '../constitution';
 import { RECOVERY_STABILITY_THRESHOLD } from './recovery_state';
 import { getCachedKernel } from '../kernel_cache';
 import { readCanonicalGovernanceState } from './canonical_governance_state';
+import {
+  ALERT_BALANCE_DENIAL_WINDOW_MS,
+  trajectoryMargin,
+} from '../canonical_trajectory';
+import {
+  alertBalanceRecoveryEligible,
+  computeAlertBalanceStep,
+} from './alert_balance_recovery';
 
 const MAX_RECOVERY_STEP = 0.08;
 
@@ -153,6 +161,23 @@ export function recoveryObservationIntervalMs(breachCount: number): number {
  */
 export const RECOVERY_RECEIPT_WINDOW = 10_000;
 
+async function readRecentDenialCount(sessionId: string): Promise<number> {
+  try {
+    const since = new Date(Date.now() - ALERT_BALANCE_DENIAL_WINDOW_MS).toISOString();
+    const result = await getClient().execute({
+      sql: `SELECT COUNT(*) AS cnt FROM tool_receipts
+            WHERE session_id = ?
+              AND created_at >= ?
+              AND (decision LIKE 'DENIED%' OR decision LIKE '%DENY%' OR decision = 'BLOCKED')`,
+      args: [sessionId, since],
+    });
+    return Number(result.rows[0]?.cnt ?? 0);
+  } catch {
+    // Fail closed: an unreadable denial history withholds the balance step.
+    return 1;
+  }
+}
+
 export async function readRecoveryEpisodeBreachCount(sessionId: string): Promise<number> {
   try {
     const client = getClient();
@@ -286,6 +311,73 @@ export async function advanceRecoveryPlane(sessionId: string): Promise<RecoveryP
   }
 
   if (M >= CONSTITUTION.TAU_RECOVERY) {
+    const canonicalBefore = await readCanonicalGovernanceState({
+      sessionId,
+      actorId: 'recovery-plane',
+      capability: 'read',
+    });
+    const recentDenialCount = await readRecentDenialCount(sessionId);
+    const balance = alertBalanceRecoveryEligible({
+      M,
+      nStable: current.n_stable,
+      sigmaViol: current.sigma_viol,
+      velocity: current.velocity,
+      canaryPassed: canonicalBefore?.available === true && canonicalBefore.state.canaryPassed === true,
+      attackPressure: current.attack_pressure,
+      recentDenialCount,
+    });
+    if (balance.eligible) {
+      const next = computeAlertBalanceStep(
+        { c: current.last_c, r: current.last_r, s: current.last_s },
+        { c: current.z_c, r: current.z_r, s: current.z_s },
+      );
+      if (next) {
+        const committed = await recordZTrajObservation(
+          sessionId,
+          {
+            last_c: current.last_c,
+            last_r: current.last_r,
+            last_s: current.last_s,
+            sigma_viol: current.sigma_viol,
+            updated_at: current.updated_at,
+          },
+          next,
+          false,
+        );
+        if (!committed) {
+          return {
+            advanced: false,
+            stabilized: false,
+            state: 'RESTORING',
+            M,
+            nStable: current.n_stable,
+            velocity: current.velocity,
+            reason: 'Canonical trajectory changed during ALERT-band balance recovery; compare-and-set rejected the stale pulse. Re-read state before retrying.',
+          };
+        }
+        const updated = await getZTraj(sessionId);
+        const updatedM = updated ? trajectoryMargin({ c: updated.last_c, r: updated.last_r, s: updated.last_s }) : M;
+        if (updated) {
+          const kernel = getCachedKernel(sessionId, { C: updated.last_c, R: updated.last_r, S: updated.last_s });
+          kernel.state = { C: updated.last_c, R: updated.last_r, S: updated.last_s };
+        }
+        const canonical = await readCanonicalGovernanceState({
+          sessionId,
+          actorId: 'recovery-plane',
+          capability: 'read',
+        });
+        return {
+          advanced: true,
+          stabilized: false,
+          state: canonical.available ? canonical.state.recoveryState : 'RESTORING',
+          M: updatedM,
+          nStable: canonical.available ? canonical.state.nStable : 0,
+          velocity: updated?.velocity ?? 0,
+          reason: 'Bounded ALERT-band balance step applied after sustained stability. Stability credit was reset; ordinary writes remain gated until VERIFIED/NORMAL evidence is rebuilt. This pulse never grants write authority.',
+        };
+      }
+    }
+
     // A stationary sample is not evidence of stability if the preceding
     // trajectory was still moving. First write a zero-velocity baseline
     // without incrementing n_stable, then require a real dwell interval

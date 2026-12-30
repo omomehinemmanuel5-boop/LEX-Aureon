@@ -640,6 +640,8 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
                 ? `Canonical velocity must be finite and < ${RECOVERY_STABILITY_THRESHOLD}; use request_recovery_pulse at its required interval until the controller records a stable baseline.`
                 : state.nStable < CONSTITUTION.N_MIN
                   ? `Use request_recovery_pulse at its required interval (${state.nStable}/${CONSTITUTION.N_MIN}) before canary verification.`
+                : state.canaryPassed && state.M < CONSTITUTION.OPTIMAL_M_THRESHOLD
+                  ? 'Exact-snapshot canary is current and recovery is VERIFIED, but M is still in the ALERT band. Use request_recovery_pulse at its required interval for a bounded balance step; each step resets stability credit and never grants write authority.'
                 : state.canaryPassed
                   ? 'Exact-snapshot canary is current; each consequential action still requires its ordinary authorization.'
                   : 'The server evaluates and persists canary evidence automatically from canonical storage once every predicate passes. If this session has existing operator-issued canary evidence, use run_recovery_canary for an explicit operator audit or re-evaluation; no canary authorizes a write.';
@@ -652,6 +654,15 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
         M: state.M,
         health_band: state.healthBand,
         recovery_state: state.recoveryState,
+        recovery_meaning: state.recoveryMeaning ?? state.recoveryState,
+        smoothed_crs: state.smoothedC === undefined ? null : {
+          C: state.smoothedC, R: state.smoothedR, S: state.smoothedS,
+          M: Math.min(state.smoothedC, state.smoothedR ?? 0, state.smoothedS ?? 0),
+        },
+        latest_observation_crs: state.observationC === undefined ? null : {
+          C: state.observationC, R: state.observationR, S: state.observationS,
+          M: Math.min(state.observationC, state.observationR ?? 0, state.observationS ?? 0),
+        },
         session_lifecycle: state.sessionLifecycle ?? 'UNINITIALIZED',
         n_stable: state.nStable,
         n_stable_required: CONSTITUTION.N_MIN,
@@ -1783,8 +1794,8 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_constitutional_state',
-    description: 'Get this session’s live canonical CRS, recovery state, stability/sigma thresholds, exact state fingerprint, canary status, and the next recovery step.',
-    parameters: { type: 'object', properties: { session_id: { type: 'string', description: 'Governance session to inspect.' } } },
+    description: 'Get this session’s live canonical CRS, recovery state, stability/sigma thresholds, exact state fingerprint, canary status, and the next recovery step. Canonical CRS gates execution. Per-call tool receipts report a separate call_crs that does not authorize writes. session_id is optional and defaults to the authenticated caller session; agents that share an API key should pass a distinct owner-bound session_id.',
+    parameters: { type: 'object', properties: { session_id: { type: 'string', description: 'Optional. Governance session to inspect. Defaults to the authenticated caller session. Distinct client session IDs isolate agents that share one API key.' } } },
   },
   {
     name: 'request_recovery_pulse',
@@ -1979,11 +1990,10 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_trajectory_status',
-    description: 'Check the active trajectory plan for a session: progress, drift score, lock state, and the next required step. Read-only, does not affect the plan.',
+    description: 'Check the active trajectory plan for a session: progress, drift score, lock state, and the next required step. Read-only, does not affect the plan. session_id is optional; when omitted the MCP route uses the authenticated caller default session.',
     parameters: {
       type: 'object',
-      properties: { session_id: { type: 'string' } },
-      required: ['session_id'],
+      properties: { session_id: { type: 'string', description: 'Optional. Defaults to the authenticated caller session when omitted.' } },
     },
   },
   {

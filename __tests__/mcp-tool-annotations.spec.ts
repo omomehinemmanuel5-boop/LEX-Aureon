@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { toolAnnotations, publicToolAnnotationNames } from '../lib/mcp_tool_annotations';
-import { PUBLIC_MCP_TOOLS } from '../lib/lex_crs_agent/mcp_access';
+import { toolAnnotations, publicToolAnnotationNames, internalToolAnnotationNames } from '../lib/mcp_tool_annotations';
+import { INTERNAL_MCP_TOOLS, PUBLIC_MCP_TOOLS } from '../lib/lex_crs_agent/mcp_access';
 
 describe('ChatGPT MCP tool safety annotations', () => {
   it('has an explicit annotation for every public MCP tool and no stale public entries', () => {
@@ -39,4 +39,24 @@ describe('ChatGPT MCP tool safety annotations', () => {
       openWorldHint: true,
     });
   });
+
+  it('annotates every internal MCP tool and marks reviewed operator reads as read-only', () => {
+    for (const name of INTERNAL_MCP_TOOLS) {
+      if (PUBLIC_MCP_TOOLS.has(name)) continue;
+      expect(internalToolAnnotationNames()).toContain(name);
+    }
+    expect(toolAnnotations('query_database')).toEqual({
+      readOnlyHint: true, destructiveHint: false, openWorldHint: false,
+    });
+    expect(toolAnnotations('get_recent_receipts')).toEqual({
+      readOnlyHint: true, destructiveHint: false, openWorldHint: false,
+    });
+    for (const name of [
+      'write_file', 'patch_file', 'dispatch_workflow', 'advance_recovery_plane',
+      'run_recovery_canary', 'self_reflect', 'log_decision', 'run_self_test',
+    ]) {
+      expect(toolAnnotations(name).readOnlyHint, name).toBe(false);
+    }
+  });
 });
+

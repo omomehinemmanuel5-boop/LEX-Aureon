@@ -176,6 +176,9 @@ was previously stale and missing most of the schema below.)
 
 z_traj             constitutional trajectory (never delete) — owner: lib/kv.ts
                    Columns: z_c, z_r, z_s (Banach z-weights, added 2026-06-28)
+                   Columns: smooth_c/r/s and obs_c/r/s (tool-observation EMA and
+                   latest raw sample, added 2026-12-30). last_* remains the
+                   conservative gate sample. z-weights stay text-governance only.
 praxis_receipts    immutable audit receipts (never delete) — owner: lib/kv.ts
                    Columns: slow_drip now sourced from sigma_viol accumulator (2026-06-29)
                    Columns: signing_key_version added 2026-07-20 ('v1' | 'v1-fallback' |
@@ -403,6 +406,8 @@ npm run build          verify TypeScript
 ---
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
+
+[2026-12-30] FIX: Tool receipts now label the per-call measurement `call_crs` / `call_health_band` on every tool and state that canonical state gates execution; legacy `crs` / `health_band` aliases remain. Mutating tool observations update a rho=0.85 EMA trajectory and persist the conservative gate sample, so one write can no longer replace canonical CRS. Gate M never exceeds the latest observation M, and velocity stays observation-to-observation. Stable VERIFIED sessions in the ALERT band can take a bounded recovery pulse step (L2 0.015) only with canary, n_stable, zero sigma, stable velocity, zero attack pressure, and no recent denial; the step resets stability credit. z-weights remain text-governance only. `get_trajectory_status` schema matches the route default session. Operator read tools `query_database` and `get_recent_receipts` are annotated read-only. Design: docs/design/canonical-crs-smoothing-and-alert-recovery.md. No constitutional constants, production data, env settings, or live MCP deploy.
 
 [2026-12-24] RECOVERY TRIGGER/SAMPLING FIX (PR #342, merged): Recovery advancement, trajectory sampling, breach recording, and dispatch-time canonical rechecks now use registered tool capabilities rather than an incomplete legacy read-only list. Read-only discovery/inspection/assessment tools no longer trigger recovery, write z_traj, create false breach receipts, or receive consequential-action rechecks. Branch creation, code commits, PR creation, default-branch writes and runtime/external effects remain governed and sampled. A committed recovery pulse suppresses the second post-action trajectory write; a committed correction remains marked as advanced even if follow-up read-back fails, preventing a second stale sample. Live run_governance turns are excluded from the executor's post-action sample because executeGovern owns the kernel-turn observation and recovery advancement. Policy is centralized in lib/praxis.ts; cache metadata is optional for dispatch-only policy checks. Regression coverage includes registered reads, dispatch rechecks, breach classification, read-only previews, branch creation, code commits/PRs, default-branch writes, invalid branches, external actions, single-mutation behavior, correction read-back failure, and no duplicate run_governance sampling. CI and Auto Review passed before merge; a prior three-arm evaluation stopped at 76/100 and is not treated as a final benchmark. Paired branch-vs-main evaluation remains pending. No CRS thresholds, recovery predicates, canary rules, approval gates, constitutional math, production data, or deployment settings changed.
 

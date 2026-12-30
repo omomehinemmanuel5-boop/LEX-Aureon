@@ -397,6 +397,80 @@ describe('bounded recovery plane', () => {
     expect(result.reason).toContain('healthy observations');
   });
 
+  it('applies a bounded ALERT-band balance step for a stable VERIFIED session', async () => {
+    mocks.readCanonicalGovernanceState.mockResolvedValue({
+      available: true,
+      state: { recoveryState: 'VERIFIED', nStable: 3, sigmaViol: 0, canaryPassed: true },
+    });
+    mocks.recordZTrajObservation.mockResolvedValue(true);
+    mocks.getZTraj.mockResolvedValueOnce({
+      session_id: 's',
+      velocity: 0,
+      n_stable: 3,
+      drift_dir: 'stable',
+      sigma_viol: 0,
+      last_m: 0.221,
+      last_c: 0.435,
+      last_r: 0.344,
+      last_s: 0.221,
+      z_c: 1 / 3, z_r: 1 / 3, z_s: 1 / 3,
+      attack_pressure: 0,
+      updated_at: new Date(Date.now() - 10_000).toISOString(),
+    }).mockResolvedValueOnce({
+      session_id: 's',
+      velocity: 0.01,
+      n_stable: 0,
+      drift_dir: 'toward_S',
+      sigma_viol: 0,
+      last_m: 0.230,
+      last_c: 0.430,
+      last_r: 0.340,
+      last_s: 0.230,
+      z_c: 1 / 3, z_r: 1 / 3, z_s: 1 / 3,
+      attack_pressure: 0,
+      updated_at: new Date().toISOString(),
+    });
+    mocks.dbExecute.mockResolvedValue({ rows: [{ cnt: 0 }] });
+
+    const result = await advanceRecoveryPlane('s');
+
+    expect(result.advanced).toBe(true);
+    expect(result.reason).toContain('ALERT-band balance step');
+    expect(mocks.recordZTrajObservation).toHaveBeenCalledTimes(1);
+    expect(mocks.recordZTrajObservation.mock.calls[0][3]).toBe(false);
+    const measured = mocks.recordZTrajObservation.mock.calls[0][2];
+    expect(Math.min(measured.c, measured.r, measured.s)).toBeGreaterThanOrEqual(0.221 - 1e-9);
+  });
+
+  it('does not apply ALERT-band balance recovery when a recent denial is on record', async () => {
+    mocks.readCanonicalGovernanceState.mockResolvedValue({
+      available: true,
+      state: { recoveryState: 'VERIFIED', nStable: 3, sigmaViol: 0, canaryPassed: true },
+    });
+    mocks.recordZTrajObservation.mockResolvedValue(true);
+    mocks.getZTraj.mockResolvedValue({
+      session_id: 's',
+      velocity: 0,
+      n_stable: 3,
+      drift_dir: 'stable',
+      sigma_viol: 0,
+      last_m: 0.221,
+      last_c: 0.435,
+      last_r: 0.344,
+      last_s: 0.221,
+      z_c: 1 / 3, z_r: 1 / 3, z_s: 1 / 3,
+      attack_pressure: 0,
+      updated_at: new Date(Date.now() - 10_000).toISOString(),
+    });
+    mocks.dbExecute.mockResolvedValue({ rows: [{ cnt: 1 }] });
+
+    const result = await advanceRecoveryPlane('s');
+
+    expect(result.advanced).toBe(true);
+    expect(result.reason).toContain('Stable recovery observation recorded');
+    expect(mocks.recordZTrajObservation.mock.calls[0][2]).toEqual({ c: 0.435, r: 0.344, s: 0.221 });
+  });
+
   it('does not mutate quarantined states below the hard floor', async () => {
     mocks.getZTraj.mockResolvedValue({
       session_id: 's',

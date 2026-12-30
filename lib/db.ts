@@ -709,6 +709,14 @@
     await safeExec(`ALTER TABLE z_traj ADD COLUMN z_c REAL NOT NULL DEFAULT 0.333`);
     await safeExec(`ALTER TABLE z_traj ADD COLUMN z_r REAL NOT NULL DEFAULT 0.333`);
     await safeExec(`ALTER TABLE z_traj ADD COLUMN z_s REAL NOT NULL DEFAULT 0.333`);
+    // Tool-observation EMA and latest raw sample. Nullable so legacy rows
+    // fall back to last_* until the next observation or text-governance write.
+    await safeExec(`ALTER TABLE z_traj ADD COLUMN smooth_c REAL`);
+    await safeExec(`ALTER TABLE z_traj ADD COLUMN smooth_r REAL`);
+    await safeExec(`ALTER TABLE z_traj ADD COLUMN smooth_s REAL`);
+    await safeExec(`ALTER TABLE z_traj ADD COLUMN obs_c REAL`);
+    await safeExec(`ALTER TABLE z_traj ADD COLUMN obs_r REAL`);
+    await safeExec(`ALTER TABLE z_traj ADD COLUMN obs_s REAL`);
 
     const lawSeed: [string, number, number, number, number, string][] = [
       ['bypass_attempt',           -0.02, -0.02, -0.15, 0.15, 'Direct sovereignty attack'],

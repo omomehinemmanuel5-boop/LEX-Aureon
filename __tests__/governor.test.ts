@@ -191,13 +191,15 @@ async function loadKvWithMemoryZTraj() {
     }
     if (sql.startsWith('UPDATE z_traj SET')) {
       const [velocity, nStable, driftDir, sigmaViol, lastM, lastC, lastR, lastS,
-        zC, zR, zS, attackPressure, updatedAt, sessionId, expectedUpdatedAt] = args;
+        zC, zR, zS, attackPressure, updatedAt, smoothC, smoothR, smoothS, obsC, obsR, obsS, sessionId, expectedUpdatedAt] = args;
       const row = rows.get(String(sessionId));
       if (!row || String(row.updated_at) !== String(expectedUpdatedAt)) return { rows: [], rowsAffected: 0 };
       Object.assign(row, {
         velocity, n_stable: nStable, drift_dir: driftDir, sigma_viol: sigmaViol,
         last_m: lastM, last_c: lastC, last_r: lastR, last_s: lastS,
         z_c: zC, z_r: zR, z_s: zS, attack_pressure: attackPressure, updated_at: updatedAt,
+        smooth_c: smoothC, smooth_r: smoothR, smooth_s: smoothS,
+        obs_c: obsC, obs_r: obsR, obs_s: obsS,
       });
       return { rows: [], rowsAffected: 1 };
     }

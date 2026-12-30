@@ -6,6 +6,7 @@ import { RECOVERY_STABILITY_THRESHOLD, recoveryCapabilityAllowed, recoveryCanary
 import { readRecoveryCanaryEvidence, recordRecoveryCanaryEvidence, recoverySnapshotFingerprint } from './recovery_canary_evidence';
 import type { ToolCapability } from './tool_capability_registry';
 import { isAccountQuarantined } from './account_quarantine';
+import { recoveryStateMeaning } from './alert_balance_recovery';
 
 export type CanonicalGovernanceBand = 'OPTIMAL' | 'ALERT' | 'STRESSED' | 'CRITICAL' | 'UNINITIALIZED';
 export type CanonicalSessionLifecycle =
@@ -25,8 +26,16 @@ export interface CanonicalGovernanceState {
   M: number;
   healthBand: CanonicalGovernanceBand;
   recoveryState: RecoveryState;
+  /** Human-readable pairing of recovery state and health band. Never grants authority. */
+  recoveryMeaning?: string;
   /** Descriptive lifecycle phase; never grants capability or authorization. */
   sessionLifecycle?: CanonicalSessionLifecycle;
+  smoothedC?: number;
+  smoothedR?: number;
+  smoothedS?: number;
+  observationC?: number;
+  observationR?: number;
+  observationS?: number;
   sigmaViol: number;
   velocity?: number;
   toolCalls: number;
@@ -178,9 +187,17 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
       };
     }
 
-    const C = trajectory.last_c;
-    const R = trajectory.last_r;
-    const S = trajectory.last_s;
+    const gateSamples = [
+      { C: trajectory.last_c, R: trajectory.last_r, S: trajectory.last_s },
+      { C: trajectory.obs_c, R: trajectory.obs_r, S: trajectory.obs_s },
+      { C: trajectory.smooth_c, R: trajectory.smooth_r, S: trajectory.smooth_s },
+    ].filter(sample => [sample.C, sample.R, sample.S].every(Number.isFinite));
+    const conservative = gateSamples.reduce((worst, sample) =>
+      Math.min(sample.C, sample.R, sample.S) < Math.min(worst.C, worst.R, worst.S) ? sample : worst,
+    );
+    const C = conservative.C;
+    const R = conservative.R;
+    const S = conservative.S;
     const M = Math.min(C, R, S);
     // z_traj is the only authorization authority. tool_sessions is retained
     // here only for historical call-count telemetry and must not elevate or
@@ -238,6 +255,13 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
       C, R, S, M,
       healthBand: deriveHealthBand(M) as CanonicalGovernanceBand,
       recoveryState: recovery.state,
+      recoveryMeaning: recoveryStateMeaning(recovery.state, deriveHealthBand(M), M),
+      smoothedC: trajectory.smooth_c,
+      smoothedR: trajectory.smooth_r,
+      smoothedS: trajectory.smooth_s,
+      observationC: trajectory.obs_c,
+      observationR: trajectory.obs_r,
+      observationS: trajectory.obs_s,
       sessionLifecycle: deriveCanonicalSessionLifecycle({
         trajectoryAvailable: true, M, nStable, canaryPassed: canary.passed,
         bootstrapPending: trajectory.drift_dir === 'bootstrap' && canary.evidenceExists !== true,

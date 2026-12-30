@@ -451,7 +451,9 @@ describe('governed tool execution integration boundary', () => {
     for (let i = 0; i < 5; i += 1) {
       results.push(await executeGovernedTool('get_constitutional_state', { session_id: sessionId }, read, sessionId));
     }
-    expect(results[0]).toContain('diagnostic_crs: diagnostic only;');
+    expect(results[0]).toContain('call_crs: diagnostic only;');
+    expect(results[0]).toContain('call_health_band:');
+    expect(results[0]).toContain('canonical_gates_execution: true');
     expect(results[0]).toContain('canonical_crs:');
     const trajectoryMutations = dbExecute.mock.calls.filter(([query]) => {
       const sql = typeof query === 'string' ? query : String((query as { sql?: string }).sql ?? '');
