@@ -205,6 +205,11 @@ pending_corrections async governor's turn-lag G(x,z) correction, handed from
                    apply-once via DELETE...RETURNING) — owner: lib/pending_corrections.ts
 leads              captured leads — owner: app/api/leads/route.ts (NOT lib/kv.ts —
                    schema/migrations live in the route file itself)
+action_plan_manifests immutable scoped action-plan manifests — owner: lib/agents/action_plan_manifest_store.ts
+                   Hash commits owner/tenant/session plus canonical payload. UPDATE/DELETE rejected.
+action_receipt_events lifecycle receipts — owner: lib/agents/action_receipt_store.ts
+                   Optional plan_id / manifest_hash / plan_action_id / tool_name / target / args_hash
+                   bind a receipt to an immutable plan step. Unplanned receipts leave these NULL.
 
 reset_tokens no longer exists in the schema (the entry above referencing it was
 stale — password reset does not use a dedicated table as of this audit).
@@ -406,6 +411,8 @@ npm run build          verify TypeScript
 ---
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
+
+[2026-12-30] SYSTEM: Consolidated the immutable action-plan manifest store from draft PR #347 with `fix/crs-action-manifest-integration` (scoped hash, sparse-array rejection, #347 tests/docs). Plan-bound action receipts now record manifest hash, step id, tool, target and arguments digest. Binding verification fails closed on a missing/tampered manifest or off-manifest action; no-plan receipts stay unchanged. When opted in, the sidecar may score action C from a complete bound manifest; R/S stay unavailable. No constitutional constants, execution-gate loosening, production data, or deployment.
 
 [2026-12-30] CRS MEASUREMENT WIRING: Rebased the opt-in action measurement sidecar onto the canonical/per-call CRS split. The sidecar stays off unless `LEX_ACTION_MEASUREMENT_SHADOW=1`. When enabled, it reads the authenticated owner/tenant/session receipt stream, reports action-domain C/R/S as unavailable without plan/effect/authorization evidence, and records `call_crs` separately from the canonical smoothed gate snapshot. It cannot authorize, advance recovery, or mutate `z_traj`. Updated `docs/crs-measurement-evidence-producers-v1.md` to reflect merged #341/#343 and the #349 label split. No constitutional constants, production data, env settings, or deployment.
 

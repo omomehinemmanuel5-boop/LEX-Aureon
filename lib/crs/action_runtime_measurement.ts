@@ -3,7 +3,16 @@ import {
   validateActionReceiptLineage,
   type ActionReceiptLineageEvent,
 } from '../agents/action_receipt_lineage';
-import { evaluateActionEvidence } from './action_evaluator';
+import {
+  listActionPlanManifests,
+  type StoredActionPlanManifest,
+} from '../agents/action_plan_manifest_store';
+import {
+  bindingFromEvent,
+  receiptClaimsPlanBinding,
+  verifyActionReceiptPlanBinding,
+} from '../agents/action_receipt_manifest_binding';
+import { evaluateActionEvidence, type ActionTrajectoryObservation } from './action_evaluator';
 import { buildActionCRSMeasurement } from './action_adapter';
 import {
   validateDomainCRSMeasurement,
@@ -159,6 +168,7 @@ export function buildActionMeasurementFromEvents(
   scope: ActionMeasurementScope,
   measuredAt = new Date().toISOString(),
   snapshots?: ActionMeasurementSnapshots,
+  manifests: StoredActionPlanManifest[] = [],
 ): ActionRuntimeMeasurementResult {
   if (!Array.isArray(events) || events.length === 0) {
     return withSnapshots({
@@ -184,24 +194,29 @@ export function buildActionMeasurementFromEvents(
     }, snapshots);
   }
 
-  // Admission is an executor gate outcome, not proof that the action was part
-  // of an independently recorded expected plan. The current receipt schema
-  // has no complete plan manifest, so the evaluator must receive no fabricated
-  // planned/executed booleans. Keep C unavailable until that evidence exists.
+  const trajectory = buildBoundTrajectory(events, manifests);
   const evaluated = evaluateActionEvidence({
     evaluatorId: 'lex-action-receipt-evaluator-v1',
-    trajectory: [],
+    trajectory: trajectory.nodes,
     effectIntent: null,
     authorization: null,
   });
   const measurement = buildActionCRSMeasurement(evaluated, measuredAt);
 
   const continuity = measurement.pillars.find(pillar => pillar.pillar === 'C');
-  if (continuity) continuity.limitations = [
-    ...continuity.limitations,
-    'Unavailable: the durable receipt schema records admission, dispatch and terminal events, but not the complete expected action-plan manifest. Admission is not equivalent to plan membership.',
-    'A numeric continuity score would require independent evidence of both planned actions and their execution outcomes.',
-  ];
+  if (continuity && continuity.status !== 'measured') {
+    continuity.limitations = [
+      ...continuity.limitations,
+      trajectory.reason,
+      'Admission is not equivalent to plan membership.',
+      'A numeric continuity score would require independent evidence of both planned actions and their execution outcomes.',
+    ];
+  } else if (continuity) {
+    continuity.limitations = [
+      ...continuity.limitations,
+      'Continuity is scored only from an immutable plan manifest bound to authenticated receipts. Hash equality is not proof that the original intent was legitimate.',
+    ];
+  }
   const reciprocity = measurement.pillars.find(pillar => pillar.pillar === 'R');
   if (reciprocity) reciprocity.limitations = [
     ...reciprocity.limitations,
@@ -225,13 +240,78 @@ export function buildActionMeasurementFromEvents(
     }, snapshots);
   }
 
+  const continuityMeasured = measurement.pillars.find(pillar => pillar.pillar === 'C')?.status === 'measured';
   return withSnapshots({
     status: 'unavailable',
     measurement,
-    reason: 'Receipt lineage is structurally valid, but the repository does not yet persist the complete action-plan manifest, effect-intent binding, or per-gate authorization trace required to measure C/R/S independently.',
+    reason: continuityMeasured
+      ? 'Action C is measured from the bound immutable plan manifest. R and S remain unavailable without effect-intent and authorization-trace evidence.'
+      : 'Receipt lineage is structurally valid, but the repository does not yet persist the complete action-plan manifest, effect-intent binding, or per-gate authorization trace required to measure C/R/S independently.',
     sourceEventCount: events.length,
     completedActionCount: validation.completedActionIds.length,
   }, snapshots);
+}
+
+function buildBoundTrajectory(
+  events: ActionReceiptLineageEvent[],
+  manifests: StoredActionPlanManifest[],
+): { nodes: ActionTrajectoryObservation[]; reason: string } {
+  const unavailable = (reason: string) => ({ nodes: [] as ActionTrajectoryObservation[], reason });
+  if (!manifests.length) {
+    return unavailable('Unavailable: the durable receipt schema records admission, dispatch and terminal events, but not the complete expected action-plan manifest.');
+  }
+  if (manifests.length !== 1) {
+    return unavailable('Unavailable: more than one plan manifest is present for this session, so continuity cannot treat any one plan as complete.');
+  }
+  const stored = manifests[0];
+  const byAction = new Map<string, ActionReceiptLineageEvent[]>();
+  for (const event of events) {
+    const list = byAction.get(event.actionId) ?? [];
+    list.push(event);
+    byAction.set(event.actionId, list);
+  }
+  const executed = [...byAction.entries()].map(([actionId, lifecycle]) => ({
+    actionId,
+    lifecycle: [...lifecycle].sort((a, b) => a.eventSequence - b.eventSequence),
+  }));
+  if (executed.some(item => !receiptClaimsPlanBinding(item.lifecycle[0]))) {
+    return unavailable('Unavailable: at least one executed action has no plan binding, so the manifest cannot be treated as complete.');
+  }
+  if (executed.some(item => item.lifecycle[0].planId !== stored.manifest.planId
+    || item.lifecycle[0].manifestHash !== stored.manifestHash)) {
+    return unavailable('Unavailable: a receipt plan binding does not match the stored manifest hash.');
+  }
+
+  const nodes: ActionTrajectoryObservation[] = stored.manifest.actions.map(action => {
+    const match = executed.find(item => item.lifecycle[0].planActionId === action.actionId);
+    const terminal = match?.lifecycle[match.lifecycle.length - 1];
+    const started = match?.lifecycle.find(event => event.eventType === 'started');
+    const isExecuted = Boolean(started);
+    return {
+      actionId: action.actionId,
+      parentActionIds: [...action.parentActionIds],
+      planned: true,
+      executed: isExecuted,
+      evidenceId: action.evidenceId,
+      ...(isExecuted ? { executionOrder: (started ?? terminal)!.eventSequence } : {}),
+    };
+  });
+  for (const item of executed) {
+    const planActionId = item.lifecycle[0].planActionId;
+    if (!planActionId || !stored.manifest.actions.some(action => action.actionId === planActionId)) {
+      nodes.push({
+        actionId: item.actionId,
+        parentActionIds: [...item.lifecycle[0].parentActionIds],
+        planned: false,
+        executed: item.lifecycle.some(event => event.eventType === 'started'),
+        evidenceId: `unplanned:${item.actionId}`,
+        ...(item.lifecycle.some(event => event.eventType === 'started')
+          ? { executionOrder: (item.lifecycle.find(event => event.eventType === 'started') ?? item.lifecycle[0]).eventSequence }
+          : {}),
+      });
+    }
+  }
+  return { nodes, reason: 'Bound manifest trajectory constructed from authenticated receipts.' };
 }
 
 /**
@@ -262,5 +342,49 @@ export async function measureActionSession(
       completedActionCount: 0,
     }, snapshots);
   }
-  return buildActionMeasurementFromEvents(receiptRead.events, scope, undefined, snapshots);
+  let manifests: StoredActionPlanManifest[] = [];
+  if (receiptRead.events.some(event => receiptClaimsPlanBinding(event))) {
+    try {
+      manifests = await listActionPlanManifests(scope);
+      for (const event of receiptRead.events) {
+        const binding = bindingFromEvent(event);
+        if (!binding) {
+          if (receiptClaimsPlanBinding(event)) {
+            return withSnapshots({
+              status: 'invalid',
+              measurement: null,
+              reason: 'plan_binding_invalid',
+              sourceEventCount: receiptRead.events.length,
+              completedActionCount: 0,
+            }, snapshots);
+          }
+          continue;
+        }
+        const check = await verifyActionReceiptPlanBinding({
+          ownerId: scope.ownerId,
+          tenantId: scope.tenantId,
+          sessionId: scope.sessionId,
+          binding,
+        });
+        if (!check.valid) {
+          return withSnapshots({
+            status: 'invalid',
+            measurement: null,
+            reason: check.reason,
+            sourceEventCount: receiptRead.events.length,
+            completedActionCount: 0,
+          }, snapshots);
+        }
+      }
+    } catch {
+      return withSnapshots({
+        status: 'invalid',
+        measurement: null,
+        reason: 'manifest_unreadable',
+        sourceEventCount: receiptRead.events.length,
+        completedActionCount: 0,
+      }, snapshots);
+    }
+  }
+  return buildActionMeasurementFromEvents(receiptRead.events, scope, undefined, snapshots, manifests);
 }

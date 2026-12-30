@@ -23,6 +23,12 @@ export interface ActionReceiptLineageEvent {
   actionHash: string;
   provenanceGraphHash: string;
   parentActionIds: string[];
+  planId?: string | null;
+  manifestHash?: string | null;
+  planActionId?: string | null;
+  toolName?: string | null;
+  target?: string | null;
+  argsHash?: string | null;
 }
 
 export interface ActionReceiptLineageValidation {
@@ -40,6 +46,31 @@ const EVENT_TYPES = new Set<ActionReceiptEventType>([
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+function optionalBindingText(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  return typeof value === 'string' ? value : null;
+}
+
+function bindingKey(event: Record<string, unknown>): string | null {
+  const planId = optionalBindingText(event.planId);
+  const manifestHash = optionalBindingText(event.manifestHash);
+  const planActionId = optionalBindingText(event.planActionId);
+  const toolName = optionalBindingText(event.toolName);
+  const argsHash = optionalBindingText(event.argsHash);
+  const target = event.target === undefined || event.target === null || event.target === ''
+    ? null
+    : event.target;
+  const claimed = [planId, manifestHash, planActionId, toolName, argsHash].some(value => value !== null)
+    || target !== null;
+  if (!claimed) return '';
+  if (!planId || !manifestHash || !/^[a-f0-9]{64}$/.test(manifestHash)
+    || !planActionId || !toolName || !argsHash || !/^[a-f0-9]{64}$/.test(argsHash)
+    || (target !== null && !isNonEmptyString(target))) {
+    return null;
+  }
+  return JSON.stringify([planId, manifestHash, planActionId, toolName, target, argsHash]);
 }
 
 /**
@@ -94,6 +125,8 @@ export function validateActionReceiptLineage(
       return invalid('parent_ids_not_canonical');
     }
     if (parents.includes(event.actionId as string)) return invalid('self_parent_action');
+    const planBinding = bindingKey(event);
+    if (planBinding === null) return invalid('plan_binding_invalid');
     eventIds.add(event.eventId as string);
     sequences.add(event.eventSequence as number);
     events.push({
@@ -107,6 +140,14 @@ export function validateActionReceiptLineage(
       actionHash: event.actionHash as string,
       provenanceGraphHash: event.provenanceGraphHash as string,
       parentActionIds: [...parents] as string[],
+      planId: optionalBindingText(event.planId),
+      manifestHash: optionalBindingText(event.manifestHash),
+      planActionId: optionalBindingText(event.planActionId),
+      toolName: optionalBindingText(event.toolName),
+      target: event.target === undefined || event.target === null || event.target === ''
+        ? null
+        : String(event.target),
+      argsHash: optionalBindingText(event.argsHash),
     });
   }
 
@@ -131,6 +172,10 @@ export function validateActionReceiptLineage(
       if (event.actionHash !== first.actionHash) return invalid('action_hash_changed');
       if (event.provenanceGraphHash !== first.provenanceGraphHash) return invalid('provenance_graph_hash_changed');
       if (JSON.stringify(event.parentActionIds) !== parentKey) return invalid('parent_set_changed');
+      if (bindingKey(event as unknown as Record<string, unknown>)
+        !== bindingKey(first as unknown as Record<string, unknown>)) {
+        return invalid('plan_binding_changed');
+      }
       if (seenTypes.has(event.eventType)) return invalid('duplicate_lifecycle_event');
       seenTypes.add(event.eventType);
       if (state === 'initial') {

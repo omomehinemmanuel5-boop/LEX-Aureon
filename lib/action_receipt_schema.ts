@@ -28,6 +28,12 @@ export async function initializeActionReceiptSchema(
     parent_action_ids TEXT NOT NULL,
     provenance_graph_hash TEXT NOT NULL,
     decision_receipt_id TEXT,
+    plan_id TEXT,
+    manifest_hash TEXT,
+    plan_action_id TEXT,
+    tool_name TEXT,
+    target TEXT,
+    args_hash TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (owner_id, tenant_id, session_id, event_sequence),
     UNIQUE (owner_id, tenant_id, session_id, action_id, event_type)
@@ -118,6 +124,12 @@ export async function initializeActionReceiptSchema(
     { name: 'provenance_graph_hash', definition: 'TEXT' },
     { name: 'decision_receipt_id', definition: 'TEXT' },
     { name: 'created_at', definition: 'TEXT' },
+    { name: 'plan_id', definition: 'TEXT' },
+    { name: 'manifest_hash', definition: 'TEXT' },
+    { name: 'plan_action_id', definition: 'TEXT' },
+    { name: 'tool_name', definition: 'TEXT' },
+    { name: 'target', definition: 'TEXT' },
+    { name: 'args_hash', definition: 'TEXT' },
   ];
   for (const column of eventColumns) {
     const info = await client.execute('PRAGMA table_info(action_receipt_events)');
@@ -161,6 +173,12 @@ export async function initializeActionReceiptSchema(
         parent_action_ids TEXT,
         provenance_graph_hash TEXT,
         decision_receipt_id TEXT,
+        plan_id TEXT,
+        manifest_hash TEXT,
+        plan_action_id TEXT,
+        tool_name TEXT,
+        target TEXT,
+        args_hash TEXT,
         created_at TEXT DEFAULT (datetime('now')),
         UNIQUE (owner_id, tenant_id, session_id, event_sequence),
         UNIQUE (owner_id, tenant_id, session_id, action_id, event_type)

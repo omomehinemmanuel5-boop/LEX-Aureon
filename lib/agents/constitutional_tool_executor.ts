@@ -10,7 +10,16 @@ import {
   type ActionCRSOutcome,
 } from './action_provenance_crs';
 import { currentActionProvenance, deriveParentActionReceiptIds, recordExecutorActionProvenance } from './action_provenance_context';
-import { appendActionReceiptEvent } from './action_receipt_store';
+import { appendActionReceiptEvent, type ActionReceiptPlanBinding } from './action_receipt_store';
+import {
+  claimedActionFromArgs,
+  durablePlanStepActionId,
+  verifyActionReceiptPlanBinding,
+} from './action_receipt_manifest_binding';
+import {
+  hashActionPlanArguments,
+  readActionPlanManifest,
+} from './action_plan_manifest_store';
 import {
   isActionMeasurementShadowEnabled,
   measureActionSession,
@@ -1717,6 +1726,32 @@ async function executeGovernedToolStructuredInternal(
   let executionPermitFailure: string | null = null;
   let handlerInvoked = false;
   let actionReceiptStarted = false;
+  const planBinding = await resolveGovernedPlanBinding({
+    ownerId,
+    tenantId: tenantId ?? '',
+    sessionId,
+    toolName,
+    args,
+    planAuthorization,
+  });
+  if (planBinding) {
+    const bindingCheck = await verifyActionReceiptPlanBinding({
+      ownerId,
+      tenantId: tenantId ?? '',
+      sessionId,
+      binding: planBinding,
+      claimed: claimedActionFromArgs(toolName, args, planBinding.argsHash),
+    });
+    if (!bindingCheck.valid) {
+      return {
+        result: 'DENIED_PLAN_MANIFEST_BINDING',
+        approved: false,
+        decision: 'DENIED_LOCKED',
+        receiptId: null,
+        risk: capability.capability,
+      };
+    }
+  }
   const appendLifecycleReceipt = async (eventType: 'admitted' | 'started' | 'completed' | 'failed' | 'unverified'): Promise<boolean> => {
     if (!parentActionReceiptLineage.complete) return false;
     try {
@@ -1732,6 +1767,7 @@ async function executeGovernedToolStructuredInternal(
         parentActionIds: parentActionReceiptLineage.actionIds,
         provenanceGraphHash,
         decisionReceiptId: decision.receipt_id ?? null,
+        planBinding,
       });
       return true;
     } catch {
@@ -1910,6 +1946,21 @@ async function executeGovernedToolStructuredInternal(
     };
   }
   if (handlerInvoked && actionReceiptStarted) {
+    if (planBinding) {
+      const bindingCheck = await verifyActionReceiptPlanBinding({
+        ownerId,
+        tenantId: tenantId ?? '',
+        sessionId,
+        binding: planBinding,
+        claimed: claimedActionFromArgs(toolName, args, planBinding.argsHash),
+      }).catch(() => ({ bound: true, valid: false, reason: 'manifest_unreadable', source: 'crs_manifest' as const }));
+      if (!bindingCheck.valid) {
+        verification = {
+          status: 'failed',
+          summary: `Plan-bound receipt failed closed: ${bindingCheck.reason}.`,
+        };
+      }
+    }
     if (verification.status === 'verified') {
       const completedReceiptPersisted = await appendLifecycleReceipt('completed');
       actionRoot.receiptStatus = completedReceiptPersisted ? 'completed' : 'incomplete';
@@ -2044,6 +2095,54 @@ async function executeGovernedToolStructuredInternal(
     policy,
     verification,
     ...(actionMeasurement ? { actionMeasurement } : {}),
+  };
+}
+
+async function resolveGovernedPlanBinding(input: {
+  ownerId: string;
+  tenantId: string;
+  sessionId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  planAuthorization?: PlanExecutionContext | PlanActivationContext;
+}): Promise<ActionReceiptPlanBinding | null> {
+  if (input.planAuthorization?.kind !== 'plan_step') return null;
+  const plan = input.planAuthorization;
+  const tenantId = input.tenantId || plan.tenantId;
+  const claimedTarget = claimedActionFromArgs(input.toolName, input.args, plan.argsHash).target;
+  try {
+    const stored = tenantId
+      ? await readActionPlanManifest({
+        ownerId: input.ownerId,
+        tenantId,
+        sessionId: input.sessionId,
+        planId: plan.planId,
+      })
+      : null;
+    if (stored) {
+      const step = stored.manifest.actions.find(action => action.actionId === durablePlanStepActionId(plan.stepIndex))
+        ?? stored.manifest.actions[plan.stepIndex]
+        ?? stored.manifest.actions.find(action =>
+          action.toolName === input.toolName && (action.target ?? null) === claimedTarget);
+      return {
+        planId: stored.manifest.planId,
+        manifestHash: stored.manifestHash,
+        planActionId: step?.actionId ?? durablePlanStepActionId(plan.stepIndex),
+        toolName: input.toolName,
+        target: claimedTarget,
+        argsHash: hashActionPlanArguments(input.args),
+      };
+    }
+  } catch {
+    // Fall through to the approved durable-plan binding. Verification fails closed later.
+  }
+  return {
+    planId: plan.planId,
+    manifestHash: plan.manifestHash,
+    planActionId: durablePlanStepActionId(plan.stepIndex),
+    toolName: plan.toolName,
+    target: claimedTarget,
+    argsHash: plan.argsHash,
   };
 }
 

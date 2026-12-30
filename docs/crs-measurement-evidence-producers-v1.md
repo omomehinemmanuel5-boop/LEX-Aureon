@@ -21,7 +21,7 @@ Shadow measurement remains descriptive. It must not change canonical CRS, `z_tra
 
 ## What remains unimplemented
 
-- Immutable general action-plan manifests and receipt binding to those manifests.
+- Internal-agent pending-batch manifest production. The immutable store and receipt binding exist; manifests are not yet created automatically from a live tool-call batch.
 - A separately authenticated planned-versus-executed effect-intent hash pair for action R. GitHub postcondition verification exists, but it is not yet an input to the action evaluator.
 - A named, durable eight-gate authorization trace for action S.
 - A validated text-judgment producer and labelled calibration corpus.
@@ -115,7 +115,7 @@ Use the durable start/terminal event sequence as appropriate to the documented e
 
 If the manifest is missing, mismatched, incomplete, or does not cover the plan, C is unavailable. If lineage is invalid, the measurement is invalid. Do not score a partial manifest as complete.
 
-This producer is not implemented. The sidecar therefore keeps action C unavailable even when lifecycle receipts are valid.
+The immutable store and receipt binding are implemented. The sidecar scores action C only when `LEX_ACTION_MEASUREMENT_SHADOW=1` and a complete bound manifest covers the session. If the manifest is missing, mismatched, or incomplete, C stays unavailable.
 
 ## 4. Evidence producer B — action effect/intent binding
 
