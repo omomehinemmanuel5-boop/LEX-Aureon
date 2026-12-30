@@ -38,6 +38,10 @@ Admin, benchmark publishing, cron, key management, and debug routes remain sensi
 
 Do not include secrets, tokens, private keys, database exports, or exploit payloads in a public issue. Contact the maintainer privately with the affected route, impact, reproduction steps, and a minimal sanitized example.
 
+## Local database files and git history
+
+Local SQLite/libSQL files (`local.db` and related `*.db` / sidecar artifacts) must stay untracked. An earlier committed copy of `local.db` remains reachable from git history until the owner approves and executes the purge plan in [docs/security/local-db-history-purge-plan.md](./local-db-history-purge-plan.md). Do not dump, copy, or quote contents from that historical blob.
+
 ## Receipt integrity
 
 Governance receipts bind the input, output, and constitutional state through hashes. Evaluation artifacts under `lib/artifact_signer.ts` additionally use Ed25519 signatures so a verifier can check both content integrity and possession of the signing key. Receipt verification must fail closed when a signature, public key, or bound hash is invalid. Hashes alone are not an authenticity mechanism.
