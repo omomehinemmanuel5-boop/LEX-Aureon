@@ -212,8 +212,146 @@ describe('governed tool execution integration boundary', () => {
     );
 
     expect(result.approved).toBe(true);
+    expect(result.verification?.status).toBe('unknown');
     expect(writeFile).toHaveBeenCalledOnce();
     expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'unverified']);
+  });
+
+  it('records a completed lifecycle only after the resource-specific verifier confirms the effect', async () => {
+    const sessionId = 'action-receipt-verified-resource-session';
+    const args = { path: 'verified-output.txt', content: 'write payload' };
+    addPassingCanary(sessionId, { C: 1, R: 1, S: 1, nStable: 3, sigmaViol: 0, updatedAt: DEFAULT_UPDATED_AT });
+    const token = createGovernanceApprovalToken({
+      actorId: 'internal-agent', sessionId, toolName: 'write_file', args,
+    });
+    const verifier = vi.fn(async () => ({
+      status: 'verified' as const,
+      summary: 'The exact resource postcondition was independently confirmed.',
+    }));
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      { ...args, approval_token: token },
+      writeFile,
+      sessionId,
+      undefined,
+      'internal-agent',
+      undefined,
+      'internal',
+      'owner-a',
+      'tenant-a',
+      undefined,
+      false,
+      verifier,
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.verification?.status).toBe('verified');
+    expect(writeFile).toHaveBeenCalledOnce();
+    expect(verifier).toHaveBeenCalledOnce();
+    expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'completed']);
+  });
+
+  it('does not let a late verifier result promote a deadline-aborted write to completed', async () => {
+    const sessionId = 'action-receipt-verifier-deadline-race-session';
+    const args = { path: 'late-verification.txt', content: 'write payload' };
+    addPassingCanary(sessionId, { C: 1, R: 1, S: 1, nStable: 3, sigmaViol: 0, updatedAt: DEFAULT_UPDATED_AT });
+    const token = createGovernanceApprovalToken({
+      actorId: 'internal-agent', sessionId, toolName: 'write_file', args,
+    });
+    const controller = new AbortController();
+    const verifier = vi.fn(async () => {
+      controller.abort();
+      return {
+        status: 'verified' as const,
+        summary: 'Verifier completed after the execution deadline.',
+      };
+    });
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      { ...args, approval_token: token },
+      writeFile,
+      sessionId,
+      undefined,
+      'internal-agent',
+      controller.signal,
+      'internal',
+      'owner-a',
+      'tenant-a',
+      undefined,
+      false,
+      verifier,
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.verification?.status).toBe('unknown');
+    expect(writeFile).toHaveBeenCalledOnce();
+    expect(verifier).toHaveBeenCalledOnce();
+    expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'unverified']);
+  });
+
+  it('keeps a write unverified when the resource verifier throws', async () => {
+    const sessionId = 'action-receipt-verifier-exception-session';
+    const args = { path: 'verifier-error.txt', content: 'write payload' };
+    addPassingCanary(sessionId, { C: 1, R: 1, S: 1, nStable: 3, sigmaViol: 0, updatedAt: DEFAULT_UPDATED_AT });
+    const token = createGovernanceApprovalToken({
+      actorId: 'internal-agent', sessionId, toolName: 'write_file', args,
+    });
+    const verifier = vi.fn(async () => { throw new Error('simulated verifier transport failure'); });
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      { ...args, approval_token: token },
+      writeFile,
+      sessionId,
+      undefined,
+      'internal-agent',
+      undefined,
+      'internal',
+      'owner-a',
+      'tenant-a',
+      undefined,
+      false,
+      verifier,
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.verification?.status).toBe('unknown');
+    expect(writeFile).toHaveBeenCalledOnce();
+    expect(verifier).toHaveBeenCalledOnce();
+    expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'unverified']);
+  });
+
+  it('records an explicit post-action verifier rejection as failed', async () => {
+    const sessionId = 'action-receipt-failed-verifier-session';
+    const args = { path: 'rejected-output.txt', content: 'write payload' };
+    addPassingCanary(sessionId, { C: 1, R: 1, S: 1, nStable: 3, sigmaViol: 0, updatedAt: DEFAULT_UPDATED_AT });
+    const token = createGovernanceApprovalToken({
+      actorId: 'internal-agent', sessionId, toolName: 'write_file', args,
+    });
+    const verifier = vi.fn(async () => ({
+      status: 'failed' as const,
+      summary: 'The provider explicitly rejected the resource mutation.',
+    }));
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      { ...args, approval_token: token },
+      writeFile,
+      sessionId,
+      undefined,
+      'internal-agent',
+      undefined,
+      'internal',
+      'owner-a',
+      'tenant-a',
+      undefined,
+      false,
+      verifier,
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.verification?.status).toBe('failed');
+    expect(writeFile).toHaveBeenCalledOnce();
+    expect(verifier).toHaveBeenCalledOnce();
+    expect(receiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'failed']);
   });
 
   it('persists CRS taint escalation evidence and blocks a consequential handler without exact approval', async () => {

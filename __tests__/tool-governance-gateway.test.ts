@@ -360,6 +360,25 @@ describe('central tool governance gateway', () => {
     expect(verifyToolResult('patch_file', undefined).status).toBe('not_started');
   });
 
+  it('does not complete a canonical state read when the adapter reports unavailable', () => {
+    expect(verifyToolResult(
+      'get_constitutional_state',
+      JSON.stringify({ available: false, reason: 'canonical_storage_unavailable' }),
+      'read',
+    )).toMatchObject({ status: 'unknown' });
+    expect(verifyToolResult(
+      'get_constitutional_state',
+      JSON.stringify({ available: true, session_id: 'session-1' }),
+      'read',
+    )).toMatchObject({ status: 'verified' });
+    // A different read tool may legitimately return this JSON as file content.
+    expect(verifyToolResult(
+      'read_file',
+      JSON.stringify({ available: false }),
+      'read',
+    )).toMatchObject({ status: 'verified' });
+  });
+
   it('does not interpret denial-like strings inside a read result as execution status', () => {
     expect(verifyToolResult('read_file', 'source contains approved:    false').status).toBe('verified');
     expect(verifyToolResult('read_file', 'source contains EXECUTION_STATUS=not_started').status).toBe('verified');

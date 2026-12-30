@@ -224,7 +224,7 @@ describe('trajectory executor integration', () => {
     }));
   });
 
-  it('does not mark an approved but unverified write as completed', async () => {
+  it('does not treat plan-step authorization alone as proof that a write completed', async () => {
     executeGovernedToolStructuredMock.mockResolvedValueOnce({
       result: 'GitHub write response received; resource postcondition not yet verified.',
       approved: true,
@@ -232,21 +232,43 @@ describe('trajectory executor integration', () => {
       receiptId: 'write-receipt',
       verification: { status: 'unknown', summary: 'Write requires a resource-specific verifier.' },
     });
+    const args = { path: 'lib/example.ts', content: 'x' };
     const plan = createTrajectoryPlan({
       goal: 'update a source file',
       authorizedScope: ['write_file'],
       riskCeiling: 'write',
       actions: [{
         actionId: 'write-1', toolName: 'write_file', declaredIntent: 'update source', risk: 'write',
-        argsHash: hashTrajectoryArguments({ path: 'lib/example.ts', content: 'x' }),
+        argsHash: hashTrajectoryArguments(args),
       }],
     });
     const state = { ...createTrajectoryState(plan), inFlight: true };
+    const context = {
+      kind: 'plan_step',
+      planId: 'plan-test',
+      manifestHash: 'a'.repeat(64),
+      ownerId: 'owner',
+      tenantId: 'tenant',
+      sessionId: 'trajectory-write-test',
+      stepIndex: 0,
+      toolName: 'write_file',
+      argsHash: hashTrajectoryArguments(args),
+      reservationId: 'reservation-test',
+      resultSha256: 'b'.repeat(64),
+      expectedBeforeSha: null,
+    } as PlanExecutionContext;
+    const postActionVerifier = vi.fn(async () => ({
+      status: 'unknown' as const,
+      summary: 'The resource postcondition is not yet verified.',
+    }));
     const result = await executeGovernedTrajectoryAction(
-      state, plan.actions[0], { path: 'lib/example.ts', content: 'x' },
-      vi.fn(async () => 'unused'), 'trajectory-write-test',
+      state, plan.actions[0], args,
+      vi.fn(async () => 'unused'), 'trajectory-write-test', undefined, undefined,
+      'owner', undefined, 'internal', 'owner', 'tenant', context, postActionVerifier,
     );
 
+    expect(executeGovernedToolStructuredMock).toHaveBeenCalledOnce();
+    expect(executeGovernedToolStructuredMock.mock.calls[0]?.[12]).toBe(postActionVerifier);
     expect(result.governance.approved).toBe(true);
     expect(result.state.currentStep).toBe(0);
     expect(result.state.completed).toEqual([]);

@@ -1,4 +1,5 @@
 import { sigmaWithinBound } from '@/lib/agents/sigma_decay';
+import { hasSafePlanExecutionWindow, mcpExecutionDeadlineMs } from '@/lib/agents/mcp_execution_deadline';
 /**
  * MCP Server — Lex CRS Agent
  * Connect this to Claude at: https://lexaureon.com/api/mcp
@@ -396,7 +397,7 @@ function rateLimited(retryAfter: number, storageError = false) {
   });
 }
 
-async function handlePost(req: Request) {
+async function handlePost(req: Request, requestStartedAt: number) {
   const contentLength = Number(req.headers.get('content-length') ?? '0');
   if (Number.isFinite(contentLength) && contentLength > MAX_MCP_BODY_BYTES) {
     return requestTooLarge();
@@ -1485,6 +1486,7 @@ async function handlePost(req: Request) {
       let planAuthorization: PlanExecutionContext | PlanActivationContext | undefined;
       let planEvidence: Awaited<ReturnType<typeof write_file_with_evidence>> | Awaited<ReturnType<typeof open_pr_with_evidence>> | undefined;
       let planBeforeState: Awaited<ReturnType<typeof canonicalStateReader.refresh>> | undefined;
+      let planPostconditionVerified: boolean | undefined;
 
       if (dispatchToolName === 'draft_plan') {
         toolFn = async handlerArgs => {
@@ -1899,6 +1901,16 @@ async function handlePost(req: Request) {
         // remaining action whose plan author explicitly marked every crossed
         // action independent. Durable manifest plans retain their immutable
         // manifest order and must never be reordered here.
+        if (sessionPlan && (dispatchToolName === 'write_file' || dispatchToolName === 'open_pr')) {
+          const availableMs = mcpExecutionDeadlineMs(true, Date.now() - requestStartedAt);
+          if (!hasSafePlanExecutionWindow(availableMs)) {
+            return mcpToolResult(id, {
+              status: 'denied', decision: 'PLAN_STEP_BUDGET_EXHAUSTED',
+              reason: 'Insufficient route execution budget remains to safely claim, execute, verify, and finalize this plan step.',
+              execution_granted: false, execution_status: 'not_dispatched',
+            });
+          }
+        }
         let replannedAction: TrajectoryAction | undefined;
         if (!sessionPlan) {
           try {
@@ -1940,6 +1952,24 @@ async function handlePost(req: Request) {
               C: planBeforeState.state.C, R: planBeforeState.state.R,
               S: planBeforeState.state.S, M: planBeforeState.state.M,
             };
+            const availableMs = mcpExecutionDeadlineMs(true, Date.now() - requestStartedAt);
+            if (!hasSafePlanExecutionWindow(availableMs)) {
+              const released = await compareAndSetTrajectoryState(
+                sessionId, { ...claimedState, inFlight: false }, claimedVersion,
+              );
+              if (!released) {
+                return NextResponse.json({
+                  jsonrpc: '2.0',
+                  error: { code: -32043, message: 'Insufficient safe execution budget; no plan step was reserved or dispatched, and the trajectory changed before its claim could be released.' },
+                  id,
+                }, { status: 409 });
+              }
+              return mcpToolResult(id, {
+                status: 'denied', decision: 'PLAN_STEP_BUDGET_EXHAUSTED',
+                reason: 'Insufficient route execution budget remains to safely execute and finalize this plan step.',
+                execution_granted: false, execution_status: 'not_dispatched',
+              });
+            }
             const reservation = await reservePlanStep({
               plan: sessionPlan, trajectoryState: claimedState,
               ownerId, tenantId: tenantId ?? '', sessionId,
@@ -2004,6 +2034,86 @@ async function handlePost(req: Request) {
               target: expected?.target,
             };
 
+        const planStepContext = planAuthorization?.kind === 'plan_step' ? planAuthorization : undefined;
+        const receiptPostActionVerifier = planStepContext
+          ? async (_result: string) => {
+            const rawEvidence = planEvidence as {
+              status?: string; commitSha?: string; blobSha?: string; resultSha256?: string;
+              number?: number; url?: string; headSha?: string; draft?: boolean;
+            } | undefined;
+            if (rawEvidence?.status === 'rejected') {
+              planPostconditionVerified = false;
+              return { status: 'failed' as const, summary: 'The GitHub adapter rejected the action before committing the requested resource change.' };
+            }
+            const evidenceConfirmed = planStepContext.toolName === 'write_file'
+              ? rawEvidence?.status === 'committed'
+                && typeof rawEvidence.commitSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.commitSha)
+                && typeof rawEvidence.blobSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.blobSha)
+              : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number'
+                && Number.isSafeInteger(rawEvidence.number) && typeof rawEvidence.url === 'string'
+                && rawEvidence.draft === true && typeof rawEvidence.headSha === 'string'
+                && /^[a-f0-9]{40}$/i.test(rawEvidence.headSha);
+            if (!evidenceConfirmed) {
+              planPostconditionVerified = false;
+              return { status: 'unknown' as const, summary: 'The GitHub handler returned without complete commit or pull-request identity evidence.' };
+            }
+            const postconditionEvidence = planStepContext.toolName === 'write_file'
+              ? {
+                commit_sha: rawEvidence?.commitSha,
+                blob_sha: rawEvidence?.blobSha,
+                result_sha256: rawEvidence?.resultSha256,
+              }
+              : {
+                pr_number: rawEvidence?.number,
+                pr_url: rawEvidence?.url,
+                pr_head_sha: rawEvidence?.headSha,
+                pr_draft: rawEvidence?.draft,
+              };
+            const verified = await verifyPlanPostcondition(planStepContext, postconditionEvidence).catch(() => false);
+            planPostconditionVerified = verified;
+            return verified
+              ? { status: 'verified' as const, summary: 'Live GitHub resource state matches the exact approved plan postcondition.' }
+              : { status: 'unknown' as const, summary: 'GitHub write evidence was returned, but the live resource postcondition could not be independently verified.' };
+          }
+          : undefined;
+        const executionDeadlineMs = mcpExecutionDeadlineMs(
+          planAuthorization?.kind === 'plan_step',
+          Date.now() - requestStartedAt,
+        );
+        if (planAuthorization?.kind === 'plan_step' && !hasSafePlanExecutionWindow(executionDeadlineMs) && sessionPlan) {
+          let finalized = false;
+          try {
+            finalized = await finalizePlanStep({
+              context: planAuthorization,
+              trajectoryState: { ...claimedState, inFlight: false },
+              expectedTrajectoryVersion: claimedVersion,
+              outcome: 'blocked',
+              evidence: {
+                status: 'not_dispatched',
+                reason: 'insufficient_route_budget_before_dispatch',
+                route_elapsed_ms: Date.now() - requestStartedAt,
+                available_execution_ms: executionDeadlineMs,
+              },
+            });
+          } catch {
+            finalized = false;
+          }
+          if (!finalized) {
+            await suspendPlan({
+              planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
+              reason: 'plan_step_budget_finalization_failed_before_dispatch',
+            }).catch(() => undefined);
+            await lockTrajectoryState(sessionId, 'plan_step_outcome_unknown').catch(() => undefined);
+          }
+          return mcpToolResult(id, {
+            status: 'denied', decision: 'PLAN_STEP_BUDGET_EXHAUSTED',
+            reason: finalized
+              ? 'Plan step was not dispatched because the safe execution window expired; its reservation was finalized as not dispatched.'
+              : 'Plan step was not dispatched, but its reservation could not be finalized; the plan is suspended and requires reconciliation.',
+            execution_granted: false, execution_status: 'not_dispatched',
+            plan_step_finalized: finalized,
+          });
+        }
         const trajectoryController = new AbortController();
         const trajectoryOutcome = await withDeadline(executeGovernedTrajectoryAction(
           claimedState,
@@ -2019,7 +2129,8 @@ async function handlePost(req: Request) {
           ownerId,
           tenantId,
           planAuthorization?.kind === 'plan_step' ? planAuthorization : undefined,
-        ), 30_000, trajectoryController);
+          receiptPostActionVerifier,
+        ), executionDeadlineMs, trajectoryController);
 
         if (trajectoryOutcome.timedOut) {
           const pausedState = await lockTrajectoryState(sessionId, 'execution_unknown_after_deadline');
@@ -2080,21 +2191,7 @@ async function handlePost(req: Request) {
             : rawEvidence?.status === 'created' && typeof rawEvidence.number === 'number'
               && Number.isInteger(rawEvidence.number) && typeof rawEvidence.url === 'string'
               && rawEvidence.draft === true && typeof rawEvidence.headSha === 'string' && /^[a-f0-9]{40}$/i.test(rawEvidence.headSha);
-          const postconditionEvidence = planAuthorization.toolName === 'write_file'
-            ? {
-              commit_sha: rawEvidence?.commitSha,
-              blob_sha: rawEvidence?.blobSha,
-              result_sha256: rawEvidence?.resultSha256,
-            }
-            : {
-              pr_number: rawEvidence?.number,
-              pr_url: rawEvidence?.url,
-              pr_head_sha: rawEvidence?.headSha,
-              pr_draft: rawEvidence?.draft,
-            };
-          const branchPostcondition = evidenceConfirmed
-            ? await verifyPlanPostcondition(planAuthorization, postconditionEvidence).catch(() => false)
-            : false;
+          const branchPostcondition = evidenceConfirmed && planPostconditionVerified === true;
           const afterValues = after ? [after.C, after.R, after.S, after.M] : [];
           const afterValid = Boolean(after && afterValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
             && Math.abs(after.C + after.R + after.S - 1) <= 0.02
@@ -2496,8 +2593,11 @@ function noStore(response: Response): Response {
   return response;
 }
 
+export const maxDuration = 60;
+
 export async function POST(req: Request) {
-  return noStore(await handlePost(req));
+  const requestStartedAt = Date.now();
+  return noStore(await handlePost(req, requestStartedAt));
 }
 
 async function withDeadline<T>(

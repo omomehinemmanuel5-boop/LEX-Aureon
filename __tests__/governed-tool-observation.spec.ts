@@ -208,6 +208,106 @@ beforeEach(() => {
 });
 
 describe('governed tool stability observations', () => {
+  it('uses a supplied resource-specific verifier instead of trusting the handler return', async () => {
+    const tool = vi.fn(async () => 'GitHub write response received.');
+    const verifier = vi.fn(async () => ({
+      status: 'verified' as const,
+      summary: 'Live resource hash and commit identity verified.',
+    }));
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      approvedArgs('write_file', { path: 'verified-resource.ts', content: 'verified' }),
+      tool, SESSION, undefined, 'internal-agent', undefined, 'internal', 'operator', null, undefined, false, verifier,
+    );
+    expect(result.approved).toBe(true);
+    expect(result.verification).toEqual({ status: 'verified', summary: 'Live resource hash and commit identity verified.' });
+    expect(verifier).toHaveBeenCalledOnce();
+    expect(verifier).toHaveBeenCalledWith('GitHub write response received.');
+  });
+
+  it('does not advance recovery or record a trajectory observation after an in-flight action is aborted', async () => {
+    const before = JSON.stringify(mocks.rows.get(SESSION));
+    const controller = new AbortController();
+    const tool = vi.fn(async () => {
+      controller.abort();
+      return 'WRITE_RETURNED_AFTER_DEADLINE';
+    });
+    const verifier = vi.fn(async () => ({
+      status: 'verified' as const,
+      summary: 'A late verifier result must not complete an expired request.',
+    }));
+    mocks.shouldAdvanceRecoveryPlane.mockReturnValue(true);
+
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      approvedArgs('write_file', {
+        path: 'aborted-after-dispatch.ts',
+        content: 'export const completed = true;',
+      }),
+      tool,
+      SESSION,
+      undefined,
+      'internal-agent',
+      controller.signal,
+      'internal',
+      'operator',
+      'tenant',
+      undefined,
+      false,
+      verifier,
+    );
+
+    expect(result.verification?.status).toBe('unknown');
+    expect(verifier).not.toHaveBeenCalled();
+    expect(mocks.advanceRecoveryPlane).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.rows.get(SESSION))).toBe(before);
+  });
+
+  it('fails closed to unknown when a resource-specific verifier throws', async () => {
+    const tool = vi.fn(async () => 'GitHub write response received.');
+    const before = JSON.stringify(mocks.rows.get(SESSION));
+    mocks.shouldAdvanceRecoveryPlane.mockReturnValue(true);
+    const verifier = vi.fn(async () => { throw new Error('verification endpoint unavailable'); });
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      approvedArgs('write_file', { path: 'unknown-resource.ts', content: 'uncertain' }),
+      tool, SESSION, undefined, 'internal-agent', undefined, 'internal', 'operator', null, undefined, false, verifier,
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.verification?.status).toBe('unknown');
+    expect(result.verification?.summary).toContain('verifier failed');
+    expect(verifier).toHaveBeenCalledOnce();
+    expect(mocks.advanceRecoveryPlane).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.rows.get(SESSION))).toBe(before);
+    expect(mocks.dbExecute.mock.calls.some(([query]) => typeof query === 'object' && query !== null && 'sql' in query && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'))).toBe(false);
+  });
+
+  it('preserves an explicit resource-verifier rejection as failed', async () => {
+    const tool = vi.fn(async () => 'GitHub adapter rejected the requested change.');
+    const before = JSON.stringify(mocks.rows.get(SESSION));
+    mocks.shouldAdvanceRecoveryPlane.mockReturnValue(true);
+    const verifier = vi.fn(async () => ({
+      status: 'failed' as const,
+      summary: 'The provider explicitly rejected the resource mutation.',
+    }));
+    const result = await executeGovernedToolStructured(
+      'write_file',
+      approvedArgs('write_file', { path: 'rejected-resource.ts', content: 'rejected' }),
+      tool, SESSION, undefined, 'internal-agent', undefined, 'internal', 'operator', null, undefined, false, verifier,
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.verification).toEqual({
+      status: 'failed',
+      summary: 'The provider explicitly rejected the resource mutation.',
+    });
+    expect(verifier).toHaveBeenCalledOnce();
+    expect(mocks.advanceRecoveryPlane).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.rows.get(SESSION))).toBe(before);
+    expect(mocks.dbExecute.mock.calls.some(([query]) => typeof query === 'object' && query !== null && 'sql' in query && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'))).toBe(false);
+  });
+
   it('does not count read-only inspections as recovery stability observations', async () => {
     const tool = vi.fn(async () => 'TOOL_OK');
     for (let count = 1; count <= 3; count += 1) {

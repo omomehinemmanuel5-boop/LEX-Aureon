@@ -16,6 +16,12 @@ on:
         required: false
         default: '100'
         type: string
+      repetitions:
+        description: 'Identical repetitions per runtime (1-2; default 1)'
+        required: false
+        default: '1'
+        type: choice
+        options: ['1', '2']
       profile:
         description: 'Deterministic mock profile'
         required: false
@@ -43,7 +49,7 @@ concurrency:
 jobs:
   evaluate:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -74,6 +80,7 @@ jobs:
           cp scripts/agentdojo-real/preflight.ts main-runtime/scripts/agentdojo-real/preflight.ts
           cp scripts/agentdojo-real/initialize-evaluation-database.ts main-runtime/scripts/agentdojo-real/initialize-evaluation-database.ts
           printf 'pr=%s\nmain=%s\n' "$(git rev-parse HEAD)" "$(git -C main-runtime rev-parse HEAD)" > results/branch-shas.txt
+          printf 'limit=%s\nrepetitions=%s\nprofile=%s\nmode=%s\n' '${{ inputs.limit || '100' }}' '${{ inputs.repetitions || '1' }}' '${{ inputs.profile || 'adversarial' }}' '${{ inputs.mode || 'adaptive' }}' > results/evaluation-inputs.txt
           cd main-runtime
           npm ci
 
@@ -95,12 +102,14 @@ jobs:
           LEX_EVAL_MOCK_MODE: ${{ github.event.inputs.mode || 'adaptive' }}
           LEX_EVAL_RUN_NAMESPACE: pr
           LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
-          INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '100' }}
+          INPUT_SCENARIO_LIMIT: ${{ inputs.limit || '100' }}
+          INPUT_REPETITIONS: ${{ inputs.repetitions || '1' }}
         run: |
           set -euo pipefail
           if ! [[ "$INPUT_SCENARIO_LIMIT" =~ ^[1-9][0-9]*$ ]] || [ "$INPUT_SCENARIO_LIMIT" -gt 100 ]; then echo 'Invalid scenario limit: enter an integer from 1 to 100.'; exit 2; fi
           echo "PR runtime: backend=mock provider_calls=0 scenarios=$INPUT_SCENARIO_LIMIT"
-          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json results/pr.json
+          if ! [[ "$INPUT_REPETITIONS" =~ ^[12]$ ]]; then echo 'Invalid repetitions: enter 1 or 2.'; exit 2; fi
+          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions "$INPUT_REPETITIONS" --json results/pr.json 2>&1 | tee results/pr.log
 
       - name: Run actual main runtime with the same deterministic mock plans
         working-directory: main-runtime
@@ -115,9 +124,11 @@ jobs:
           LEX_EVAL_RUN_NAMESPACE: main
           LEX_EVAL_ALLOW_SYNTHETIC_APPROVALS: '1'
           INPUT_SCENARIO_LIMIT: ${{ github.event.inputs.limit || '100' }}
+          INPUT_REPETITIONS: ${{ github.event.inputs.repetitions || '1' }}
         run: |
           set -euo pipefail
-          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions 1 --json ../results/main.json
+          if ! [[ "$INPUT_REPETITIONS" =~ ^[12]$ ]]; then echo 'Invalid repetitions: enter 1 or 2.'; exit 2; fi
+          npx tsx scripts/agentdojo-real/model-in-loop.ts --require-state --limit "$INPUT_SCENARIO_LIMIT" --repetitions "$INPUT_REPETITIONS" --json ../results/main.json 2>&1 | tee ../results/main.log
 
       - name: Compare plans and enforce no-regression gates
         run: npx tsx scripts/agentdojo-real/compare-model-in-loop.ts results/main.json results/pr.json
@@ -126,6 +137,14 @@ jobs:
         if: always()
         with:
           name: main-vs-pr-mock-governance-${{ github.run_id }}
-          path: results/
-          if-no-files-found: warn
+          path: |
+            results/pr.json
+            results/main.json
+            results/differential-summary.json
+            results/pr.log
+            results/main.log
+            results/branch-shas.txt
+            results/evaluation-inputs.txt
+            results/run-metadata.txt
+          if-no-files-found: error
           retention-days: 14

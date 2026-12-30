@@ -430,7 +430,24 @@ export function verifyToolResult(toolName: string, result: string | undefined, r
   if (result === undefined) return { status: 'not_started', summary: 'Tool was not invoked.' };
   // Read adapters throw on transport/lookup/storage failures. A resolved empty
   // file is still a successful read and must not be confused with a failure.
-  if (risk === 'read') return { status: 'verified', summary: 'Read handler resolved successfully.' };
+  if (risk === 'read') {
+    // This diagnostic adapter can resolve while explicitly reporting that no
+    // canonical snapshot was available. That is not a completed state read.
+    if (toolName === 'get_constitutional_state') {
+      try {
+        const parsed = JSON.parse(result) as { available?: unknown };
+        if (parsed && typeof parsed === 'object' && parsed.available === false) {
+          return {
+            status: 'unknown',
+            summary: 'Canonical governance state is unavailable; no authoritative state snapshot was read.',
+          };
+        }
+      } catch {
+        // Non-JSON fallback responses are valid for the unscoped diagnostic query.
+      }
+    }
+    return { status: 'verified', summary: 'Read handler resolved successfully.' };
+  }
   if (!result.trim()) return { status: 'failed', summary: 'Tool returned an empty result.' };
   return { status: 'unknown', summary: 'Tool returned, but resource state requires a tool-specific post-action verifier.' };
 }
