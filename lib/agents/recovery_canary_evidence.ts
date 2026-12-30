@@ -196,7 +196,7 @@ export async function readInvariantRecoveryCanaryEvidence(
       passed: valid,
       evidenceExists: true,
       receiptId: valid ? String(row.receipt_id ?? '') || null : null,
-      status: valid ? 'passed' : (status === 'failed' ? 'failed' : null),
+      status: valid ? 'passed' : (status === 'failed' || status === 'invalidated' ? status : null),
       ...(Number.isFinite(Number(row.id)) ? { evidenceId: Number(row.id) } : {}),
     };
   } catch {
@@ -248,12 +248,16 @@ export async function readRecoveryCanaryEvidence(
       passed: valid,
       evidenceExists: true,
       receiptId: valid ? String(row.receipt_id ?? '') || null : null,
-      status: valid ? 'passed' : (status === 'failed' ? 'failed' : null),
+      status: valid ? 'passed' : (status === 'failed' || status === 'invalidated' ? status : null),
       ...(Number.isFinite(Number(row.id)) ? { evidenceId: Number(row.id) } : {}),
     };
   } catch {
     return { passed: false, receiptId: null, status: null, evidenceExists: false };
   }
+}
+
+export function canaryStatusBlocksAutoIssue(status: string | null | undefined): boolean {
+  return status === 'failed' || status === 'invalidated';
 }
 
 /** Atomically and permanently invalidate one passed canary evidence row. */

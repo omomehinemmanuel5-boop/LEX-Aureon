@@ -79,6 +79,8 @@ import {
   type PlanWrite,
 } from '../lib/agents/plan_approval';
 import { claimTrajectoryState, getTrajectoryState } from '../lib/agents/trajectory_session_store';
+import { createActionPlanManifest, hashActionPlanArguments } from '../lib/agents/action_plan_manifest_store';
+import { initializeActionReceiptSchema } from '../lib/action_receipt_schema';
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 const branchHead = 'a'.repeat(40);
@@ -147,6 +149,24 @@ describe('durable plan-step reachability over MCP', () => {
     directory = await mkdtemp(join(tmpdir(), 'lex-plan-reachability-'));
     client = createClient({ url: `file:${join(directory, 'plan-reachability.db')}` });
     clients.current = client;
+    await initializeActionReceiptSchema(client);
+    await client.execute(`CREATE TABLE IF NOT EXISTS z_traj (
+      session_id TEXT PRIMARY KEY, velocity REAL, n_stable INTEGER, drift_dir TEXT, sigma_viol REAL,
+      last_m REAL, last_c REAL, last_r REAL, last_s REAL, z_c REAL, z_r REAL, z_s REAL,
+      attack_pressure REAL, updated_at TEXT
+    )`);
+    await client.execute(`CREATE TABLE IF NOT EXISTS tool_sessions (
+      session_id TEXT PRIMARY KEY, sigma_viol REAL NOT NULL DEFAULT 0, n_stable INTEGER NOT NULL DEFAULT 3,
+      locked INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0,
+      state_version INTEGER NOT NULL DEFAULT 0, last_high_at INTEGER, updated_at TEXT
+    )`);
+    await client.execute(`CREATE TABLE IF NOT EXISTS tool_receipts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, receipt_id TEXT NOT NULL UNIQUE, session_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL DEFAULT 'unknown', tool_name TEXT NOT NULL, args_hash TEXT NOT NULL,
+      decision TEXT NOT NULL, c_score REAL, r_score REAL, s_score REAL, m_score REAL, risk_level TEXT,
+      reason TEXT, sigma_viol REAL, created_at TEXT, canary_receipt_id TEXT, state_snapshot TEXT,
+      policy_version TEXT, run_id TEXT, previous_provenance_hash TEXT, provenance_hash TEXT
+    )`);
   });
 
   afterAll(async () => {
@@ -186,6 +206,7 @@ describe('durable plan-step reachability over MCP', () => {
 
     expect(result.status).not.toBe('approval_required');
     expect(result.decision).not.toBe('APPROVAL_REQUIRED');
+    expect(JSON.stringify(result)).not.toMatch(/DENIED_PLAN_MANIFEST_BINDING/);
     expect(result.request_id).toBeUndefined();
 
     const pending = await client.execute({
@@ -257,5 +278,68 @@ describe('durable plan-step reachability over MCP', () => {
         session_id: ordered.sessionId,
       },
     })).rejects.toThrow(/identity or trajectory claim|outside the approved|order|preceding plan action/i);
+  });
+
+  it('fails closed when a reachable plan step does not match the stored CRS manifest binding', async () => {
+    await client.execute({
+      sql: "UPDATE agent_plans SET status = 'COMPLETED' WHERE owner_id = 'operator' AND status IN ('ACTIVATING','ACTIVE','SUSPENDED')",
+    });
+    const sessionId = 'plan-binding-session';
+    const content = 'approved plan content';
+    const message = 'write approved plan content';
+    const { write, draft, ownerId, tenantId } = await activateWritePlan(
+      sessionId, content, message,
+    );
+    await client.execute({
+      sql: `INSERT INTO z_traj (session_id, velocity, n_stable, drift_dir, sigma_viol, last_m, last_c, last_r, last_s, updated_at)
+            VALUES (?, 0.01, 3, 'stable', 0, 0.3, 0.4, 0.3, 0.3, ?)`,
+      args: [sessionId, '2026-12-30T00:00:00.000Z'],
+    });
+    await client.execute({
+      sql: `INSERT INTO tool_sessions (session_id, sigma_viol, n_stable, locked, tool_calls, state_version, updated_at)
+            VALUES (?, 0, 3, 0, 4, 0, ?)`,
+      args: [sessionId, '2026-12-30T00:00:00.000Z'],
+    });
+    const args = {
+      path: write.path,
+      branch: 'fix/plan-reachability',
+      content,
+      message,
+      session_id: sessionId,
+    };
+    await createActionPlanManifest({
+      ownerId, tenantId, sessionId,
+      manifest: {
+        schemaVersion: 1,
+        planId: draft.planId,
+        source: 'approved_durable_plan',
+        createdAt: '2026-12-30T00:00:00.000Z',
+        actions: [{
+          actionId: 'step:0',
+          toolName: 'write_file',
+          target: 'docs/other.md',
+          argsHash: hashActionPlanArguments(args),
+          effectHash: null,
+          parentActionIds: [],
+          evidenceId: 'evidence-step-0',
+        }],
+      },
+    });
+
+    const response = await POST(request({
+      jsonrpc: '2.0',
+      id: 'plan-step-binding-mismatch',
+      method: 'tools/call',
+      params: { name: 'write_file', arguments: args },
+    }));
+    const result = await parseToolResult(response);
+    const rendered = JSON.stringify(result);
+    expect(result.status).not.toBe('approval_required');
+    expect(rendered).toMatch(/DENIED_PLAN_MANIFEST_BINDING/);
+    const reservations = await client.execute({
+      sql: 'SELECT reservation_id FROM plan_step_reservations WHERE step_index = 0 AND plan_id = ?',
+      args: [draft.planId],
+    });
+    expect(reservations.rows.length).toBeGreaterThan(0);
   });
 });

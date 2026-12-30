@@ -326,6 +326,7 @@ function report(
     `sigma_viol:  ${decision.sigma_viol.toFixed(3)}`,
     `receipt_id:  ${decision.receipt_id}`,
     `reason:      ${decision.reason}`,
+    ...(decision.blocked_reason ? [`blocked_reason: ${decision.blocked_reason}`] : []),
     ...(decision.warning ? [`warning:     ${decision.warning}`] : []),
     `authorization_rechecked: true`,
     ...(policy ? [
@@ -719,10 +720,13 @@ async function executeGovernedToolStructuredInternal(
       await recordRecoveryBandBreach(canonicalRead.state, sessionId, actorId, toolName, args, initialBreach);
     }
 
+    const sigmaPulseDenial = toolName === 'request_recovery_pulse'
+      && !sigmaWithinBound(canonicalRead.state.sigmaViol);
     const canonicalDecision: ToolCallDecision = {
       approved: false,
       decision: 'DENIED_BLOCKED',
       reason: canonicalGate.reason ?? 'Canonical governance state denied execution.',
+      ...(sigmaPulseDenial ? { blocked_reason: 'sigma_nonzero' } : {}),
       crs: {
         C: canonicalRead.state.C,
         R: canonicalRead.state.R,
@@ -751,7 +755,21 @@ async function executeGovernedToolStructuredInternal(
     if (receiptWarning) canonicalDecision.warning = `${canonicalDecision.warning} ${receiptWarning}`;
     const verification = verifyToolResult(toolName, undefined, capability.capability === 'read' ? 'read' : 'write');
     return {
-      result: report(toolName, canonicalDecision, undefined, false, undefined, verification, canonicalRead.state),
+      result: report(
+        toolName,
+        canonicalDecision,
+        sigmaPulseDenial
+          ? JSON.stringify({
+            status: 'BLOCKED',
+            blocked_reason: 'sigma_nonzero',
+            grants_write_authority: false,
+          })
+          : undefined,
+        false,
+        undefined,
+        verification,
+        canonicalRead.state,
+      ),
       approved: false,
       decision: canonicalDecision.decision,
       receiptId: canonicalDecision.receipt_id,
@@ -1566,6 +1584,9 @@ async function executeGovernedToolStructuredInternal(
         approved: false,
         decision: 'DENIED_BLOCKED',
         reason: dispatchDenialReason,
+        ...(toolName === 'request_recovery_pulse' && dispatchState && !sigmaWithinBound(dispatchState.sigmaViol)
+          ? { blocked_reason: 'sigma_nonzero' }
+          : {}),
         warning: released === false
           ? 'Consumed approval restoration failed; request a new approval.'
           : breachRecorded ? 'Recovery canary breach recorded and permanently invalidated.' : undefined,

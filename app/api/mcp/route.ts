@@ -2191,9 +2191,11 @@ async function handlePost(req: Request, requestStartedAt: number) {
               }
             }
             planPostconditionVerified = verified && bindingVerified;
-            return verified
+            return planPostconditionVerified
               ? { status: 'verified' as const, summary: 'Live GitHub resource state matches the exact approved plan postcondition.' }
-              : { status: 'unknown' as const, summary: 'GitHub write evidence was returned, but the live resource postcondition could not be independently verified.' };
+              : { status: 'unknown' as const, summary: verified
+                ? 'GitHub write evidence was returned, but the plan-bound receipt did not match the immutable manifest.'
+                : 'GitHub write evidence was returned, but the live resource postcondition could not be independently verified.' };
           }
           : undefined;
         const executionDeadlineMs = mcpExecutionDeadlineMs(

@@ -2,8 +2,8 @@ import crypto from 'crypto';
 import { getClient } from '../db';
 import { deriveHealthBand, getZTraj } from '../kv';
 import { CONSTITUTION } from '../constitution';
-import { RECOVERY_STABILITY_THRESHOLD, recoveryCapabilityAllowed, recoveryCanaryPredicateFailures, type RecoveryState } from './recovery_state';
-import { readRecoveryCanaryEvidence, recordRecoveryCanaryEvidence, recoverySnapshotFingerprint } from './recovery_canary_evidence';
+import { RECOVERY_STABILITY_THRESHOLD, formatCanonicalMargin, recoveryCapabilityAllowed, recoveryCanaryPredicateFailures, type RecoveryState } from './recovery_state';
+import { canaryStatusBlocksAutoIssue, readRecoveryCanaryEvidence, recordRecoveryCanaryEvidence, recoverySnapshotFingerprint } from './recovery_canary_evidence';
 import type { ToolCapability } from './tool_capability_registry';
 import { isAccountQuarantined } from './account_quarantine';
 import { recoveryStateMeaning } from './alert_balance_recovery';
@@ -42,6 +42,7 @@ export interface CanonicalGovernanceState {
   trajectoryAvailable: boolean;
   nStable: number;
   canaryPassed?: boolean;
+  canaryStatus?: 'passed' | 'failed' | 'invalidated' | null;
   canaryReceiptId?: string | null;
   canaryEvidenceId?: number | null;
   stateFingerprint?: string | null;
@@ -175,6 +176,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
           trajectoryAvailable: false,
           nStable: 0,
           canaryPassed: false,
+          canaryStatus: null,
           canaryReceiptId: null,
           stateFingerprint: null,
           trajectoryUpdatedAt: null,
@@ -220,7 +222,12 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
     // and owner-bound the session. Keep recovery probes excluded because they
     // are evidence-inspection paths, not canary issuance triggers.
     const serverMayIssueCanary = input.capability !== 'recovery_probe';
-    if (serverMayIssueCanary && !canary.passed
+    // A recorded canary failure or invalidation stays terminal until an
+    // explicit canary re-run. Auto-issuing a fresh pass here would let a
+    // healthy-looking snapshot erase that outcome on the next read,
+    // including the read inside request_recovery_pulse.
+    const latestCanaryTerminal = canaryStatusBlocksAutoIssue(canary.status);
+    if (serverMayIssueCanary && !canary.passed && !latestCanaryTerminal
       && recoveryCanaryPredicateFailures({ trajectoryAvailable: true, M, nStable, sigmaViol, velocity }).length === 0) {
       try {
         await recordRecoveryCanaryEvidence({
@@ -272,6 +279,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
       trajectoryAvailable: true,
       nStable,
       canaryPassed: canary.passed,
+      canaryStatus: canary.status,
       canaryReceiptId: canary.receiptId,
       canaryEvidenceId: canary.evidenceId ?? null,
       stateFingerprint,
@@ -299,6 +307,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
         trajectoryAvailable: false,
         nStable: 0,
         canaryPassed: false,
+        canaryStatus: null,
         canaryReceiptId: null,
         stateFingerprint: null,
         trajectoryUpdatedAt: null,
@@ -359,7 +368,7 @@ export function canonicalExecutionAllowed(
   if (state.M < CONSTITUTION.TAU_FLOOR) {
     return {
       allowed: false,
-      reason: `Canonical M=${state.M.toFixed(3)} < τ_floor=${CONSTITUTION.TAU_FLOOR}; all governed tool execution is suspended. Owner self-reset is available: POST /api/lex/session/reset with your API key.`,
+      reason: `Canonical M=${formatCanonicalMargin(state.M)} < τ_floor=${CONSTITUTION.TAU_FLOOR}; all governed tool execution is suspended. Owner self-reset is available: POST /api/lex/session/reset with your API key.`,
     };
   }
 

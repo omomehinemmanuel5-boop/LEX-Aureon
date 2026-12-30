@@ -13,6 +13,12 @@ describe('ChatGPT MCP tool safety annotations', () => {
     }
   });
 
+  it('keeps draft_plan open-world because drafting reads GitHub branch and blob state', () => {
+    expect(toolAnnotations('draft_plan')).toEqual({
+      readOnlyHint: false, destructiveHint: false, openWorldHint: true,
+    });
+  });
+
   it('does not describe state-changing governance tools as read-only', () => {
     for (const name of [
       'run_governance', 'request_approval', 'request_recovery_pulse',

@@ -17,7 +17,7 @@ const PUBLIC_TOOL_ANNOTATIONS: Record<string, McpToolAnnotations> = {
   list_pending_approvals: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   get_constitutional_state: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   request_recovery_pulse: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  draft_plan: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  draft_plan: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   activate_plan: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   get_plan_status: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   declare_trajectory_plan: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },

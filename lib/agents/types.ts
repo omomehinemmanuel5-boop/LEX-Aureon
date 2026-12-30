@@ -139,6 +139,7 @@ export interface ToolCallDecision {
   sigma_viol:   number;
   health_band:  'OPTIMAL' | 'ALERT' | 'STRESSED' | 'CRITICAL' | 'LOCKED';
   warning?:     string;
+  blocked_reason?: string;
 }
 
 /**

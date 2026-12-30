@@ -45,6 +45,7 @@ const { executeGovernedTool, executeGovernedToolStructured, recordRecoveryCanary
     { name: 'open_pr', description: 'open PR', parameters: { type: 'object', properties: { head: { type: 'string' }, title: { type: 'string' } }, required: ['head', 'title'] } },
     { name: 'dispatch_workflow', description: 'dispatch', parameters: { type: 'object' } },
     { name: 'query_database', description: 'database', parameters: { type: 'object' } },
+    { name: 'get_trajectory_status', description: 'trajectory status', parameters: { type: 'object' } },
     { name: 'authorize_tool_action', description: 'authorize', parameters: { type: 'object' } },
   ],
   patchDefinition: { name: 'patch_file', description: 'patch', inputSchema: { type: 'object', properties: { branch: { type: 'string' } } } },
@@ -152,6 +153,7 @@ vi.mock('../lib/lex_crs_agent/tools', () => ({
     open_pr: toolFn,
     dispatch_workflow: toolFn,
     query_database: toolFn,
+    get_trajectory_status: toolFn,
   },
 }));
 
@@ -847,6 +849,7 @@ describe('MCP constitutional dispatch boundary', () => {
       'request_recovery_pulse',
       'simulate_agent_plan',
       'review_agent_action',
+      'get_trajectory_status',
       'discover_external_tool',
       'govern_external_action',
       'consume_external_action',
@@ -1681,6 +1684,54 @@ describe('MCP constitutional dispatch boundary', () => {
       message: expect.stringContaining('session_id must belong to the authenticated caller'),
     });
     expect(executeGovernedTool).not.toHaveBeenCalled();
+  });
+
+  it('binds get_trajectory_status to the operator default session when session_id is omitted', async () => {
+    isOperatorSecret.mockReturnValue(true);
+    const response = await POST(request({
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { name: 'get_trajectory_status', arguments: {} },
+      id: 'operator-trajectory-status-default',
+    }, { 'x-lex-operator-secret': 'operator-secret' }));
+
+    expect(response.status).toBe(200);
+    expect(executeGovernedTool).toHaveBeenCalledOnce();
+    const call = executeGovernedTool.mock.calls[0] as unknown as [string, { session_id?: string }, unknown, string];
+    expect(call[0]).toBe('get_trajectory_status');
+    expect(call[1].session_id).toBe(call[3]);
+    expect(call[3]).toMatch(/^mcp-[a-f0-9]{12}$/);
+    expect(validateApiKey).not.toHaveBeenCalled();
+  });
+
+  it('keeps an operator-supplied get_trajectory_status session_id without rewriting it to another tenant', async () => {
+    isOperatorSecret.mockReturnValue(true);
+    await POST(request({
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { name: 'get_trajectory_status', arguments: { session_id: 'operator-chosen-session' } },
+      id: 'operator-trajectory-status-explicit',
+    }, { 'x-lex-operator-secret': 'operator-secret' }));
+
+    const call = executeGovernedTool.mock.calls[0] as unknown as [string, { session_id?: string }, unknown, string];
+    expect(call[1].session_id).toBe('operator-chosen-session');
+    expect(call[3]).toBe('operator-chosen-session');
+  });
+
+  it('binds get_trajectory_status to the authenticated caller default session for API-key callers', async () => {
+    const key = { id: 'trajectory-owner', plan: 'free' };
+    validateApiKey.mockResolvedValue({ valid: true, key });
+    validateAndConsumeKey.mockResolvedValue({ valid: true, key });
+    await POST(request({
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { name: 'get_trajectory_status', arguments: {} },
+      id: 'client-trajectory-status-default',
+    }));
+
+    const call = executeGovernedTool.mock.calls[0] as unknown as [string, { session_id?: string }, unknown, string];
+    expect(call[1].session_id).toBe(call[3]);
+    expect(call[3]).toMatch(/^trajectory-owner:mcp-[a-f0-9]{12}$/);
   });
 
   it('binds run_governance to the resolved operator session when no session_id is supplied', async () => {
