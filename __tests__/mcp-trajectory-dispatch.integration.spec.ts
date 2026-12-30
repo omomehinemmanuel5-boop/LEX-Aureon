@@ -457,7 +457,7 @@ describe('trajectory-aware MCP dispatch', () => {
       const actionId = 'composed:' + sessionId + ':' + toolName;
       const identity = {
         ownerId: ownerId || 'operator',
-        tenantId: tenantId || 'tenant-composed',
+        tenantId: tenantId || 'operator',
         actorId: actorId || 'integration-test',
         sessionId,
         actionId,
@@ -509,14 +509,14 @@ describe('trajectory-aware MCP dispatch', () => {
       expected_before_sha: null, result_sha256: 'c'.repeat(64), message_sha256: 'd'.repeat(64),
     };
     getPlanForSession.mockResolvedValueOnce({
-      planId: 'durable-plan-composed-test', ownerId: 'operator', tenantId: 'tenant-composed', sessionId: session,
+      planId: 'durable-plan-composed-test', ownerId: 'operator', tenantId: 'operator', sessionId: session,
       status: 'ACTIVE', manifestHash: 'manifest-hash-composed-test', trajectoryPlanId: plan.planId,
       manifest: { branch: 'fix/composed-test', base: 'main', writes: [manifestWrite], pr: null },
       version: 1,
     } as never);
     const planContext = {
       kind: 'plan_step', planId: 'durable-plan-composed-test', manifestHash: 'manifest-hash-composed-test',
-      stepIndex: 0, toolName: 'write_file', ownerId: 'operator', tenantId: 'tenant-composed', sessionId: session,
+      stepIndex: 0, toolName: 'write_file', ownerId: 'operator', tenantId: 'operator', sessionId: session,
       argsHash: hashTrajectoryArguments(executionArgs),
       reservationId: 'reservation-composed-test', resultSha256: 'c'.repeat(64), expectedBeforeSha: null,
     };
