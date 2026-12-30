@@ -34,6 +34,7 @@ vi.mock('@/lib/rate_limit', () => ({
   checkRateLimitReserve: vi.fn(async () => ({ allowed: true, remaining: 24, retryAfter: 0, storageError: false })),
 }));
 vi.mock('../lib/lex_crs_agent/router', () => ({ callLLM: llm.callLLM }));
+const writeFile = vi.hoisted(() => vi.fn(async () => 'wrote'));
 vi.mock('../lib/lex_crs_agent/tools', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/lex_crs_agent/tools')>();
   return {
@@ -41,6 +42,7 @@ vi.mock('../lib/lex_crs_agent/tools', async (importOriginal) => {
     TOOL_REGISTRY: {
       ...actual.TOOL_REGISTRY,
       read_file: async () => 'file content',
+      write_file: writeFile,
     },
   };
 });
@@ -84,10 +86,12 @@ import {
   activatePlan,
   beginPlanActivation,
   createPlanDraft,
+  getPlan,
   markPlanAwaitingApproval,
   type PlanWrite,
 } from '../lib/agents/plan_approval';
 import {
+  buildApprovedDurablePlanManifest,
   ensureApprovedDurablePlanManifest,
   ensureInternalBatchManifest,
   hashInternalBatchArguments,
@@ -527,5 +531,141 @@ describe('automatic action-plan manifest production', () => {
       value: 1,
     });
     expect(measurement.reason).toMatch(/Action C is measured/);
+  });
+
+  it('blocks activation and plan-step writes when an effect-hash-only manifest conflict exists', async () => {
+    const ownerId = 'owner-effect-conflict';
+    const tenantId = ownerId;
+    const sessionId = 'effect-conflict-session';
+    const content = 'approved plan content';
+    const message = 'write approved plan content';
+    const write: PlanWrite = {
+      index: 0, path: 'docs/manifest-producer.md', op: 'create', expected_before_sha: null,
+      result_sha256: sha256(content), message_sha256: sha256('[Lex CRS Agent] ' + message),
+    };
+    const draft = await createPlanDraft({
+      ownerId, tenantId, sessionId,
+      branch: 'fix/manifest-producer', base: 'main',
+      branchHeadSha: branchHead, baseHeadSha: baseHead, writes: [write],
+    });
+    await markPlanAwaitingApproval({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, approvalRequestId: 'approval-' + sessionId,
+    });
+    const activating = await beginPlanActivation({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, activationRequestId: 'approval-' + sessionId,
+    });
+    const proposed = buildApprovedDurablePlanManifest(activating);
+    await createActionPlanManifest({
+      ownerId, tenantId, sessionId,
+      manifest: {
+        ...proposed,
+        actions: [{ ...proposed.actions[0], effectHash: 'f'.repeat(64) }],
+      },
+    });
+
+    await expect(activatePlan({
+      planId: draft.planId, ownerId, tenantId, sessionId,
+      manifestHash: draft.manifestHash, activationRequestId: 'approval-' + sessionId,
+    })).rejects.toThrow('manifest_conflict');
+    expect((await getPlan(draft.planId, ownerId, tenantId, sessionId))?.status).toBe('ACTIVATING');
+
+    const response = await POST(mcpRequest({
+      jsonrpc: '2.0',
+      id: 'conflict-write',
+      method: 'tools/call',
+      params: {
+        name: 'write_file',
+        arguments: {
+          path: write.path, branch: 'fix/manifest-producer', content, message, session_id: sessionId,
+        },
+      },
+    }));
+    const result = await parseToolResult(response);
+    expect(JSON.stringify(result)).toMatch(/denied|ACTIVE|manifest|approval/i);
+    expect(result.status).not.toBe('active');
+  });
+
+  it('does not invalidate measurement when legacy durable-plan receipts predate the CRS manifest', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const plan = await activateWritePlan('legacy-receipt-session', 'owner-legacy');
+    const digest = 'a'.repeat(64);
+    const graph = 'b'.repeat(64);
+    const binding = {
+      planId: plan.draft.planId,
+      manifestHash: plan.draft.manifestHash,
+      planActionId: 'step:0',
+      toolName: 'write_file',
+      target: plan.write.path,
+      argsHash: digest,
+    };
+    for (const eventType of ['admitted', 'started', 'completed'] as const) {
+      await appendActionReceiptEvent({
+        eventId: `legacy-${eventType}`,
+        ownerId: plan.ownerId, tenantId: plan.tenantId, actorId: 'actor-legacy',
+        sessionId: plan.sessionId, actionId: 'legacy-action',
+        eventType, actionHash: digest, parentActionIds: [], provenanceGraphHash: graph,
+        planBinding: binding,
+      });
+    }
+    const measurement = await measureActionSession({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+    });
+    expect(measurement.status).not.toBe('invalid');
+  });
+
+  it('fails closed for governed writes when the internal batch manifest conflicts', async () => {
+    const ownerId = 'owner-batch-conflict';
+    const tenantId = 'tenant-batch-conflict';
+    const sessionId = 'batch-conflict-session';
+    const runId = 'run-batch-conflict';
+    await ensureInternalBatchManifest({
+      ownerId, tenantId, sessionId,
+      planId: internalBatchPlanId(runId, 1),
+      createdAt: '2026-12-30T00:00:00.000Z',
+      calls: [{ toolName: 'write_file', args: { path: 'docs/other.md', content: 'other' } }],
+    });
+    writeFile.mockClear();
+    llm.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{ id: 'conflict-write', function: { name: 'write_file', arguments: JSON.stringify({ path: 'docs/conflict.md', content: 'nope', branch: 'fix/x' }) } }],
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'stopped', tool_calls: [] });
+    const result = await runAgentLoop('write a file', undefined, undefined, {
+      sessionId, actorId: 'api_key:' + ownerId, ownerId, tenantId, runId,
+      executionProfile: 'interactive',
+    });
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(result.governance?.[0]).toMatchObject({ tool: 'write_file', approved: false, decision: 'DENIED_LOCKED' });
+    expect(result.stop_reason).toBe('reconciliation_required');
+
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const measurement = await measureActionSession({ ownerId, tenantId, sessionId });
+    expect(measurement.reason).toMatch(/Coverage loss: action_plan_manifest_conflict/);
+  });
+
+  it('keeps a read containing __provenance approved, matching main', async () => {
+    const ownerId = 'owner-read-prov';
+    const tenantId = 'tenant-read-prov';
+    const sessionId = 'read-prov-session';
+    llm.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{
+          id: 'prov-read',
+          function: { name: 'read_file', arguments: JSON.stringify({ path: 'README.md', __provenance: { trust: 'trusted_internal' } }) },
+        }],
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'read complete', tool_calls: [] });
+    const result = await runAgentLoop('read the readme', undefined, undefined, {
+      sessionId, actorId: 'api_key:' + ownerId, ownerId, tenantId, runId: 'run-read-prov',
+      executionProfile: 'interactive',
+    });
+    expect(result.stop_reason).toBe('answer');
+    expect(result.governance?.[0]).toMatchObject({ tool: 'read_file', approved: true });
+    expect(hashInternalBatchArguments({ path: 'README.md', __provenance: { trust: 'trusted_internal' } }))
+      .toBe(hashInternalBatchArguments({ path: 'README.md' }));
   });
 });

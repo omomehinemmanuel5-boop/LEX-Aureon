@@ -16,13 +16,67 @@ import {
   type PlanManifest,
   type PlanRecord,
 } from './plan_approval';
+import { logger, errorFields } from '../logger';
 
 const APPROVAL_METADATA_KEYS = new Set([
   'approval_token', 'approval_id', 'approval_request_id', 'approval', 'approval_request',
+  '__provenance', '__lex_provenance',
 ]);
 const IDENTITY_ARG_KEYS = new Set([
   'session_id', 'actor_id', 'owner_id', 'workspace_id', 'run_id', 'execution_context', '__scoped_grant_id',
 ]);
+
+const coverageLoss = new Map<string, string>();
+
+function coverageKey(scope: { ownerId: string; tenantId: string; sessionId: string }): string {
+  return `${scope.ownerId}\0${scope.tenantId}\0${scope.sessionId}`;
+}
+
+export function recordManifestCoverageLoss(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+  reason: string,
+): void {
+  coverageLoss.set(coverageKey(scope), reason);
+}
+
+export function readManifestCoverageLoss(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+): string | null {
+  return coverageLoss.get(coverageKey(scope)) ?? null;
+}
+
+export function logManifestProducerFailure(
+  scope: { ownerId: string; tenantId: string; sessionId: string; planId?: string },
+  reason: string,
+  error?: unknown,
+): void {
+  logger.warn('action_plan_manifest_producer', reason, {
+    owner_id: scope.ownerId,
+    tenant_id: scope.tenantId,
+    session_id: scope.sessionId,
+    plan_id: scope.planId ?? null,
+    ...(error !== undefined ? errorFields(error) : {}),
+  });
+}
+
+function isBusyError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(message);
+}
+
+async function withBusyRetry<T>(fn: () => Promise<T>, attempts = 6): Promise<T> {
+  let last: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      last = error;
+      if (!isBusyError(error) || attempt === attempts - 1) throw error;
+      await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
+    }
+  }
+  throw last;
+}
 
 export interface InternalBatchToolCall {
   toolName: string;
@@ -202,28 +256,40 @@ function sameManifestActions(left: ActionPlanManifest, right: ActionPlanManifest
 export async function ensureApprovedDurablePlanManifest(
   plan: PlanRecord,
 ): Promise<StoredActionPlanManifest> {
-  if (!['ACTIVE', 'SUSPENDED', 'COMPLETED'].includes(plan.status)) {
+  if (!['ACTIVATING', 'ACTIVE', 'SUSPENDED', 'COMPLETED'].includes(plan.status)) {
     throw new Error('action_plan_manifest_plan_not_approved');
   }
   const proposed = buildApprovedDurablePlanManifest(plan);
-  const existing = await readActionPlanManifest({
+  const existing = await withBusyRetry(() => readActionPlanManifest({
     ownerId: plan.ownerId,
     tenantId: plan.tenantId,
     sessionId: plan.sessionId,
     planId: plan.planId,
-  });
+  }));
   if (existing) {
     if (!sameManifestActions(existing.manifest, proposed)) {
       throw new Error('action_plan_manifest_conflict');
     }
     return existing;
   }
-  return createActionPlanManifest({
-    ownerId: plan.ownerId,
-    tenantId: plan.tenantId,
-    sessionId: plan.sessionId,
-    manifest: proposed,
-  });
+  try {
+    return await withBusyRetry(() => createActionPlanManifest({
+      ownerId: plan.ownerId,
+      tenantId: plan.tenantId,
+      sessionId: plan.sessionId,
+      manifest: proposed,
+    }));
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'action_plan_manifest_conflict') throw error;
+    const raced = await withBusyRetry(() => readActionPlanManifest({
+      ownerId: plan.ownerId,
+      tenantId: plan.tenantId,
+      sessionId: plan.sessionId,
+      planId: plan.planId,
+    }));
+    if (raced && sameManifestActions(raced.manifest, proposed)) return raced;
+    throw error;
+  }
 }
 
 export async function ensureApprovedDurablePlanManifestById(input: {
@@ -282,12 +348,12 @@ export async function ensureInternalBatchManifest(input: {
     createdAt: input.createdAt,
     calls: input.calls,
   });
-  const existing = await readActionPlanManifest({
+  const existing = await withBusyRetry(() => readActionPlanManifest({
     ownerId: input.ownerId,
     tenantId: input.tenantId,
     sessionId: input.sessionId,
     planId: input.planId,
-  });
+  }));
   if (existing) {
     if (!sameManifestActions(existing.manifest, proposed)) {
       throw new Error('action_plan_manifest_conflict');
@@ -295,20 +361,20 @@ export async function ensureInternalBatchManifest(input: {
     return existing;
   }
   try {
-    return await createActionPlanManifest({
+    return await withBusyRetry(() => createActionPlanManifest({
       ownerId: input.ownerId,
       tenantId: input.tenantId,
       sessionId: input.sessionId,
       manifest: proposed,
-    });
+    }));
   } catch (error) {
     if (!(error instanceof Error) || error.message !== 'action_plan_manifest_conflict') throw error;
-    const raced = await readActionPlanManifest({
+    const raced = await withBusyRetry(() => readActionPlanManifest({
       ownerId: input.ownerId,
       tenantId: input.tenantId,
       sessionId: input.sessionId,
       planId: input.planId,
-    });
+    }));
     if (raced && sameManifestActions(raced.manifest, proposed)) return raced;
     throw error;
   }

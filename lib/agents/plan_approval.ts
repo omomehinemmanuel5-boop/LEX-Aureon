@@ -576,6 +576,22 @@ export async function activatePlan(input: {
   trajectoryState.updatedAt = now;
   trajectoryState.expiresAt = now + EXECUTION_TTL_MS;
 
+  // Persist and verify the CRS manifest before the plan becomes ACTIVE.
+  // Manifest creation never grants write authority. A conflict fails closed.
+  try {
+    const { ensureApprovedDurablePlanManifest } = await import('./action_plan_manifest_producer');
+    await ensureApprovedDurablePlanManifest(plan);
+  } catch (error) {
+    const { logManifestProducerFailure } = await import('./action_plan_manifest_producer');
+    logManifestProducerFailure({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.planId,
+    }, error instanceof Error ? error.message : 'manifest_producer_failed', error);
+    if (error instanceof Error && error.message === 'action_plan_manifest_conflict') {
+      throw new Error('manifest_conflict');
+    }
+    throw error instanceof Error ? error : new Error('manifest_producer_failed');
+  }
+
   const tx = await getClient().transaction('write');
   try {
     const currentPlan = await tx.execute({
@@ -620,13 +636,6 @@ export async function activatePlan(input: {
   }
   const activated = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
   if (!activated || activated.status !== 'ACTIVE') throw new Error('Plan activation committed but status verification failed.');
-  // Measurement/binding record only. Manifest creation never grants write authority.
-  try {
-    const { ensureApprovedDurablePlanManifest } = await import('./action_plan_manifest_producer');
-    await ensureApprovedDurablePlanManifest(activated);
-  } catch (error) {
-    if (error instanceof Error && error.message === 'action_plan_manifest_conflict') throw error;
-  }
   return { plan: activated, trajectoryState };
 }
 
@@ -819,6 +828,19 @@ export async function reservePlanStep(input: {
     || plan.sessionId !== input.sessionId || plan.trajectoryPlanId !== state.plan.planId
     || state.locked || !state.inFlight) throw new Error('Active plan identity or trajectory claim does not match.');
   if (plan.expiresAt === null || Date.now() >= plan.expiresAt) throw new Error('Plan has expired.');
+  try {
+    const { ensureApprovedDurablePlanManifest } = await import('./action_plan_manifest_producer');
+    await ensureApprovedDurablePlanManifest(plan);
+  } catch (error) {
+    if (error instanceof Error && (
+      error.message === 'action_plan_manifest_conflict'
+      || error.message === 'manifest_conflict'
+      || error.message.startsWith('action_plan_manifest_')
+    )) {
+      throw new Error('manifest_conflict');
+    }
+    throw error instanceof Error ? error : new Error('manifest_producer_failed');
+  }
   const index = state.currentStep;
   await assertPlanBranchHead(plan, index);
   const stepTool = planStepToolAt(plan.manifest, index);

@@ -25,6 +25,7 @@ import {
   hashInternalBatchArguments,
 } from './action_plan_manifest_producer';
 import { currentInternalBatchBinding } from './internal_batch_binding_context';
+import { isReadOnlyTool } from './tool_policy';
 import {
   isActionMeasurementShadowEnabled,
   measureActionSession,
@@ -522,6 +523,17 @@ async function executeGovernedToolStructuredInternal(
     // Reserved metadata is never action data or a provenance authority.
     delete args.__provenance;
     delete args.__lex_provenance;
+  }
+
+  const earlyBatchBinding = currentInternalBatchBinding();
+  if (earlyBatchBinding?.conflict && !isReadOnlyTool(toolName)) {
+    return {
+      result: 'DENIED_MANIFEST_CONFLICT',
+      approved: false,
+      decision: 'DENIED_LOCKED',
+      receiptId: null,
+      risk: 'write',
+    };
   }
 
   // Reference-monitor admission: capability must be explicitly registered.
@@ -1770,7 +1782,17 @@ async function executeGovernedToolStructuredInternal(
   let executionPermitFailure: string | null = null;
   let handlerInvoked = false;
   let actionReceiptStarted = false;
-  const planBinding = await resolveGovernedPlanBinding({
+  const batchBinding = currentInternalBatchBinding();
+  if (batchBinding?.conflict && !isReadOnlyTool(toolName)) {
+    return {
+      result: 'DENIED_MANIFEST_CONFLICT',
+      approved: false,
+      decision: 'DENIED_LOCKED',
+      receiptId: null,
+      risk: capability.capability,
+    };
+  }
+  let planBinding = await resolveGovernedPlanBinding({
     ownerId,
     tenantId: tenantId ?? '',
     sessionId,
@@ -1787,13 +1809,21 @@ async function executeGovernedToolStructuredInternal(
       claimed: claimedActionFromArgs(toolName, args, planBinding.argsHash),
     });
     if (!bindingCheck.valid) {
-      return {
-        result: 'DENIED_PLAN_MANIFEST_BINDING',
-        approved: false,
-        decision: 'DENIED_LOCKED',
-        receiptId: null,
-        risk: capability.capability,
-      };
+      // Binding checks must not change read outcomes. Reads stay on the
+      // pre-manifest path; writes fail closed.
+      if (isReadOnlyTool(toolName)) {
+        planBinding = null;
+      } else {
+        return {
+          result: bindingCheck.reason === 'manifest_conflict' || bindingCheck.reason === 'action_plan_manifest_conflict'
+            ? 'DENIED_MANIFEST_CONFLICT'
+            : 'DENIED_PLAN_MANIFEST_BINDING',
+          approved: false,
+          decision: 'DENIED_LOCKED',
+          receiptId: null,
+          risk: capability.capability,
+        };
+      }
     }
   }
   const appendLifecycleReceipt = async (eventType: 'admitted' | 'started' | 'completed' | 'failed' | 'unverified'): Promise<boolean> => {
@@ -2197,7 +2227,7 @@ async function resolveGovernedPlanBinding(input: {
   }
 
   const batch = currentInternalBatchBinding();
-  if (!batch || !tenantId) return null;
+  if (!batch || batch.conflict || !tenantId) return null;
   const argsHash = hashInternalBatchArguments(input.args);
   return {
     planId: batch.planId,

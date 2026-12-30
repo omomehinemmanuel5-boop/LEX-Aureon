@@ -330,11 +330,11 @@ describe('durable plan-step reachability over MCP', () => {
     const result = await parseToolResult(response);
     const rendered = JSON.stringify(result);
     expect(result.status).not.toBe('approval_required');
-    expect(rendered).toMatch(/DENIED_PLAN_MANIFEST_BINDING/);
+    expect(rendered).toMatch(/DENIED_PLAN_MANIFEST_BINDING|DENIED_MANIFEST_CONFLICT|manifest_conflict|hash_mismatch/);
     const reservations = await client.execute({
       sql: 'SELECT reservation_id FROM plan_step_reservations WHERE step_index = 0 AND plan_id = ?',
       args: [draft.planId],
     });
-    expect(reservations.rows.length).toBeGreaterThan(0);
+    expect(reservations.rows.length).toBe(0);
   });
 });

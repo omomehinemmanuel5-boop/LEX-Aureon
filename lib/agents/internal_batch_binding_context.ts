@@ -8,6 +8,8 @@ export interface InternalBatchBindingContext {
   planId: string;
   manifestHash: string;
   planActionId: string;
+  conflict?: boolean;
+  producerFailure?: string;
 }
 
 const storage = new AsyncLocalStorage<InternalBatchBindingContext>();

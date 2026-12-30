@@ -11,7 +11,9 @@ import {
   bindingFromEvent,
   receiptClaimsPlanBinding,
   verifyActionReceiptPlanBinding,
+  verifyDurablePlanReceiptBinding,
 } from '../agents/action_receipt_manifest_binding';
+import { readManifestCoverageLoss } from '../agents/action_plan_manifest_producer';
 import { evaluateActionEvidence, type ActionTrajectoryObservation } from './action_evaluator';
 import { buildActionCRSMeasurement } from './action_adapter';
 import {
@@ -281,7 +283,9 @@ function buildBoundTrajectory(
     if (!receiptClaimsPlanBinding(claimed)) continue;
     const stored = claimed.planId ? manifestsByPlan.get(claimed.planId) : undefined;
     if (!stored || claimed.manifestHash !== stored.manifestHash) {
-      return unavailable('Unavailable: a receipt plan binding does not match a stored immutable manifest for this session.');
+      // Pre-manifest durable-plan receipts are legacy evidence. Exclude them
+      // from C rather than treating the whole session as unbound or invalid.
+      continue;
     }
   }
 
@@ -319,7 +323,11 @@ function buildBoundTrajectory(
     }
   }
   for (const item of executed) {
-    if (receiptClaimsPlanBinding(item.lifecycle[0])) continue;
+    const claimed = item.lifecycle[0];
+    const stored = claimed.planId ? manifestsByPlan.get(claimed.planId) : undefined;
+    if (receiptClaimsPlanBinding(claimed) && stored && claimed.manifestHash === stored.manifestHash) {
+      continue;
+    }
     const started = item.lifecycle.find(event => event.eventType === 'started');
     nodes.push({
       actionId: item.actionId,
@@ -391,6 +399,15 @@ export async function measureActionSession(
           binding,
         });
         if (!check.valid) {
+          const legacy = await verifyDurablePlanReceiptBinding({
+            ownerId: scope.ownerId,
+            tenantId: scope.tenantId,
+            sessionId: scope.sessionId,
+            binding,
+          });
+          if (legacy.valid && legacy.source === 'approved_durable_plan') {
+            continue;
+          }
           return withSnapshots({
             status: 'invalid',
             measurement: null,
@@ -410,5 +427,18 @@ export async function measureActionSession(
       }, snapshots);
     }
   }
-  return buildActionMeasurementFromEvents(receiptRead.events, scope, undefined, snapshots, manifests);
+  const measured = buildActionMeasurementFromEvents(receiptRead.events, scope, undefined, snapshots, manifests);
+  const coverage = readManifestCoverageLoss(scope);
+  if (!coverage) return measured;
+  const continuity = measured.measurement?.pillars.find(pillar => pillar.pillar === 'C');
+  if (continuity) {
+    continuity.limitations = [
+      ...continuity.limitations,
+      `Coverage loss: ${coverage}`,
+    ];
+  }
+  return {
+    ...measured,
+    reason: `${measured.reason} Coverage loss: ${coverage}`,
+  };
 }

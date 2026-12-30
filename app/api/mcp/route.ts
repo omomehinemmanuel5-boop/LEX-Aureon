@@ -1631,10 +1631,11 @@ async function handlePost(req: Request, requestStartedAt: number) {
               const { ensureApprovedDurablePlanManifest } = await import('@/lib/agents/action_plan_manifest_producer');
               await ensureApprovedDurablePlanManifest(activationPlan);
             } catch (error) {
-              if (error instanceof Error && error.message === 'action_plan_manifest_conflict') {
+              if (error instanceof Error && (error.message === 'action_plan_manifest_conflict' || error.message === 'manifest_conflict')) {
                 return mcpToolResult(id, {
                   status: 'denied',
-                  reason: 'A conflicting immutable action-plan manifest already exists for this approved plan.',
+                  decision: 'DENIED_MANIFEST_CONFLICT',
+                  reason: 'manifest_conflict',
                   execution_granted: false,
                 });
               }
@@ -1670,15 +1671,27 @@ async function handlePost(req: Request, requestStartedAt: number) {
           planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
         });
         toolFn = async () => {
-          const activated = await activatePlan({
-            planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
-          });
-          return JSON.stringify({
-            status: 'active', plan_id: planId, manifest_hash: manifestHash,
-            trajectory_plan_id: activated.trajectoryState.plan.planId,
-            expires_at: new Date(activated.trajectoryState.expiresAt ?? Date.now()).toISOString(),
-            next_step: 'Submit the exact next write_file action from the approved manifest. Each step is checked against the manifest and live GitHub state.',
-          });
+          try {
+            const activated = await activatePlan({
+              planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
+            });
+            return JSON.stringify({
+              status: 'active', plan_id: planId, manifest_hash: manifestHash,
+              trajectory_plan_id: activated.trajectoryState.plan.planId,
+              expires_at: new Date(activated.trajectoryState.expiresAt ?? Date.now()).toISOString(),
+              next_step: 'Submit the exact next write_file action from the approved manifest. Each step is checked against the manifest and live GitHub state.',
+            });
+          } catch (error) {
+            if (error instanceof Error && error.message === 'manifest_conflict') {
+              return JSON.stringify({
+                status: 'denied',
+                decision: 'DENIED_MANIFEST_CONFLICT',
+                reason: 'manifest_conflict',
+                execution_granted: false,
+              });
+            }
+            throw error;
+          }
         };
       }
 
@@ -2084,6 +2097,15 @@ async function handlePost(req: Request, requestStartedAt: number) {
               return displayText;
             };
           } catch (error) {
+            if (error instanceof Error && error.message === 'manifest_conflict') {
+              await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
+              return mcpToolResult(id, {
+                status: 'denied',
+                decision: 'DENIED_MANIFEST_CONFLICT',
+                reason: 'manifest_conflict',
+                execution_granted: false,
+              });
+            }
             const planStatus = await getPlanStatus({
               planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
             }).catch(() => undefined);

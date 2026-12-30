@@ -37,7 +37,7 @@ The opt-in sidecar (`LEX_ACTION_MEASUREMENT_SHADOW=1`) may score action C from a
 
 ## Automatic producers
 
-Approved durable plans write a CRS manifest when `activatePlan` succeeds. The internal agent loop writes a batch manifest from the complete pending tool-call batch before the first sibling dispatch. Exact retries are idempotent. A conflicting existing manifest fails closed. These writes happen even when `LEX_ACTION_MEASUREMENT_SHADOW` is off, because receipt binding is independent of shadow scoring. Manifest presence never grants write authority.
+Approved durable plans write and verify a CRS manifest before `activatePlan` marks the plan ACTIVE. The internal agent loop writes a batch manifest from the complete pending tool-call batch before the first sibling dispatch. Exact retries are idempotent. A conflicting existing manifest fails closed: the plan does not become ACTIVE, plan-step writes are denied with `manifest_conflict`, and batch writes are denied with `DENIED_MANIFEST_CONFLICT`. Producer failures are logged. SQLITE_BUSY is retried and never treated as success. These writes happen even when `LEX_ACTION_MEASUREMENT_SHADOW` is off, because receipt binding is independent of shadow scoring. Manifest presence never grants write authority. Binding checks do not change read outcomes.
 
 ## Next implementation gate
 

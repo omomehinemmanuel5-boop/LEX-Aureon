@@ -27,6 +27,8 @@ import { createApprovalRequest, getApprovalRequestStatus } from '../approval_req
 import {
   ensureInternalBatchManifest,
   internalBatchPlanId,
+  logManifestProducerFailure,
+  recordManifestCoverageLoss,
 } from '../agents/action_plan_manifest_producer';
 import { withInternalBatchBinding } from '../agents/internal_batch_binding_context';
 import type { StoredActionPlanManifest } from '../agents/action_plan_manifest_store';
@@ -470,31 +472,32 @@ async function runAgentLoopBody(
     return stop('Stopped safely: the pending interactive tool batch lacks authenticated sibling-isolated provenance. Reconcile the prior action receipts before resuming.', 'reconciliation_required');
   }
 
-  const pendingBatch: { current: StoredActionPlanManifest | null } = { current: null };
+  const pendingBatch: { current: StoredActionPlanManifest | null; conflict: boolean } = { current: null, conflict: false };
   const persistPendingBatchManifest = async (): Promise<void> => {
     pendingBatch.current = null;
+    pendingBatch.conflict = false;
     if (!state.pendingToolCalls.length || !context.tenantId) return;
+    const scope = {
+      ownerId: context.ownerId,
+      tenantId: context.tenantId,
+      sessionId: context.sessionId,
+      planId: internalBatchPlanId(context.runId, state.turns),
+    };
     // Reconstructing a batch after a sibling has run would contaminate the plan-time view.
     if (state.pendingToolIndex > 0) {
       try {
         const { readActionPlanManifest } = await import('../agents/action_plan_manifest_store');
-        pendingBatch.current = await readActionPlanManifest({
-          ownerId: context.ownerId,
-          tenantId: context.tenantId,
-          sessionId: context.sessionId,
-          planId: internalBatchPlanId(context.runId, state.turns),
-        });
-      } catch {
+        pendingBatch.current = await readActionPlanManifest(scope);
+      } catch (error) {
+        logManifestProducerFailure(scope, 'batch_manifest_read_failed', error);
+        recordManifestCoverageLoss(scope, 'batch_manifest_read_failed');
         pendingBatch.current = null;
       }
       return;
     }
     try {
       pendingBatch.current = await ensureInternalBatchManifest({
-        ownerId: context.ownerId,
-        tenantId: context.tenantId,
-        sessionId: context.sessionId,
-        planId: internalBatchPlanId(context.runId, state.turns),
+        ...scope,
         createdAt: new Date().toISOString(),
         calls: state.pendingToolCalls.map(call => {
           let args: Record<string, unknown> = {};
@@ -502,9 +505,12 @@ async function runAgentLoopBody(
           return { toolName: call.function.name, args };
         }),
       });
-    } catch {
-      // Manifest writes are evidence-only. A producer failure must not change gating.
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'batch_manifest_producer_failed';
+      logManifestProducerFailure(scope, reason, error);
+      recordManifestCoverageLoss(scope, reason);
       pendingBatch.current = null;
+      pendingBatch.conflict = reason === 'action_plan_manifest_conflict';
     }
   };
   await persistPendingBatchManifest();
@@ -721,7 +727,12 @@ async function runAgentLoopBody(
                 }
               }
               result = await withInternalBatchBinding(
-                pendingBatch.current ? {
+                pendingBatch.conflict ? {
+                  planId: internalBatchPlanId(context.runId, state.turns),
+                  manifestHash: '',
+                  planActionId: `batch:${state.pendingToolIndex}`,
+                  conflict: true,
+                } : pendingBatch.current ? {
                   planId: pendingBatch.current.manifest.planId,
                   manifestHash: pendingBatch.current.manifestHash,
                   planActionId: `batch:${state.pendingToolIndex}`,
@@ -811,7 +822,12 @@ async function runAgentLoopBody(
               }
             }
             result = await withInternalBatchBinding(
-              pendingBatch.current ? {
+              pendingBatch.conflict ? {
+                planId: internalBatchPlanId(context.runId, state.turns),
+                manifestHash: '',
+                planActionId: `batch:${state.pendingToolIndex}`,
+                conflict: true,
+              } : pendingBatch.current ? {
                 planId: pendingBatch.current.manifest.planId,
                 manifestHash: pendingBatch.current.manifestHash,
                 planActionId: `batch:${state.pendingToolIndex}`,
