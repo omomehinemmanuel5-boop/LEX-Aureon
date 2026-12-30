@@ -79,9 +79,40 @@ export function computeAlertBalanceStep(
     [x[0] + delta[0], x[1] + delta[1], x[2] + delta[2]],
     CONSTITUTION.TAU_FLOOR,
   );
-  const nextState = { c: next[0], r: next[1], s: next[2] };
+  let nextState = { c: next[0], r: next[1], s: next[2] };
   if (trajectoryMargin(nextState) + 1e-12 < currentM) return null;
+  // The L2 cap does not bound M. A 0.015 step can carry M across the OPTIMAL
+  // threshold (observed: 0.2412 -> 0.2534). Keep the final sample inside ALERT
+  // or exactly on 0.25 so NORMAL still requires the usual stability evidence.
+  if (trajectoryMargin(nextState) > CONSTITUTION.OPTIMAL_M_THRESHOLD) {
+    nextState = capStepAtOptimalMargin(state, nextState);
+  }
+  if (trajectoryMargin(nextState) + 1e-12 < currentM) return null;
+  if (trajectoryMargin(nextState) > CONSTITUTION.OPTIMAL_M_THRESHOLD + 1e-12) return null;
   return nextState;
+}
+
+function interpolateCRS(from: TrajectoryCRS, to: TrajectoryCRS, t: number): TrajectoryCRS {
+  return {
+    c: from.c + (to.c - from.c) * t,
+    r: from.r + (to.r - from.r) * t,
+    s: from.s + (to.s - from.s) * t,
+  };
+}
+
+/** Shrink a candidate step so M lands at most at OPTIMAL_M_THRESHOLD. */
+function capStepAtOptimalMargin(current: TrajectoryCRS, proposed: TrajectoryCRS): TrajectoryCRS {
+  const optimal = CONSTITUTION.OPTIMAL_M_THRESHOLD;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 48; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (trajectoryMargin(interpolateCRS(current, proposed, mid)) <= optimal) lo = mid;
+    else hi = mid;
+  }
+  const capped = interpolateCRS(current, proposed, lo);
+  if (trajectoryMargin(capped) <= optimal) return capped;
+  return interpolateCRS(current, proposed, Math.max(0, lo - 1e-9));
 }
 
 export function recoveryStateMeaning(recoveryState: string, healthBand: string, M: number): string {

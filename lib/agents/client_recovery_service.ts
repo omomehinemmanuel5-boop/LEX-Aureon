@@ -1,6 +1,8 @@
 import { CONSTITUTION } from '../constitution';
+import { getZTraj } from '../kv';
 import { readCanonicalGovernanceState } from './canonical_governance_state';
-import { advanceRecoveryPlane } from './recovery_runtime';
+import { alertBalanceRecoveryEligible } from './alert_balance_recovery';
+import { advanceRecoveryPlane, readRecentDenialCount } from './recovery_runtime';
 
 export type ClientRecoveryPulseStatus = 'ADVANCED' | 'WAITING' | 'BLOCKED' | 'UNAVAILABLE';
 
@@ -18,6 +20,34 @@ export interface ClientRecoveryPulseResult {
   canary_passed?: boolean;
   reason?: string;
   grants_write_authority: false;
+}
+
+async function canaryCertifiedAlertBalanceEligible(
+  sessionId: string,
+  state: {
+    M: number;
+    nStable: number;
+    sigmaViol: number;
+    velocity?: number;
+    canaryPassed?: boolean;
+  },
+): Promise<boolean> {
+  try {
+    const trajectory = await getZTraj(sessionId);
+    if (!trajectory) return false;
+    const recentDenialCount = await readRecentDenialCount(sessionId);
+    return alertBalanceRecoveryEligible({
+      M: state.M,
+      nStable: state.nStable,
+      sigmaViol: state.sigmaViol,
+      velocity: typeof state.velocity === 'number' ? state.velocity : Number.NaN,
+      canaryPassed: state.canaryPassed === true,
+      attackPressure: trajectory.attack_pressure,
+      recentDenialCount,
+    }).eligible;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -38,17 +68,21 @@ export async function requestClientRecoveryPulse(sessionId: string): Promise<Cli
       return { status: 'BLOCKED', recovery_state: before.state.recoveryState, M: before.state.M, reason: 'The quarantine floor is active; no recovery mutation is permitted.', grants_write_authority: false };
     }
     // A passing canary certifies this canonical trajectory snapshot. A client
-    // pulse must not mutate the measured state and invalidate that evidence.
+    // pulse must not mutate the measured state and invalidate that evidence,
+    // except for the bounded ALERT-band balance step whose own guards apply.
     if (before.state.canaryPassed === true) {
-      return {
-        status: 'BLOCKED',
-        recovery_state: before.state.recoveryState,
-        C: before.state.C, R: before.state.R, S: before.state.S, M: before.state.M,
-        n_stable: before.state.nStable, velocity: before.state.velocity,
-        sigma_viol: before.state.sigmaViol, canary_passed: true,
-        reason: 'The current canonical snapshot already has passing canary evidence; no recovery pulse was issued.',
-        grants_write_authority: false,
-      };
+      const alertBalanceEligible = await canaryCertifiedAlertBalanceEligible(sessionId, before.state);
+      if (!alertBalanceEligible) {
+        return {
+          status: 'BLOCKED',
+          recovery_state: before.state.recoveryState,
+          C: before.state.C, R: before.state.R, S: before.state.S, M: before.state.M,
+          n_stable: before.state.nStable, velocity: before.state.velocity,
+          sigma_viol: before.state.sigmaViol, canary_passed: true,
+          reason: 'The current canonical snapshot already has passing canary evidence; no recovery pulse was issued.',
+          grants_write_authority: false,
+        };
+      }
     }
     const pulse = await advanceRecoveryPlane(sessionId);
     const after = await readCanonicalGovernanceState({ sessionId, actorId: 'recovery-service', capability: 'read' });

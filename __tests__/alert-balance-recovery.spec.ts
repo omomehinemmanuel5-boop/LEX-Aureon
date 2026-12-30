@@ -42,7 +42,18 @@ describe('ALERT-band balance recovery', () => {
     expect(next!.c + next!.r + next!.s).toBeCloseTo(1, 9);
     expect(trajectoryMargin(next!)).toBeGreaterThanOrEqual(trajectoryMargin(state) - 1e-12);
     expect(crsDistance(state, next!)).toBeLessThanOrEqual(MAX_ALERT_BALANCE_STEP + 1e-9);
-    expect(trajectoryMargin(next!)).toBeLessThan(CONSTITUTION.OPTIMAL_M_THRESHOLD + MAX_ALERT_BALANCE_STEP);
+    expect(trajectoryMargin(next!)).toBeLessThanOrEqual(CONSTITUTION.OPTIMAL_M_THRESHOLD + 1e-12);
+  });
+
+  it('caps the final ALERT step so M cannot cross the OPTIMAL threshold', () => {
+    const state = { c: 0.2412, r: 0.3794, s: 0.3794 };
+    const next = computeAlertBalanceStep(state, { c: 1 / 3, r: 1 / 3, s: 1 / 3 });
+    expect(next).not.toBeNull();
+    expect(trajectoryMargin(state)).toBeCloseTo(0.2412, 9);
+    expect(trajectoryMargin(next!)).toBeGreaterThan(trajectoryMargin(state));
+    expect(trajectoryMargin(next!)).toBeLessThanOrEqual(CONSTITUTION.OPTIMAL_M_THRESHOLD + 1e-12);
+    expect(next!.c + next!.r + next!.s).toBeCloseTo(1, 9);
+    expect(crsDistance(state, next!)).toBeLessThanOrEqual(MAX_ALERT_BALANCE_STEP + 1e-9);
   });
 
   it('does not compute a balance step outside the ALERT band', () => {

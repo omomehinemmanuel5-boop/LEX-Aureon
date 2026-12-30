@@ -47,7 +47,9 @@ A recovery pulse may apply one bounded balance step only when all of the followi
 - attack pressure is 0
 - no denial receipt in the last 15 minutes
 
-The step uses the existing z-aware governor, capped at L2 `0.015`, and is rejected if M would fall. The write uses compare-and-set and resets `n_stable`, so the session must rebuild the same stability evidence before writes resume. Crossing into NORMAL still requires M `>= 0.25` plus that evidence. The pulse never grants write authority.
+The step uses the existing z-aware governor, capped at L2 `0.015`, and is rejected if M would fall. The L2 cap alone does not bound M, so the final sample is also capped to land at most at the OPTIMAL threshold `0.25`. The write uses compare-and-set and resets `n_stable`, so the session must rebuild the same stability evidence before writes resume. Crossing into NORMAL still requires M `>= 0.25` plus that evidence. The pulse never grants write authority.
+
+`request_recovery_pulse` is the MCP path that can apply this step. When the session is a canary-certified stable ALERT case and every step guard holds, the client facade lets the pulse reach `advanceRecoveryPlane`. The controller re-checks the same guards. If the canary has passed but the session is not eligible, the previous BLOCKED response is unchanged and the certified snapshot is left intact. Automatic recovery triggers still skip the controller after a canary passes, so ordinary tool retries cannot mutate a certified snapshot.
 
 The step is not applied under attack pressure, sigma residual, recent denial, unstable velocity, missing canary, or incomplete stability count.
 
@@ -57,4 +59,8 @@ Auth is unchanged. Non-operator callers may already pass an owner-bound `session
 
 ## get_trajectory_status
 
-The schema no longer lists `session_id` as required. The MCP route already substitutes the caller default session when it is omitted.
+The schema no longer lists `session_id` as required. The MCP route substitutes the caller default session when it is omitted, including operator-secret callers. An operator-supplied `session_id` is preserved. Defaulting does not widen access to another tenant's session.
+
+## draft_plan annotation
+
+`draft_plan` reads live GitHub branch, ancestry, tree, and blob state before writing a local draft. It does not execute repository writes. `openWorldHint` stays `true` because the tool interacts with that external GitHub world.

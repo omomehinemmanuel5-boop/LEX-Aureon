@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { readCanonicalGovernanceState, advanceRecoveryPlane } = vi.hoisted(() => ({
+const { readCanonicalGovernanceState, advanceRecoveryPlane, getZTraj, readRecentDenialCount } = vi.hoisted(() => ({
   readCanonicalGovernanceState: vi.fn(),
   advanceRecoveryPlane: vi.fn(),
+  getZTraj: vi.fn(),
+  readRecentDenialCount: vi.fn(),
 }));
 
 vi.mock('../lib/agents/canonical_governance_state', () => ({ readCanonicalGovernanceState }));
-vi.mock('../lib/agents/recovery_runtime', () => ({ advanceRecoveryPlane }));
+vi.mock('../lib/agents/recovery_runtime', () => ({ advanceRecoveryPlane, readRecentDenialCount }));
+vi.mock('../lib/kv', () => ({ getZTraj }));
 
 import { requestClientRecoveryPulse } from '../lib/agents/client_recovery_service';
 
@@ -32,6 +35,8 @@ describe('client recovery service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     readCanonicalGovernanceState.mockResolvedValue(canonical(0.2));
+    getZTraj.mockResolvedValue({ attack_pressure: 0 });
+    readRecentDenialCount.mockResolvedValue(0);
     advanceRecoveryPlane.mockResolvedValue({
       advanced: true, stabilized: false, state: 'RESTORING', M: 0.2,
       nStable: 0, velocity: 0.1, reason: 'Bounded correction applied.',
@@ -53,9 +58,24 @@ describe('client recovery service', () => {
     expect(advanceRecoveryPlane).not.toHaveBeenCalled();
   });
 
-  it('preserves a canary-certified snapshot without issuing a recovery mutation', async () => {
-    readCanonicalGovernanceState.mockResolvedValueOnce(canonical(0.2, {
+  it('lets a canary-certified stable ALERT session reach the recovery controller', async () => {
+    readCanonicalGovernanceState.mockResolvedValue(canonical(0.18, {
       recoveryState: 'VERIFIED',
+      nStable: 3,
+      canaryPassed: true,
+    }));
+    advanceRecoveryPlane.mockResolvedValue({
+      advanced: true, stabilized: false, state: 'RESTORING', M: 0.186,
+      nStable: 0, velocity: 0.01, reason: 'Bounded ALERT-band balance step applied after sustained stability.',
+    });
+    const result = await requestClientRecoveryPulse('owner:session');
+    expect(advanceRecoveryPlane).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ status: 'ADVANCED', grants_write_authority: false });
+  });
+
+  it('preserves a canary-certified snapshot without issuing a recovery mutation', async () => {
+    readCanonicalGovernanceState.mockResolvedValueOnce(canonical(0.3, {
+      recoveryState: 'NORMAL',
       nStable: 3,
       canaryPassed: true,
     }));
@@ -68,6 +88,30 @@ describe('client recovery service', () => {
     });
     expect(advanceRecoveryPlane).not.toHaveBeenCalled();
     expect(readCanonicalGovernanceState).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['attack pressure', { attack_pressure: 0.2 }, 0, {}],
+    ['a recent denial', { attack_pressure: 0 }, 1, {}],
+    ['unstable velocity', { attack_pressure: 0 }, 0, { velocity: 0.02 }],
+    ['low n_stable', { attack_pressure: 0 }, 0, { nStable: 2 }],
+    ['nonzero sigma', { attack_pressure: 0 }, 0, { sigmaViol: 0.01 }],
+  ])('keeps the canary-certified BLOCKED path when %s is present', async (_label, traj, denials, overrides) => {
+    readCanonicalGovernanceState.mockResolvedValueOnce(canonical(0.18, {
+      recoveryState: 'VERIFIED',
+      nStable: 3,
+      canaryPassed: true,
+      ...overrides,
+    }));
+    getZTraj.mockResolvedValueOnce(traj);
+    readRecentDenialCount.mockResolvedValueOnce(denials);
+    const result = await requestClientRecoveryPulse('owner:session');
+    expect(result).toMatchObject({
+      status: 'BLOCKED',
+      canary_passed: true,
+      grants_write_authority: false,
+    });
+    expect(advanceRecoveryPlane).not.toHaveBeenCalled();
   });
 
   it('fails closed when canonical trajectory state is unavailable', async () => {

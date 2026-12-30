@@ -161,7 +161,7 @@ export function recoveryObservationIntervalMs(breachCount: number): number {
  */
 export const RECOVERY_RECEIPT_WINDOW = 10_000;
 
-async function readRecentDenialCount(sessionId: string): Promise<number> {
+export async function readRecentDenialCount(sessionId: string): Promise<number> {
   try {
     const since = new Date(Date.now() - ALERT_BALANCE_DENIAL_WINDOW_MS).toISOString();
     const result = await getClient().execute({
