@@ -12,6 +12,7 @@ const measured = (pillar: 'C' | 'R' | 'S', value: number) => ({
   value,
   sampleCount: 2,
   method: `test-${pillar}-v1`,
+  evaluatorId: `evaluator-${pillar}-v1`,
   evidence: [{ id: `receipt-${pillar}`, kind: 'test_evidence' }],
   limitations: [],
 });
