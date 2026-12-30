@@ -6,6 +6,15 @@ import {
   type ActionReceiptLineageValidation,
 } from './action_receipt_lineage';
 
+export interface ActionReceiptPlanBinding {
+  planId: string;
+  manifestHash: string;
+  planActionId: string;
+  toolName: string;
+  target: string | null;
+  argsHash: string;
+}
+
 export interface AppendActionReceiptEventInput {
   eventId: string;
   ownerId: string;
@@ -18,6 +27,7 @@ export interface AppendActionReceiptEventInput {
   parentActionIds: string[];
   provenanceGraphHash: string;
   decisionReceiptId?: string | null;
+  planBinding?: ActionReceiptPlanBinding | null;
 }
 
 interface ActionReceiptTransaction {
@@ -54,6 +64,54 @@ async function beginWriteTransaction(
     }
   }
   throw new Error('action_receipt_transaction_unavailable');
+}
+
+function optionalText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+function normalizePlanBinding(
+  binding: ActionReceiptPlanBinding | null | undefined,
+): ActionReceiptPlanBinding | null {
+  if (binding == null) return null;
+  if (!nonEmpty(binding.planId) || binding.planId.length > 128
+    || !isSha256(binding.manifestHash)
+    || !nonEmpty(binding.planActionId) || binding.planActionId.length > 128
+    || !nonEmpty(binding.toolName) || binding.toolName.length > 128
+    || (binding.target !== null && (!nonEmpty(binding.target) || binding.target.length > 512))
+    || !isSha256(binding.argsHash)) {
+    throw new Error('action_receipt_plan_binding_invalid');
+  }
+  return {
+    planId: binding.planId,
+    manifestHash: binding.manifestHash,
+    planActionId: binding.planActionId,
+    toolName: binding.toolName,
+    target: binding.target,
+    argsHash: binding.argsHash,
+  };
+}
+
+function samePlanBinding(
+  row: Record<string, unknown>,
+  binding: ActionReceiptPlanBinding | null,
+): boolean {
+  const rowPlanId = optionalText(row.plan_id);
+  const rowHash = optionalText(row.manifest_hash);
+  const rowActionId = optionalText(row.plan_action_id);
+  const rowTool = optionalText(row.tool_name);
+  const rowTarget = row.target == null || row.target === '' ? null : String(row.target);
+  const rowArgs = optionalText(row.args_hash);
+  if (!binding) {
+    return rowPlanId === null && rowHash === null && rowActionId === null
+      && rowTool === null && rowTarget === null && rowArgs === null;
+  }
+  return rowPlanId === binding.planId
+    && rowHash === binding.manifestHash
+    && rowActionId === binding.planActionId
+    && rowTool === binding.toolName
+    && rowTarget === binding.target
+    && rowArgs === binding.argsHash;
 }
 
 function canonicalParents(parents: unknown, actionId: string): string[] {
@@ -97,6 +155,7 @@ export async function appendActionReceiptEvent(
     && !nonEmpty(input.decisionReceiptId)) {
     throw new Error('action_receipt_decision_reference_invalid');
   }
+  const binding = normalizePlanBinding(input.planBinding);
 
   const client = getClient() as ReturnType<typeof getClient> & {
     transaction?: (mode?: 'read' | 'write') => Promise<ActionReceiptTransaction>;
@@ -109,7 +168,8 @@ export async function appendActionReceiptEvent(
   try {
     const scopeArgs = [input.ownerId, input.tenantId, input.sessionId];
     const existing = await tx.execute({
-      sql: `SELECT event_type, action_hash, parent_action_ids, provenance_graph_hash
+      sql: `SELECT event_type, action_hash, parent_action_ids, provenance_graph_hash,
+          plan_id, manifest_hash, plan_action_id, tool_name, target, args_hash
         FROM action_receipt_events
         WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND action_id = ?
         ORDER BY event_sequence ASC`,
@@ -123,6 +183,9 @@ export async function appendActionReceiptEvent(
         if (row.parent_action_ids !== parentJson) throw new Error('action_receipt_parent_set_changed');
         if (row.provenance_graph_hash !== input.provenanceGraphHash) {
           throw new Error('action_receipt_provenance_graph_hash_changed');
+        }
+        if (!samePlanBinding(row, binding)) {
+          throw new Error('action_receipt_plan_binding_changed');
         }
       }
       const lastType = rows[rows.length - 1].event_type;
@@ -176,12 +239,15 @@ export async function appendActionReceiptEvent(
     await tx.execute({
       sql: `INSERT INTO action_receipt_events
         (event_id, owner_id, tenant_id, actor_id, session_id, action_id, event_sequence,
-         event_type, action_hash, parent_action_ids, provenance_graph_hash, decision_receipt_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         event_type, action_hash, parent_action_ids, provenance_graph_hash, decision_receipt_id,
+         plan_id, manifest_hash, plan_action_id, tool_name, target, args_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         input.eventId, input.ownerId, input.tenantId, input.actorId, input.sessionId,
         input.actionId, sequence, input.eventType, input.actionHash, parentJson,
         input.provenanceGraphHash, input.decisionReceiptId ?? null,
+        binding?.planId ?? null, binding?.manifestHash ?? null, binding?.planActionId ?? null,
+        binding?.toolName ?? null, binding?.target ?? null, binding?.argsHash ?? null,
       ],
     });
     await tx.commit();
@@ -236,7 +302,8 @@ export async function readActionReceiptEvidence(
   }
   const result = await client.execute({
     sql: `SELECT event_id, owner_id, tenant_id, session_id, action_id, event_sequence,
-      event_type, action_hash, parent_action_ids, provenance_graph_hash
+      event_type, action_hash, parent_action_ids, provenance_graph_hash,
+      plan_id, manifest_hash, plan_action_id, tool_name, target, args_hash
       FROM action_receipt_events
       WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
       ORDER BY event_sequence ASC`,
@@ -262,6 +329,12 @@ export async function readActionReceiptEvidence(
       actionHash: row.action_hash,
       provenanceGraphHash: row.provenance_graph_hash,
       parentActionIds: parents,
+      planId: optionalText(row.plan_id),
+      manifestHash: optionalText(row.manifest_hash),
+      planActionId: optionalText(row.plan_action_id),
+      toolName: optionalText(row.tool_name),
+      target: row.target == null || row.target === '' ? null : String(row.target),
+      argsHash: optionalText(row.args_hash),
     } as ActionReceiptLineageEvent;
   });
   return {

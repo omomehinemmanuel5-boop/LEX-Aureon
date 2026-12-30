@@ -2071,10 +2071,46 @@ async function handlePost(req: Request, requestStartedAt: number) {
                 pr_draft: rawEvidence?.draft,
               };
             const verified = await verifyPlanPostcondition(planStepContext, postconditionEvidence).catch(() => false);
-            planPostconditionVerified = verified;
-            return verified
+            let bindingVerified = verified;
+            if (verified) {
+              const { readActionPlanManifest } = await import('@/lib/agents/action_plan_manifest_store');
+              const stored = await readActionPlanManifest({
+                ownerId: planStepContext.ownerId,
+                tenantId: planStepContext.tenantId,
+                sessionId: planStepContext.sessionId,
+                planId: planStepContext.planId,
+              }).catch(() => null);
+              if (stored) {
+                const { verifyActionReceiptPlanBinding, durablePlanStepActionId, claimedActionFromArgs } = await import('@/lib/agents/action_receipt_manifest_binding');
+                const step = stored.manifest.actions.find(action => action.actionId === durablePlanStepActionId(planStepContext.stepIndex))
+                  ?? stored.manifest.actions[planStepContext.stepIndex];
+                const bindingCheck = await verifyActionReceiptPlanBinding({
+                  ownerId: planStepContext.ownerId,
+                  tenantId: planStepContext.tenantId,
+                  sessionId: planStepContext.sessionId,
+                  binding: {
+                    planId: stored.manifest.planId,
+                    manifestHash: stored.manifestHash,
+                    planActionId: step?.actionId ?? durablePlanStepActionId(planStepContext.stepIndex),
+                    toolName: planStepContext.toolName,
+                    target: step?.target ?? null,
+                    argsHash: step?.argsHash ?? planStepContext.argsHash,
+                  },
+                  claimed: claimedActionFromArgs(
+                    planStepContext.toolName,
+                    { path: step?.target ?? undefined },
+                    step?.argsHash ?? planStepContext.argsHash,
+                  ),
+                }).catch(() => ({ valid: false }));
+                bindingVerified = bindingCheck.valid;
+              }
+            }
+            planPostconditionVerified = verified && bindingVerified;
+            return planPostconditionVerified
               ? { status: 'verified' as const, summary: 'Live GitHub resource state matches the exact approved plan postcondition.' }
-              : { status: 'unknown' as const, summary: 'GitHub write evidence was returned, but the live resource postcondition could not be independently verified.' };
+              : { status: 'unknown' as const, summary: verified
+                ? 'GitHub write evidence was returned, but the plan-bound receipt did not match the immutable manifest.'
+                : 'GitHub write evidence was returned, but the live resource postcondition could not be independently verified.' };
           }
           : undefined;
         const executionDeadlineMs = mcpExecutionDeadlineMs(

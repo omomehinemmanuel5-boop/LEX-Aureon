@@ -1,0 +1,31 @@
+/**
+ * Idempotent DDL for the immutable action-plan manifest store.
+ * Feature-owned table: lib/agents/action_plan_manifest_store.ts is the only
+ * runtime reader/writer. db.ts calls this during central schema init.
+ */
+export async function initializeActionPlanManifestSchema(
+  client: { execute: (sql: string) => Promise<unknown> },
+): Promise<void> {
+  await client.execute(`CREATE TABLE IF NOT EXISTS action_plan_manifests (
+    owner_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('internal_tool_batch', 'approved_durable_plan')),
+    manifest_hash TEXT NOT NULL CHECK (length(manifest_hash) = 64),
+    manifest_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, tenant_id, session_id, plan_id)
+  )`);
+  await client.execute(`CREATE TRIGGER IF NOT EXISTS action_plan_manifests_no_update
+    BEFORE UPDATE ON action_plan_manifests BEGIN
+      SELECT RAISE(ABORT, 'action_plan_manifest_immutable');
+    END`);
+  await client.execute(`CREATE TRIGGER IF NOT EXISTS action_plan_manifests_no_delete
+    BEFORE DELETE ON action_plan_manifests BEGIN
+      SELECT RAISE(ABORT, 'action_plan_manifest_immutable');
+    END`);
+  await client.execute(
+    'CREATE INDEX IF NOT EXISTS idx_action_plan_manifests_scope ON action_plan_manifests(owner_id, tenant_id, session_id, created_at)',
+  );
+}
