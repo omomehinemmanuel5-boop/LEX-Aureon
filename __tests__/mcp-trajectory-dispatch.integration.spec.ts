@@ -454,6 +454,7 @@ describe('trajectory-aware MCP dispatch', () => {
         string, unknown, string, AbortSignal, unknown, string, string | null, unknown, unknown,
         ((result: string) => Promise<{ status: 'verified' | 'failed' | 'unknown'; summary: string }>) | undefined,
       ];
+      if (toolName !== 'write_file') throw new Error('Composed test expected the manifest write tool.');
       const actionId = 'plan:composed-postcondition:write:0';
       const identity = {
         ownerId: ownerId || 'operator',
