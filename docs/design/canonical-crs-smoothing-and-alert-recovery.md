@@ -53,9 +53,15 @@ The step uses the existing z-aware governor, capped at L2 `0.015`, and is reject
 
 The step is not applied under attack pressure, sigma residual, recent denial, unstable velocity, missing canary, or incomplete stability count.
 
-A recorded canary failure is sticky. The server does not auto-issue a replacement pass while the latest canary for the session is `failed`, even if the stored snapshot currently looks healthy. `request_recovery_pulse` then returns `BLOCKED` with `blocked_reason: canary_failed` and leaves M unchanged. Clearing that failure requires a separate explicit `run_recovery_canary` evaluated against the current snapshot. The pulse that would apply the ALERT step cannot perform that re-run. Ordinary recovery pulses below the ALERT band keep their existing observation semantics.
+A recorded canary failure or invalidation is sticky. The server does not auto-issue a replacement pass while the latest canary for the session is `failed` or `invalidated`, even if the stored snapshot currently looks healthy. `request_recovery_pulse` then returns `BLOCKED` with `blocked_reason: canary_failed` or `canary_invalidated` and leaves M unchanged. Clearing that outcome requires a separate explicit `run_recovery_canary` evaluated against the current snapshot. The pulse that would apply the ALERT step cannot perform that re-run.
 
-Blocked ALERT-step pulses include a machine-readable `blocked_reason` of `attack_pressure`, `recent_denial`, `canary_failed`, `velocity_unstable`, `n_stable_insufficient`, `sigma_nonzero`, or `not_eligible`, plus a human message. `grants_write_authority` remains `false`.
+Below the ALERT band, the older correction path may still raise M while a canary is failed or invalidated, because quarantine recovery needs that path. The correction is capped strictly below `0.15`, so it cannot lift the session to or above the write floor until a fresh canary passes.
+
+When a pulse records only a stability observation and the ALERT step is withheld, the response keeps the observation behavior and adds `step_applied: false` plus the withheld reason (`velocity_unstable` or `n_stable_insufficient`). A nonzero sigma pulse is denied earlier by the control-plane executor; that denial now includes `blocked_reason: sigma_nonzero`.
+
+An explicit passing canary may clear a failed or invalidated flag even if attack pressure or a recent denial is present. Those remain separate ALERT-step guards, so the step still cannot apply. Refusing to record the pass would add a second canary requirement without changing the write gate, and would not be required for legitimate recovery.
+
+Blocked ALERT-step pulses include a machine-readable `blocked_reason` of `attack_pressure`, `recent_denial`, `canary_failed`, `canary_invalidated`, `velocity_unstable`, `n_stable_insufficient`, `sigma_nonzero`, or `not_eligible`, plus a human message. `grants_write_authority` remains `false`.
 
 ## Shared API keys
 

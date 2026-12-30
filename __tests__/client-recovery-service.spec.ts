@@ -132,6 +132,22 @@ describe('client recovery service', () => {
     expect(advanceRecoveryPlane).not.toHaveBeenCalled();
   });
 
+  it('blocks the ALERT step after an invalidated canary without calling the controller', async () => {
+    readCanonicalGovernanceState.mockResolvedValueOnce(canonical(0.18, {
+      recoveryState: 'RESTORING',
+      nStable: 3,
+      canaryPassed: false,
+      canaryStatus: 'invalidated',
+    }));
+    const result = await requestClientRecoveryPulse('owner:session');
+    expect(result).toMatchObject({
+      status: 'BLOCKED',
+      blocked_reason: 'canary_invalidated',
+      grants_write_authority: false,
+    });
+    expect(advanceRecoveryPlane).not.toHaveBeenCalled();
+  });
+
   it('fails closed when canonical trajectory state is unavailable', async () => {
     readCanonicalGovernanceState.mockResolvedValueOnce({
       available: false,

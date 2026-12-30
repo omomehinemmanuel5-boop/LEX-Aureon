@@ -17,6 +17,7 @@ export type AlertBalanceBlockedReason =
   | 'attack_pressure'
   | 'recent_denial'
   | 'canary_failed'
+  | 'canary_invalidated'
   | 'velocity_unstable'
   | 'n_stable_insufficient'
   | 'sigma_nonzero'
@@ -29,6 +30,7 @@ export interface AlertBalanceEligibilityInput {
   velocity: number;
   canaryPassed: boolean;
   canaryFailed?: boolean;
+  canaryInvalidated?: boolean;
   attackPressure: number;
   recentDenialCount: number;
 }
@@ -41,6 +43,9 @@ export function alertBalanceRecoveryEligible(
   }
   if (input.M >= CONSTITUTION.OPTIMAL_M_THRESHOLD) {
     return { eligible: false, reason: 'M is already in the OPTIMAL band.', blocked_reason: 'not_eligible' };
+  }
+  if (input.canaryInvalidated === true) {
+    return { eligible: false, reason: 'The latest recovery canary was invalidated; an explicit canary re-run must pass before the ALERT-band step.', blocked_reason: 'canary_invalidated' };
   }
   if (input.canaryFailed === true) {
     return { eligible: false, reason: 'The latest recovery canary failed; an explicit canary re-run must pass before the ALERT-band step.', blocked_reason: 'canary_failed' };
@@ -125,6 +130,24 @@ function capStepAtOptimalMargin(current: TrajectoryCRS, proposed: TrajectoryCRS)
   }
   const capped = interpolateCRS(current, proposed, lo);
   if (trajectoryMargin(capped) <= optimal) return capped;
+  return interpolateCRS(current, proposed, Math.max(0, lo - 1e-9));
+}
+
+/** Keep a recovery correction strictly below the 0.15 write floor. */
+export function capStepBelowRecoveryThreshold(
+  current: TrajectoryCRS,
+  proposed: TrajectoryCRS,
+): TrajectoryCRS {
+  if (trajectoryMargin(proposed) < CONSTITUTION.TAU_RECOVERY) return proposed;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 48; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (trajectoryMargin(interpolateCRS(current, proposed, mid)) < CONSTITUTION.TAU_RECOVERY) lo = mid;
+    else hi = mid;
+  }
+  const capped = interpolateCRS(current, proposed, lo);
+  if (trajectoryMargin(capped) < CONSTITUTION.TAU_RECOVERY) return capped;
   return interpolateCRS(current, proposed, Math.max(0, lo - 1e-9));
 }
 

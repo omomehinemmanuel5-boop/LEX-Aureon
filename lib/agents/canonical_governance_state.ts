@@ -3,7 +3,7 @@ import { getClient } from '../db';
 import { deriveHealthBand, getZTraj } from '../kv';
 import { CONSTITUTION } from '../constitution';
 import { RECOVERY_STABILITY_THRESHOLD, recoveryCapabilityAllowed, recoveryCanaryPredicateFailures, type RecoveryState } from './recovery_state';
-import { readRecoveryCanaryEvidence, recordRecoveryCanaryEvidence, recoverySnapshotFingerprint } from './recovery_canary_evidence';
+import { canaryStatusBlocksAutoIssue, readRecoveryCanaryEvidence, recordRecoveryCanaryEvidence, recoverySnapshotFingerprint } from './recovery_canary_evidence';
 import type { ToolCapability } from './tool_capability_registry';
 import { isAccountQuarantined } from './account_quarantine';
 import { recoveryStateMeaning } from './alert_balance_recovery';
@@ -222,12 +222,12 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
     // and owner-bound the session. Keep recovery probes excluded because they
     // are evidence-inspection paths, not canary issuance triggers.
     const serverMayIssueCanary = input.capability !== 'recovery_probe';
-    // A recorded canary failure stays failed until an explicit canary re-run.
-    // Auto-issuing a fresh pass here would let a healthy-looking snapshot
-    // erase that failure on the next read, including the read inside
-    // request_recovery_pulse.
-    const latestCanaryFailed = canary.status === 'failed';
-    if (serverMayIssueCanary && !canary.passed && !latestCanaryFailed
+    // A recorded canary failure or invalidation stays terminal until an
+    // explicit canary re-run. Auto-issuing a fresh pass here would let a
+    // healthy-looking snapshot erase that outcome on the next read,
+    // including the read inside request_recovery_pulse.
+    const latestCanaryTerminal = canaryStatusBlocksAutoIssue(canary.status);
+    if (serverMayIssueCanary && !canary.passed && !latestCanaryTerminal
       && recoveryCanaryPredicateFailures({ trajectoryAvailable: true, M, nStable, sigmaViol, velocity }).length === 0) {
       try {
         await recordRecoveryCanaryEvidence({

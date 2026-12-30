@@ -121,7 +121,7 @@ function pulsePayload(text: string): Record<string, unknown> {
   }
 }
 
-async function recordFailedCanary() {
+async function recordTerminalCanary(status: 'failed' | 'invalidated') {
   const state = await readTrajectory();
   const fingerprint = recoverySnapshotFingerprint({
     sessionId: operatorSessionId,
@@ -135,11 +135,12 @@ async function recordFailedCanary() {
       session_id, actor_id, canary_status, state_fingerprint, state_version,
       probe_tool, receipt_id, c_value, r_value, s_value, m_value,
       n_stable, sigma_viol, trajectory_updated_at, reason, recovery_state, issued_at, expires_at
-    ) VALUES (?, 'operator', 'failed', ?, ?, 'get_constitutional_state', ?, ?, ?, ?, ?, ?, ?, ?, 'recorded canary failure', 'RESTORING', ?, ?)`,
+    ) VALUES (?, 'operator', ?, ?, ?, 'get_constitutional_state', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESTORING', ?, ?)`,
     args: [
-      operatorSessionId, fingerprint, CANONICAL_GOVERNANCE_STATE_VERSION,
-      `failed-canary-${Date.now()}`,
+      operatorSessionId, status, fingerprint, CANONICAL_GOVERNANCE_STATE_VERSION,
+      `${status}-canary-${Date.now()}`,
       state.C, state.R, state.S, state.M, state.nStable, state.sigmaViol, state.updatedAt,
+      `recorded canary ${status}`,
       new Date().toISOString(), new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     ],
   });
@@ -247,12 +248,19 @@ describe('MCP ALERT-band recovery pulse', () => {
       const payload = pulsePayload(result.text);
       expect(payload.status).toBe('BLOCKED');
       expect(payload.blocked_reason).toBe(blockedReason);
+    } else if (blockedReason === 'sigma_nonzero') {
+      expect(result.text).toContain('blocked_reason: sigma_nonzero');
+    } else {
+      const payload = pulsePayload(result.text);
+      expect(payload.step_applied).toBe(false);
+      expect(payload.blocked_reason).toBe(blockedReason);
+      expect(payload.grants_write_authority).toBe(false);
     }
   });
 
   it('keeps a recorded failed canary blocked until an explicit fresh canary passes', async () => {
     await issueCanary();
-    await recordFailedCanary();
+    await recordTerminalCanary('failed');
     const before = await readTrajectory();
     expect(before.M).toBeCloseTo(0.18, 9);
 
@@ -283,6 +291,33 @@ describe('MCP ALERT-band recovery pulse', () => {
     expect(risen.M).toBeGreaterThan(before.M);
     expect(risen.M).toBeLessThanOrEqual(CONSTITUTION.OPTIMAL_M_THRESHOLD + 1e-12);
     expect(afterCanary.text).toMatch(/grants_write_authority["\\:\s]*false/);
+  });
+
+  it('keeps a recorded invalidated canary blocked until an explicit fresh canary passes', async () => {
+    await issueCanary();
+    await recordTerminalCanary('invalidated');
+    const before = await readTrajectory();
+    const first = await pulse();
+    const payload = pulsePayload(first.text);
+    expect(payload.status).toBe('BLOCKED');
+    expect(payload.blocked_reason).toBe('canary_invalidated');
+    expect(payload.grants_write_authority).toBe(false);
+    expect((await readTrajectory()).M).toBeCloseTo(before.M, 9);
+    const diagnostic = await call('get_constitutional_state');
+    expect(diagnostic.text).toMatch(/"canary_passed":\s*false/);
+  });
+
+  it('does not lift a below-ALERT session with a failed canary to the 0.15 write floor', async () => {
+    await seedTrajectory({ last_m: 0.12, last_c: 0.12, last_r: 0.44, last_s: 0.44, n_stable: 0 });
+    await recordTerminalCanary('failed');
+    const before = await readTrajectory();
+    expect(before.M).toBeCloseTo(0.12, 9);
+    for (let i = 0; i < 4; i += 1) {
+      const result = await pulse();
+      expect(result.status).toBe(200);
+      const after = await readTrajectory();
+      expect(after.M).toBeLessThan(CONSTITUTION.TAU_RECOVERY);
+    }
   });
 
   it('resolves get_trajectory_status without session_id for operator-secret callers', async () => {

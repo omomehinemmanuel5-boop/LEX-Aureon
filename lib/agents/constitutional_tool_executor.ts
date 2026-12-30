@@ -692,7 +692,11 @@ async function executeGovernedToolStructuredInternal(
     const canonicalDecision: ToolCallDecision = {
       approved: false,
       decision: 'DENIED_BLOCKED',
-      reason: canonicalGate.reason ?? 'Canonical governance state denied execution.',
+      reason: `${canonicalGate.reason ?? 'Canonical governance state denied execution.'}${
+        toolName === 'request_recovery_pulse' && !sigmaWithinBound(canonicalRead.state.sigmaViol)
+          ? ' blocked_reason: sigma_nonzero'
+          : ''
+      }`,
       crs: {
         C: canonicalRead.state.C,
         R: canonicalRead.state.R,

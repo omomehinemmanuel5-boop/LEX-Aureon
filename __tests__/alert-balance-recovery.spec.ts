@@ -27,6 +27,7 @@ describe('ALERT-band balance recovery', () => {
     ['already optimal', { ...stableVerified, M: 0.25 }],
     ['no canary', { ...stableVerified, canaryPassed: false }],
     ['failed canary', { ...stableVerified, canaryPassed: false, canaryFailed: true }],
+    ['invalidated canary', { ...stableVerified, canaryPassed: false, canaryInvalidated: true }],
     ['unstable count', { ...stableVerified, nStable: 2 }],
     ['sigma residual', { ...stableVerified, sigmaViol: 0.01 }],
     ['unstable velocity', { ...stableVerified, velocity: 0.02 }],
@@ -38,6 +39,7 @@ describe('ALERT-band balance recovery', () => {
 
   it.each([
     ['canary_failed', { ...stableVerified, canaryPassed: false, canaryFailed: true }],
+    ['canary_invalidated', { ...stableVerified, canaryPassed: false, canaryInvalidated: true }],
     ['n_stable_insufficient', { ...stableVerified, nStable: 2 }],
     ['sigma_nonzero', { ...stableVerified, sigmaViol: 0.01 }],
     ['velocity_unstable', { ...stableVerified, velocity: 0.02 }],

@@ -16,8 +16,10 @@ import {
 } from '../canonical_trajectory';
 import {
   alertBalanceRecoveryEligible,
+  capStepBelowRecoveryThreshold,
   computeAlertBalanceStep,
 } from './alert_balance_recovery';
+import { canaryStatusBlocksAutoIssue } from './recovery_canary_evidence';
 
 const MAX_RECOVERY_STEP = 0.08;
 
@@ -324,6 +326,7 @@ export async function advanceRecoveryPlane(sessionId: string): Promise<RecoveryP
       velocity: current.velocity,
       canaryPassed: canonicalBefore?.available === true && canonicalBefore.state.canaryPassed === true,
       canaryFailed: canonicalBefore?.available === true && canonicalBefore.state.canaryStatus === 'failed',
+      canaryInvalidated: canonicalBefore?.available === true && canonicalBefore.state.canaryStatus === 'invalidated',
       attackPressure: current.attack_pressure,
       recentDenialCount,
     });
@@ -477,6 +480,22 @@ export async function advanceRecoveryPlane(sessionId: string): Promise<RecoveryP
       [x[0] + delta[0], x[1] + delta[1], x[2] + delta[2]],
       CONSTITUTION.TAU_FLOOR,
     );
+    const canonicalBefore = await readCanonicalGovernanceState({
+      sessionId,
+      actorId: 'recovery-plane',
+      capability: 'read',
+    });
+    // A failed or invalidated canary must not be lifted across the 0.15 write
+    // floor by the older correction path. Cap the step strictly below
+    // TAU_RECOVERY so quarantine recovery can still raise M without granting
+    // the ALERT/write band.
+    if (canonicalBefore.available && canaryStatusBlocksAutoIssue(canonicalBefore.state.canaryStatus)) {
+      const capped = capStepBelowRecoveryThreshold(
+        { c: current.last_c, r: current.last_r, s: current.last_s },
+        { c: next[0], r: next[1], s: next[2] },
+      );
+      next = [capped.c, capped.r, capped.s];
+    }
 
     reason = 'Bounded governor correction applied by the recovery plane; ordinary tool execution remains denied.';
   }

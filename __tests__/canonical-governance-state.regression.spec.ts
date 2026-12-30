@@ -33,6 +33,7 @@ vi.mock('../lib/agents/recovery_state', () => ({
 vi.mock('../lib/agents/recovery_canary_evidence', () => ({
   readRecoveryCanaryEvidence: readCanary,
   recoverySnapshotFingerprint: vi.fn(() => 'f'.repeat(64)),
+  canaryStatusBlocksAutoIssue: (status: string | null | undefined) => status === 'failed' || status === 'invalidated',
 }));
 
 import {

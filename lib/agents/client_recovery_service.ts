@@ -6,6 +6,9 @@ import {
   type AlertBalanceBlockedReason,
 } from './alert_balance_recovery';
 import { advanceRecoveryPlane, readRecentDenialCount } from './recovery_runtime';
+import { canaryStatusBlocksAutoIssue } from './recovery_canary_evidence';
+import { RECOVERY_STABILITY_THRESHOLD } from './recovery_state';
+import { sigmaWithinBound } from './sigma_decay';
 
 export type ClientRecoveryPulseStatus = 'ADVANCED' | 'WAITING' | 'BLOCKED' | 'UNAVAILABLE';
 
@@ -22,6 +25,7 @@ export interface ClientRecoveryPulseResult {
   sigma_viol?: number;
   canary_passed?: boolean;
   blocked_reason?: AlertBalanceBlockedReason;
+  step_applied?: boolean;
   reason?: string;
   grants_write_authority: false;
 }
@@ -53,6 +57,34 @@ function blockedPulse(
   };
 }
 
+function withheldAlertStepReason(state: {
+  nStable: number;
+  sigmaViol: number;
+  velocity?: number;
+  canaryPassed?: boolean;
+  canaryStatus?: 'passed' | 'failed' | 'invalidated' | null;
+}): { blocked_reason: AlertBalanceBlockedReason; reason: string } | undefined {
+  if (state.canaryStatus === 'invalidated') {
+    return { blocked_reason: 'canary_invalidated', reason: 'The ALERT-band step was withheld because the latest canary was invalidated.' };
+  }
+  if (state.canaryStatus === 'failed') {
+    return { blocked_reason: 'canary_failed', reason: 'The ALERT-band step was withheld because the latest canary failed.' };
+  }
+  if (!Number.isFinite(state.nStable) || state.nStable < CONSTITUTION.N_MIN) {
+    return { blocked_reason: 'n_stable_insufficient', reason: 'The ALERT-band step was withheld because n_stable is below N_MIN; a stability observation was recorded instead.' };
+  }
+  if (!sigmaWithinBound(state.sigmaViol)) {
+    return { blocked_reason: 'sigma_nonzero', reason: 'The ALERT-band step was withheld because canonical sigma_viol is not exactly 0.' };
+  }
+  if (typeof state.velocity !== 'number' || !Number.isFinite(state.velocity) || state.velocity >= RECOVERY_STABILITY_THRESHOLD) {
+    return { blocked_reason: 'velocity_unstable', reason: 'The ALERT-band step was withheld because canonical velocity is not stable; a stability observation was recorded instead.' };
+  }
+  if (state.canaryPassed !== true) {
+    return { blocked_reason: 'not_eligible', reason: 'The ALERT-band step was withheld because exact-snapshot canary evidence is not current.' };
+  }
+  return undefined;
+}
+
 async function readAlertBalanceDecision(
   sessionId: string,
   state: {
@@ -76,6 +108,7 @@ async function readAlertBalanceDecision(
     velocity: typeof state.velocity === 'number' ? state.velocity : Number.NaN,
     canaryPassed: state.canaryPassed === true,
     canaryFailed: state.canaryStatus === 'failed',
+    canaryInvalidated: state.canaryStatus === 'invalidated',
     attackPressure: trajectory.attack_pressure,
     recentDenialCount,
   });
@@ -98,14 +131,18 @@ export async function requestClientRecoveryPulse(sessionId: string): Promise<Cli
     if (before.state.M < CONSTITUTION.TAU_FLOOR) {
       return blockedPulse(before.state, 'not_eligible', 'The quarantine floor is active; no recovery mutation is permitted.');
     }
-    // A failed canary is sticky. The ALERT-band step stays blocked until an
-    // explicit canary re-run passes on a later call. Ordinary recovery pulses
-    // below the ALERT band keep their existing observation semantics.
-    if (before.state.canaryStatus === 'failed' && before.state.M >= CONSTITUTION.TAU_RECOVERY) {
+    // A failed or invalidated canary is sticky. The ALERT-band step stays
+    // blocked until an explicit canary re-run passes on a later call.
+    // Below-ALERT correction may still run, but it is capped strictly below
+    // the 0.15 write floor while that terminal canary remains latest.
+    if (canaryStatusBlocksAutoIssue(before.state.canaryStatus) && before.state.M >= CONSTITUTION.TAU_RECOVERY) {
+      const invalidated = before.state.canaryStatus === 'invalidated';
       return blockedPulse(
         before.state,
-        'canary_failed',
-        'The latest recovery canary failed; request_recovery_pulse cannot replace that failure. Run an explicit canary against the current snapshot, then retry the pulse.',
+        invalidated ? 'canary_invalidated' : 'canary_failed',
+        invalidated
+          ? 'The latest recovery canary was invalidated; request_recovery_pulse cannot replace that outcome. Run an explicit canary against the current snapshot, then retry the pulse.'
+          : 'The latest recovery canary failed; request_recovery_pulse cannot replace that failure. Run an explicit canary against the current snapshot, then retry the pulse.',
       );
     }
     // A passing canary certifies this canonical trajectory snapshot. A client
@@ -124,6 +161,10 @@ export async function requestClientRecoveryPulse(sessionId: string): Promise<Cli
     const pulse = await advanceRecoveryPlane(sessionId);
     const after = await readCanonicalGovernanceState({ sessionId, actorId: 'recovery-service', capability: 'read' });
     const status = !after.available ? 'UNAVAILABLE' : pulse.advanced ? 'ADVANCED' : /wait|interval/i.test(pulse.reason) ? 'WAITING' : 'BLOCKED';
+    const stepApplied = /ALERT-band balance step/i.test(pulse.reason);
+    const withheld = !stepApplied && before.state.M >= CONSTITUTION.TAU_RECOVERY && before.state.M < CONSTITUTION.OPTIMAL_M_THRESHOLD
+      ? withheldAlertStepReason(before.state)
+      : undefined;
     return {
       status,
       pulse,
@@ -131,7 +172,9 @@ export async function requestClientRecoveryPulse(sessionId: string): Promise<Cli
       C: after.state.C, R: after.state.R, S: after.state.S, M: after.state.M,
       n_stable: after.state.nStable, velocity: after.state.velocity,
       sigma_viol: after.state.sigmaViol, canary_passed: after.state.canaryPassed === true,
+      step_applied: stepApplied,
       ...(status === 'BLOCKED' ? { blocked_reason: 'not_eligible' as const, reason: pulse.reason } : {}),
+      ...(withheld ? { blocked_reason: withheld.blocked_reason, reason: withheld.reason } : {}),
       grants_write_authority: false,
     };
   } catch {
