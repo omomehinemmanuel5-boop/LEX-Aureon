@@ -122,3 +122,28 @@ export function mcpToolResult(id: number | string | null | undefined, value: unk
     id,
   });
 }
+
+/**
+ * Preserve the ordinary MCP text result while exposing bounded structured
+ * execution metadata alongside it. Denial detection stays identical to
+ * mcpToolResult so an opted-in sidecar cannot hide a DENIED_* outcome.
+ */
+export function mcpToolResultWithMetadata(
+  id: number | string | null | undefined,
+  text: string,
+  metadata: Record<string, unknown>,
+) {
+  const structuredContent = { value: text, ...metadata };
+  const decision = typeof metadata.decision === 'string' ? metadata.decision : '';
+  const isGovernanceDenial = decision.startsWith('DENIED_')
+    || /decision:\s*DENIED_[A-Z_]+/.test(text);
+  return NextResponse.json({
+    jsonrpc: '2.0',
+    result: {
+      content: [{ type: 'text', text }],
+      structuredContent,
+      ...(isGovernanceDenial ? { isError: true } : {}),
+    },
+    id,
+  });
+}

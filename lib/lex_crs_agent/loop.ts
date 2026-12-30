@@ -20,6 +20,7 @@ import { getToolCapability } from '../agents/tool_capability_registry';
 import { patch_file } from './tools/patch_file';
 import { executeGovernedToolStructured } from '../agents/constitutional_tool_executor';
 import type { GovernanceDisposition } from '../agents/tool_governance_gateway';
+import { summarizeActionMeasurement, type ActionMeasurementSummary } from '../crs/action_runtime_measurement';
 import { bindGovernanceToolSession } from '../agents/governance_tool_session';
 import { runZTrajMigrations } from '../db';
 
@@ -38,6 +39,8 @@ export interface GovernanceRecord {
   receipt_id: string | null;
   /** Normalized authorization outcome; optional for backward-compatible checkpoints. */
   disposition?: GovernanceDisposition;
+  /** Compact descriptive measurement; raw source evidence remains in receipt storage. */
+  action_measurement?: ActionMeasurementSummary;
 }
 
 function governanceDisposition(record: GovernanceRecord | undefined): GovernanceDisposition | null {
@@ -205,6 +208,7 @@ export function buildLoopTools(
           records.push({
             tool: name, approved: execution.approved, decision: execution.decision,
             receipt_id: execution.receiptId, disposition: execution.disposition,
+            ...(execution.actionMeasurement ? { action_measurement: summarizeActionMeasurement(execution.actionMeasurement) } : {}),
           });
           return execution.result;
         },
@@ -229,6 +233,7 @@ export function buildLoopTools(
       records.push({
         tool: 'patch_file', approved: execution.approved, decision: execution.decision,
         receipt_id: execution.receiptId, disposition: execution.disposition,
+        ...(execution.actionMeasurement ? { action_measurement: summarizeActionMeasurement(execution.actionMeasurement) } : {}),
       });
       return execution.result;
     },

@@ -161,9 +161,18 @@ describe('governed tool execution integration boundary', () => {
         return { rows: [{ last_c: 1, last_r: 1, last_s: 1, velocity: 0, sigma_viol: 0, n_stable: 3, updated_at: DEFAULT_UPDATED_AT }] };
       }
       if (sql.includes('FROM tool_sessions')) return { rows: [{ sigma_viol: 0, tool_calls: 0 }] };
+      if (sql.includes('FROM action_receipt_events') && sql.includes('event_id')) {
+        const args = (query as { args?: unknown[] }).args ?? [];
+        return {
+          rows: receiptEvents.filter(row => row.owner_id === args[0]
+            && row.tenant_id === args[1]
+            && row.session_id === args[2]),
+        };
+      }
       return { rows: [], rowsAffected: 1 };
     });
     vi.stubEnv('LEX_APPROVAL_SIGNING_SECRET', 'integration-approval-secret');
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '');
   });
 
   it('writes a completed action lifecycle only after a fresh handler result is verified', async () => {
@@ -1104,6 +1113,58 @@ describe('governed tool execution integration boundary', () => {
     expect(result.approved).toBe(false);
     expect(deniedRead).not.toHaveBeenCalled();
     expect(receiptEvents).toHaveLength(0);
+  });
+
+  it('does not attach action measurement unless LEX_ACTION_MEASUREMENT_SHADOW=1', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '');
+    const sessionId = 'action-measurement-flag-off-session';
+    const result = await executeGovernedToolStructured(
+      'read_file',
+      { path: 'README.md' },
+      readFile,
+      sessionId,
+      undefined,
+      'internal-agent',
+      undefined,
+      'internal',
+      'owner-a',
+      'tenant-a',
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.actionMeasurement).toBeUndefined();
+    expect(result.result).toContain('call_crs: diagnostic only;');
+    expect(result.result).toContain('canonical_gates_execution: true');
+  });
+
+  it('records call_crs separately from canonical state when the shadow sidecar is opted in', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const sessionId = 'action-measurement-flag-on-session';
+    const result = await executeGovernedToolStructured(
+      'read_file',
+      { path: 'README.md' },
+      readFile,
+      sessionId,
+      undefined,
+      'internal-agent',
+      undefined,
+      'internal',
+      'owner-a',
+      'tenant-a',
+    );
+
+    expect(result.approved).toBe(true);
+    expect(result.actionMeasurement).toBeDefined();
+    expect(result.actionMeasurement?.call_crs).toMatchObject({
+      diagnostic_only: true,
+      gates_execution: false,
+    });
+    expect(result.actionMeasurement?.canonical).toMatchObject({
+      gates_execution: true,
+    });
+    expect(result.actionMeasurement?.measurement?.domain).toBe('action');
+    expect(result.actionMeasurement?.measurement?.pillars.every(pillar => pillar.status !== 'measured')).toBe(true);
+    expect(result.result).toContain('call_crs: diagnostic only;');
   });
 
 });

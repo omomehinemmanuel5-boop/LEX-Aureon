@@ -3,6 +3,7 @@ import {
   canonicalMcpSessionId,
   credentialPathFor,
   mcpToolResult,
+  mcpToolResultWithMetadata,
   oauthToolChallenge,
   unauthorized,
 } from '@/lib/mcp_http';
@@ -54,5 +55,23 @@ describe('MCP transport conformance contract', () => {
     const primitive = mcpToolResult('req-5', 'ok');
     const primitiveBody = await primitive.json();
     expect(primitiveBody.result.structuredContent).toEqual({ value: 'ok' });
+  });
+
+  it('keeps ordinary MCP text results unchanged unless sidecar metadata is attached', async () => {
+    const ordinary = mcpToolResult('req-6', 'decision: ALLOW\ncall_crs: diagnostic only;');
+    const ordinaryBody = await ordinary.json();
+    expect(ordinaryBody.result.structuredContent).toEqual({
+      value: 'decision: ALLOW\ncall_crs: diagnostic only;',
+    });
+    expect(ordinaryBody.result.isError).toBeUndefined();
+
+    const denied = mcpToolResultWithMetadata(
+      'req-7',
+      'decision:    DENIED_BLOCKED\ncall_crs: diagnostic only;',
+      { decision: 'DENIED_BLOCKED', approved: false },
+    );
+    const deniedBody = await denied.json();
+    expect(deniedBody.result.isError).toBe(true);
+    expect(deniedBody.result.content[0].text).toContain('DENIED_BLOCKED');
   });
 });

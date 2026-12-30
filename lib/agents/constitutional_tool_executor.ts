@@ -11,6 +11,12 @@ import {
 } from './action_provenance_crs';
 import { currentActionProvenance, deriveParentActionReceiptIds, recordExecutorActionProvenance } from './action_provenance_context';
 import { appendActionReceiptEvent } from './action_receipt_store';
+import {
+  isActionMeasurementShadowEnabled,
+  measureActionSession,
+  type ActionRuntimeMeasurementResult,
+  type CanonicalCrsSnapshot,
+} from '../crs/action_runtime_measurement';
 import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type DelegationRecord, type EffectEnvelope, type FieldProvenance, type PrincipalMandate } from './principal_mandate';
 /**
  * Constitutional tool executor.
@@ -457,6 +463,8 @@ export interface GovernedToolExecution {
   /** True only when the interceptor admitted this exact call before policy evaluation. */
   interceptorApproved?: boolean;
   verification?: PostActionVerification;
+  /** Descriptive receipt-backed action measurement; never an authorization input. */
+  actionMeasurement?: ActionRuntimeMeasurementResult;
   disposition: GovernanceDisposition;
 }
 
@@ -1993,6 +2001,40 @@ async function executeGovernedToolStructuredInternal(
   const reportedValue = postActionWarning
     ? `${cachedResultText ?? ''}\\n\\nPOST_ACTION_GOVERNANCE: ${postActionWarning.trim()}`
     : cachedResultText;
+  // Measurement is a read-only sidecar over the durable receipt stream. It is
+  // intentionally non-authoritative: failures cannot change the action result,
+  // recovery decision, approval state, or canonical CRS state.
+  let actionMeasurement: ActionRuntimeMeasurementResult | undefined;
+  if (isActionMeasurementShadowEnabled() && handlerInvoked && actionReceiptStarted && tenantId) {
+    let measurementTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      actionMeasurement = await Promise.race([
+        measureActionSession(
+          { ownerId, tenantId, sessionId },
+          {
+            callCrs: {
+              C: cached.decision.crs.C,
+              R: cached.decision.crs.R,
+              S: cached.decision.crs.S,
+              M: cached.decision.crs.M,
+              health_band: displayHealthBand(cached.decision),
+              diagnostic_only: true,
+              gates_execution: false,
+            },
+            canonical: snapshotCanonicalCrs(canonicalRead.state),
+            ...(postActionState ? { postActionCanonical: snapshotCanonicalCrs(postActionState) } : {}),
+          },
+        ),
+        new Promise<undefined>(resolve => {
+          measurementTimer = setTimeout(() => resolve(undefined), 750);
+        }),
+      ]);
+    } catch {
+      actionMeasurement = undefined;
+    } finally {
+      if (measurementTimer) clearTimeout(measurementTimer);
+    }
+  }
   return {
     result: report(toolName, cached.decision, reportedValue, cached.cacheHit, policy, verification, canonicalRead.state, postActionState),
     approved: cached.decision.approved,
@@ -2001,6 +2043,25 @@ async function executeGovernedToolStructuredInternal(
     risk: policy.risk,
     policy,
     verification,
+    ...(actionMeasurement ? { actionMeasurement } : {}),
+  };
+}
+
+function snapshotCanonicalCrs(state: CanonicalGovernanceState): CanonicalCrsSnapshot {
+  return {
+    C: state.C,
+    R: state.R,
+    S: state.S,
+    M: state.M,
+    health_band: state.healthBand,
+    recovery_state: state.recoveryState,
+    ...(typeof state.smoothedC === 'number' && typeof state.smoothedR === 'number' && typeof state.smoothedS === 'number'
+      ? { smoothed: { C: state.smoothedC, R: state.smoothedR, S: state.smoothedS } }
+      : {}),
+    ...(typeof state.observationC === 'number' && typeof state.observationR === 'number' && typeof state.observationS === 'number'
+      ? { observation: { C: state.observationC, R: state.observationR, S: state.observationS } }
+      : {}),
+    gates_execution: true,
   };
 }
 
@@ -2051,6 +2112,7 @@ export async function executeGovernedTool(
   ownerId = 'operator',
   tenantId: string | null = null,
   planAuthorization?: PlanExecutionContext | PlanActivationContext,
+  onStructuredResult?: (execution: GovernedToolExecution) => void,
 ): Promise<string> {
   const execution = await executeGovernedToolStructured(
     toolName,
@@ -2065,5 +2127,6 @@ export async function executeGovernedTool(
     tenantId,
     planAuthorization,
   );
+  onStructuredResult?.(execution);
   return execution.result;
 }
