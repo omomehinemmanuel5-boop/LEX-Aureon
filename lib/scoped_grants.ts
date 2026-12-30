@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getClient } from './db';
+import { classifyReversibility } from './reversibility';
 
 export const SCOPED_GRANT_TOOLS = ['create_branch', 'write_file', 'patch_file', 'open_pr'] as const;
 export type ScopedGrantTool = typeof SCOPED_GRANT_TOOLS[number];
@@ -119,9 +120,8 @@ export function scopedGrantMatchesAction(grant: ScopedGrantRecord, action: Scope
   if (grant.revoked_at !== null || grant.uses >= grant.max_uses || now >= grant.expires_at) return false;
   const branch = branchFor(action.toolName, action.args);
   if (!branch || isMainBranch(branch) || !grant.branch_prefixes.some(prefix => branch.startsWith(prefix))) return false;
-  if (action.toolName === 'open_pr') {
-    if (action.args.base !== 'main') return false;
-  }
+  if (!classifyReversibility(action.toolName, action.args).envelopeEligible) return false;
+  if (action.toolName === 'open_pr' && action.args.draft !== true) return false;
   if (action.toolName === 'write_file' || action.toolName === 'patch_file') {
     const path = typeof action.args.path === 'string' ? action.args.path.trim() : '';
     if (!path || !isSafeRelativePath(path) || !grant.path_prefixes.some(prefix => path.startsWith(prefix))) return false;
@@ -194,6 +194,19 @@ function recordFromRow(row: Record<string, unknown>): ScopedGrantRecord {
     revoked_at: row.revoked_at === null || row.revoked_at === undefined ? null : Number(row.revoked_at),
     created_at: Number(row.created_at),
   };
+}
+
+export async function getScopedGrantById(grantId: string, ownerId: string): Promise<ScopedGrantRecord | null> {
+  try {
+    await ensureScopedGrantSchema();
+    const result = await getClient().execute({
+      sql: 'SELECT * FROM scoped_grants WHERE grant_id = ? AND owner_id = ? LIMIT 1',
+      args: [grantId, ownerId],
+    });
+    return result.rows.length ? recordFromRow(result.rows[0] as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function findMatchingScopedGrant(action: ScopedGrantAction): Promise<ScopedGrantRecord | null> {

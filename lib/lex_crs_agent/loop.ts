@@ -23,6 +23,7 @@ import type { GovernanceDisposition } from '../agents/tool_governance_gateway';
 import { summarizeActionMeasurement, type ActionMeasurementSummary } from '../crs/action_runtime_measurement';
 import { bindGovernanceToolSession } from '../agents/governance_tool_session';
 import { runZTrajMigrations } from '../db';
+import { createApprovalRequest, getApprovalRequestStatus } from '../approval_requests';
 
 export interface AgentStep {
   type: 'thought' | 'tool_call' | 'tool_result' | 'answer';
@@ -284,6 +285,7 @@ interface AgentLoopCheckpointState {
   pendingToolCalls: ToolCall[];
   pendingToolIndex: number;
   outputRecoveryUsed?: boolean;
+  pendingApproval?: { toolName: string; argsHash: string; requestId: string };
 }
 
 async function runAgentLoopBody(
@@ -334,6 +336,7 @@ async function runAgentLoopBody(
     pendingToolCalls: saved.pendingToolCalls!,
     pendingToolIndex: Number(saved.pendingToolIndex ?? 0),
     outputRecoveryUsed: saved.outputRecoveryUsed === true,
+    pendingApproval: saved.pendingApproval,
   } : {
     version: 1, task, executionProfile: profile,
     messages: initialMessages, steps: [], governance: [], model: model ?? 'groq-70b',
@@ -655,6 +658,22 @@ async function runAgentLoopBody(
                 }
               }
 
+              if (state.pendingApproval
+                && state.pendingApproval.toolName === toolName
+                && state.pendingApproval.argsHash === argsHash
+                && context.tenantId) {
+                const approvalState = await getApprovalRequestStatus({
+                  requestId: state.pendingApproval.requestId,
+                  ownerId: context.ownerId,
+                  tenantId: context.tenantId,
+                  sessionId: context.sessionId,
+                  toolName,
+                  args,
+                }).catch(() => ({ status: 'invalid' as const }));
+                if (approvalState.status === 'approved') {
+                  args = { ...args, approval_request_id: state.pendingApproval.requestId };
+                }
+              }
               result = await withActionProvenance(state.provenance, () => toolFn(args));
               const resultHash = hashGovernedAction('tool-result', { result });
               const boundedActionResult = clipForContext(result, TOOL_RESULT_BUDGET);
@@ -686,8 +705,18 @@ async function runAgentLoopBody(
                   getToolCapability(toolName)?.outputTrust ?? 'untrusted_external',
                 );
                 if (disposition === 'NEEDS_HUMAN') {
+                  if (context.tenantId) {
+                    const pending = await createApprovalRequest({
+                      ownerId: context.ownerId,
+                      tenantId: context.tenantId,
+                      sessionId: context.sessionId,
+                      toolName,
+                      args,
+                    }).catch(() => null);
+                    if (pending) state.pendingApproval = { toolName, argsHash, requestId: pending.requestId };
+                  }
                   return stop(
-                    `Action ${toolName} requires owner approval and was not dispatched. Complete the existing approval flow, then resume this run using its run_id. This checkpoint does not grant authority.`,
+                    `Action ${toolName} requires owner approval and was not dispatched. The run is paused with resumable state${state.pendingApproval ? ` and approval request ${state.pendingApproval.requestId}` : ''}. Complete the existing approval flow, then resume this run using its run_id. This checkpoint does not grant authority.`,
                     'approval_pending',
                   );
                 }
@@ -713,6 +742,21 @@ async function runAgentLoopBody(
             } else {
               state.provenance = deriveModelPlanProvenance(state.provenance, planId);
             }
+            if (state.pendingApproval
+              && state.pendingApproval.toolName === toolName
+              && context.tenantId) {
+              const approvalState = await getApprovalRequestStatus({
+                requestId: state.pendingApproval.requestId,
+                ownerId: context.ownerId,
+                tenantId: context.tenantId,
+                sessionId: context.sessionId,
+                toolName,
+                args,
+              }).catch(() => ({ status: 'invalid' as const }));
+              if (approvalState.status === 'approved') {
+                args = { ...args, approval_request_id: state.pendingApproval.requestId };
+              }
+            }
             result = await withActionProvenance(state.provenance, () => toolFn(args));
             const currentGovernance = governance.length > governanceCountBefore
               ? governance[governance.length - 1]
@@ -725,8 +769,18 @@ async function runAgentLoopBody(
               );
             }
             if (disposition === 'NEEDS_HUMAN') {
+              if (context.tenantId) {
+                const pending = await createApprovalRequest({
+                  ownerId: context.ownerId,
+                  tenantId: context.tenantId,
+                  sessionId: context.sessionId,
+                  toolName,
+                  args,
+                }).catch(() => null);
+                if (pending) state.pendingApproval = { toolName, argsHash: hashGovernedAction(toolName, args), requestId: pending.requestId };
+              }
               return stop(
-                `Action ${toolName} requires owner approval and was not dispatched. Complete the existing approval flow before retrying; this response does not grant authority.`,
+                `Action ${toolName} requires owner approval and was not dispatched. The run is paused with resumable state. Complete the existing approval flow before retrying; this response does not grant authority.`,
                 'approval_pending',
               );
             }

@@ -244,6 +244,47 @@ export interface ApprovalRequestRecord {
   decided_by: string | null;
 }
 
+export async function listPendingApprovalRequestsForSession(input: {
+  ownerId: string; tenantId: string; sessionId: string; nowMs?: number;
+}): Promise<ApprovalRequestRecord[]> {
+  await ensureApprovalRequestSchema();
+  const now = input.nowMs ?? Date.now();
+  const result = await getClient().execute({
+    sql: `SELECT request_id, owner_id, session_id, tool_name, args_json, status,
+                 created_at, expires_at, decided_at, decided_by
+          FROM approval_requests
+          WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND status = 'pending' AND expires_at > ?
+          ORDER BY created_at ASC LIMIT 50`,
+    args: [input.ownerId, input.tenantId, input.sessionId, now],
+  });
+  return result.rows.map(row => ({
+    request_id: String(row.request_id),
+    owner_id: String(row.owner_id),
+    session_id: String(row.session_id),
+    tool_name: String(row.tool_name),
+    args_json: String(row.args_json),
+    status: 'pending',
+    created_at: Number(row.created_at),
+    expires_at: Number(row.expires_at),
+    decided_at: row.decided_at == null ? null : Number(row.decided_at),
+    decided_by: row.decided_by == null ? null : String(row.decided_by),
+  }));
+}
+
+export async function decideApprovalRequestsBatch(input: {
+  requestIds: string[]; tenantId: string; decision: 'approved' | 'denied'; decidedBy: string; nowMs?: number;
+}): Promise<Array<{ request_id: string; decided: boolean }>> {
+  const unique = [...new Set(input.requestIds.filter(id => typeof id === 'string' && id.trim()))].slice(0, 20);
+  const results: Array<{ request_id: string; decided: boolean }> = [];
+  for (const requestId of unique) {
+    const decided = await decideApprovalRequest({
+      requestId, tenantId: input.tenantId, decision: input.decision, decidedBy: input.decidedBy, nowMs: input.nowMs,
+    });
+    results.push({ request_id: requestId, decided });
+  }
+  return results;
+}
+
 /** Return a bounded, append-only view of approval history. */
 export async function listApprovalRequests(tenantId: string, nowMs = Date.now(), limit = 100): Promise<ApprovalRequestRecord[]> {
   await ensureApprovalRequestSchema();

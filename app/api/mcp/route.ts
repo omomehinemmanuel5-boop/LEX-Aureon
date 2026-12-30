@@ -35,9 +35,12 @@ import type { ToolManifest } from '@/lib/agents/tool_capability_discovery';
 import { negotiateMcpHandshakeVersion } from '@/lib/mcp_protocol';
 import { resolveAccessToken } from '@/lib/mcp_oauth';
 import { toolAnnotations } from '@/lib/mcp_tool_annotations';
-import { createApprovalRequest, consumeApprovalRequest, getApprovalRequestStatus } from '@/lib/approval_requests';
+import { createApprovalRequest, consumeApprovalRequest, getApprovalRequestStatus, listPendingApprovalRequestsForSession } from '@/lib/approval_requests';
+import { activateApprovalEnvelope, requestApprovalEnvelope } from '@/lib/approval_envelopes';
 import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostcondition, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
+import { findMatchingApprovalEnvelope } from '@/lib/approval_envelopes';
+import { classifyReversibility } from '@/lib/reversibility';
 import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDelegation, validatePrincipalDelegationInput } from '@/lib/agents/principal_delegation_store';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
@@ -1402,7 +1405,62 @@ async function handlePost(req: Request, requestStartedAt: number) {
       // Non-operator sessions are namespaced by authenticated API-key identity,
       // independent of plan/profile. A supplied label is never an authorization
       // credential; already-canonical own-prefix IDs are accepted without doubling.
-      if (dispatchToolName === 'request_approval') {
+      if (dispatchToolName === 'request_approval_envelope') {
+        toolFn = async requestArgs => {
+          try {
+            const created = await requestApprovalEnvelope({
+              owner_id: ownerId,
+              tenant_id: tenantId ?? '',
+              session_id: sessionId,
+              allowed_tools: Array.isArray(requestArgs.allowed_tools) ? requestArgs.allowed_tools as string[] : [],
+              branch_prefixes: Array.isArray(requestArgs.branch_prefixes) ? requestArgs.branch_prefixes as string[] : undefined,
+              path_prefixes: Array.isArray(requestArgs.path_prefixes) ? requestArgs.path_prefixes as string[] : [],
+              max_uses: Number(requestArgs.max_uses),
+              risk_ceiling: requestArgs.risk_ceiling === 'external' ? 'external' : 'write',
+              expires_at: typeof requestArgs.expires_at === 'number' || typeof requestArgs.expires_at === 'string'
+                ? requestArgs.expires_at : Number.NaN,
+            });
+            return JSON.stringify({
+              status: 'pending_human_approval',
+              envelope_id: created.envelope.envelope_id,
+              envelope_hash: created.envelope.envelope_hash,
+              request_id: created.requestId,
+              expires_at: new Date(created.expiresAt).toISOString(),
+              approval_url: new URL(`/approvals/link?id=${created.requestId}`, env.NEXT_PUBLIC_SITE_URL).toString(),
+              next_step: 'A human owner must approve this exact envelope. After approval, call activate_approval_envelope with envelope_id, envelope_hash, and approval_request_id. The envelope is inactive until that activation succeeds.',
+            });
+          } catch (error) {
+            return `Error: ${error instanceof Error ? error.message : 'Envelope request failed.'}`;
+          }
+        };
+      } else if (dispatchToolName === 'activate_approval_envelope') {
+        toolFn = async requestArgs => {
+          try {
+            const activated = await activateApprovalEnvelope({
+              envelopeId: String(requestArgs.envelope_id ?? ''),
+              envelopeHash: String(requestArgs.envelope_hash ?? ''),
+              ownerId, tenantId: tenantId ?? '', sessionId,
+              approvalRequestId: String(requestArgs.approval_request_id ?? args.approval_request_id ?? ''),
+            });
+            return JSON.stringify({
+              status: 'active',
+              envelope_id: activated.envelope_id,
+              grant_id: activated.grant_id,
+              expires_at: new Date(activated.expires_at).toISOString(),
+              max_uses: activated.max_uses,
+            });
+          } catch (error) {
+            return `Error: ${error instanceof Error ? error.message : 'Envelope activation failed.'}`;
+          }
+        };
+      } else if (dispatchToolName === 'list_pending_approvals') {
+        toolFn = async () => JSON.stringify({
+          pending: await listPendingApprovalRequestsForSession({
+            ownerId, tenantId: tenantId ?? '', sessionId,
+          }),
+          next_step: 'An owner may approve each request independently, including through the batch approval endpoint. Listing does not grant authority.',
+        });
+      } else if (dispatchToolName === 'request_approval') {
         toolFn = async requestArgs => {
           const requestedTool = requestArgs.tool_name;
           const proposedArgs = requestArgs.arguments;
@@ -1664,9 +1722,17 @@ async function handlePost(req: Request, requestStartedAt: number) {
         }
       }
 
+      const sessionPlan = await getPlanForSession({
+        ownerId, tenantId: tenantId ?? '', sessionId,
+      });
+      const PLAN_STEP_TOOLS = new Set(['write_file', 'open_pr', 'patch_file', 'create_branch']);
+      const manifestBoundPlanStep = sessionPlan?.status === 'ACTIVE' && PLAN_STEP_TOOLS.has(dispatchToolName);
+
       if (requestedCapability?.approvalRequired
         && args.approval_token === undefined
-        && args.approval_request_id === undefined) {
+        && args.approval_request_id === undefined
+        && !manifestBoundPlanStep
+        && dispatchToolName !== 'activate_approval_envelope') {
         // Do the non-human governance work first. A human approval is useful
         // only after Lex establishes that this session is healthy enough to
         // reach the execution gate; otherwise we create an approval that can
@@ -1714,7 +1780,12 @@ async function handlePost(req: Request, requestStartedAt: number) {
           });
         }
         // Match is read-only. The executor consumes the grant only after its own canonical recovery gate passes.
-        const scopedGrantCandidate = await findMatchingScopedGrant({
+        const envelopeCandidate = classifyReversibility(dispatchToolName, toolArgs).envelopeEligible
+          ? await findMatchingApprovalEnvelope({
+            ownerId, tenantId: tenantId ?? '', sessionId, toolName: dispatchToolName, args: toolArgs, nowMs: Date.now(),
+          })
+          : null;
+        const scopedGrantCandidate = envelopeCandidate ?? await findMatchingScopedGrant({
           ownerId, toolName: dispatchToolName, args: toolArgs, nowMs: Date.now(),
         });
         if (scopedGrantCandidate) {
@@ -1821,7 +1892,7 @@ async function handlePost(req: Request, requestStartedAt: number) {
           id,
         });
       }
-      const TRAJECTORY_META_TOOLS = new Set(['declare_trajectory_plan', 'get_trajectory_status', 'clear_trajectory_plan', 'request_approval', 'draft_plan', 'activate_plan', 'get_plan_status', 'reconcile_plan']);
+      const TRAJECTORY_META_TOOLS = new Set(['declare_trajectory_plan', 'get_trajectory_status', 'clear_trajectory_plan', 'request_approval', 'request_approval_envelope', 'activate_approval_envelope', 'list_pending_approvals', 'draft_plan', 'activate_plan', 'get_plan_status', 'reconcile_plan']);
       // Diagnostics must remain reachable when a plan is stale, locked, or
       // out of sequence. They still pass through executeGovernedTool below,
       // so authentication, capability, and constitutional checks are intact;
@@ -1843,9 +1914,6 @@ async function handlePost(req: Request, requestStartedAt: number) {
         await clearTrajectoryState(sessionId);
         trajectoryState = undefined;
       }
-      const sessionPlan = await getPlanForSession({
-        ownerId, tenantId: tenantId ?? '', sessionId,
-      });
       if (sessionPlan && ['declare_trajectory_plan', 'clear_trajectory_plan'].includes(dispatchToolName)) {
         return NextResponse.json({
           jsonrpc: '2.0',
@@ -1854,7 +1922,8 @@ async function handlePost(req: Request, requestStartedAt: number) {
         }, { status: 409 });
       }
       const planMetaBypass = new Set([
-        'draft_plan', 'request_approval', 'activate_plan', 'get_plan_status',
+        'draft_plan', 'request_approval', 'request_approval_envelope', 'activate_approval_envelope',
+        'list_pending_approvals', 'activate_plan', 'get_plan_status',
         'get_trajectory_status', 'reconcile_plan',
       ]);
       if (sessionPlan && !planMetaBypass.has(dispatchToolName) && sessionPlan.status !== 'ACTIVE') {
@@ -1902,7 +1971,7 @@ async function handlePost(req: Request, requestStartedAt: number) {
         // remaining action whose plan author explicitly marked every crossed
         // action independent. Durable manifest plans retain their immutable
         // manifest order and must never be reordered here.
-        if (sessionPlan && (dispatchToolName === 'write_file' || dispatchToolName === 'open_pr')) {
+        if (sessionPlan && PLAN_STEP_TOOLS.has(dispatchToolName)) {
           const availableMs = mcpExecutionDeadlineMs(true, Date.now() - requestStartedAt);
           if (!hasSafePlanExecutionWindow(availableMs)) {
             return mcpToolResult(id, {
@@ -1937,7 +2006,7 @@ async function handlePost(req: Request, requestStartedAt: number) {
         // The claim is persisted before the side effect. A concurrent request
         // therefore cannot execute this same declared step a second time.
         const claimedVersion = claimedState.version ?? 0;
-        if (sessionPlan && (dispatchToolName === 'write_file' || dispatchToolName === 'open_pr')) {
+        if (sessionPlan && PLAN_STEP_TOOLS.has(dispatchToolName)) {
           try {
             planBeforeState = await canonicalStateReader.refresh({
               sessionId, actorId, capability: 'write',
@@ -1974,17 +2043,33 @@ async function handlePost(req: Request, requestStartedAt: number) {
             const reservation = await reservePlanStep({
               plan: sessionPlan, trajectoryState: claimedState,
               ownerId, tenantId: tenantId ?? '', sessionId,
-              toolName: dispatchToolName, args: toolArgs, beforeMeasurement,
+              toolName: dispatchToolName as 'write_file' | 'open_pr' | 'patch_file' | 'create_branch',
+              args: toolArgs, beforeMeasurement,
             });
             toolArgs = reservation.executionArgs;
             planAuthorization = reservation.context;
             toolFn = async (handlerArgs, signal) => {
-              const evidence = dispatchToolName === 'write_file'
-                ? await write_file_with_evidence(handlerArgs as Parameters<typeof write_file_with_evidence>[0], signal)
-                : await open_pr_with_evidence(handlerArgs as Parameters<typeof open_pr_with_evidence>[0], signal);
-              planEvidence = evidence;
-              if (evidence.status === 'unknown') throw new UnknownExternalSideEffectError(evidence.message);
-              return evidence.displayText;
+              if (dispatchToolName === 'write_file') {
+                const evidence = await write_file_with_evidence(handlerArgs as Parameters<typeof write_file_with_evidence>[0], signal);
+                planEvidence = evidence;
+                if (evidence.status === 'unknown') throw new UnknownExternalSideEffectError(evidence.message);
+                return evidence.displayText;
+              }
+              if (dispatchToolName === 'open_pr') {
+                const evidence = await open_pr_with_evidence(handlerArgs as Parameters<typeof open_pr_with_evidence>[0], signal);
+                planEvidence = evidence;
+                if (evidence.status === 'unknown') throw new UnknownExternalSideEffectError(evidence.message);
+                return evidence.displayText;
+              }
+              const handler = dispatchToolName === 'patch_file'
+                ? (a: Record<string, unknown>, s?: AbortSignal) => patch_file(a as unknown as Parameters<typeof patch_file>[0], s)
+                : (a: Record<string, unknown>, s?: AbortSignal) => TOOL_REGISTRY.create_branch(a, s);
+              const displayText = await handler(handlerArgs, signal);
+              planEvidence = {
+                status: displayText.startsWith('Error:') ? 'rejected' : 'committed',
+                displayText,
+              } as typeof planEvidence;
+              return displayText;
             };
           } catch (error) {
             const planStatus = await getPlanStatus({

@@ -21,6 +21,20 @@ export interface PlanPr {
   title_sha256: string;
   body_sha256: string;
 }
+export interface PlanPatch {
+  index: number;
+  path: string;
+  expected_before_sha: string;
+  old_sha256: string;
+  new_sha256: string;
+  result_sha256: string;
+  message_sha256: string;
+}
+export interface PlanCreateBranch {
+  from_branch: string;
+  from_sha: string;
+}
+export type PlanStepTool = 'create_branch' | 'write_file' | 'patch_file' | 'open_pr';
 export interface PlanManifest {
   schema_version: 1;
   plan_id: string;
@@ -38,6 +52,8 @@ export interface PlanManifest {
   max_writes: 20;
   max_files: 10;
   writes: PlanWrite[];
+  patches?: PlanPatch[];
+  create_branch?: PlanCreateBranch;
   pr?: PlanPr;
 }
 export interface PlanRecord {
@@ -50,7 +66,7 @@ export interface PlanRecord {
 export interface PlanExecutionContext {
   readonly kind: 'plan_step'; readonly planId: string; readonly manifestHash: string;
   readonly ownerId: string; readonly tenantId: string; readonly sessionId: string;
-  readonly stepIndex: number; readonly toolName: 'write_file' | 'open_pr';
+  readonly stepIndex: number; readonly toolName: PlanStepTool;
   readonly argsHash: string; readonly reservationId: string; readonly resultSha256: string | null;
   readonly expectedBeforeSha: string | null;
 }
@@ -97,6 +113,23 @@ function branch(value: string, field: string): void {
     || value.includes('..') || value.endsWith('/') || value.includes('//')) {
     throw new Error(field + ' must be a non-main fix/* or govern/* branch.');
   }
+}
+export function planStepCount(manifest: PlanManifest): number {
+  return (manifest.create_branch ? 1 : 0) + manifest.writes.length + (manifest.patches?.length ?? 0) + (manifest.pr ? 1 : 0);
+}
+export function planStepToolAt(manifest: PlanManifest, index: number): PlanStepTool | null {
+  let cursor = 0;
+  if (manifest.create_branch) {
+    if (index === cursor) return 'create_branch';
+    cursor += 1;
+  }
+  if (index < cursor + manifest.writes.length) return 'write_file';
+  cursor += manifest.writes.length;
+  const patches = manifest.patches ?? [];
+  if (index < cursor + patches.length) return 'patch_file';
+  cursor += patches.length;
+  if (manifest.pr && index === cursor) return 'open_pr';
+  return null;
 }
 function path(value: string): void {
   if (typeof value !== 'string' || !value || value !== value.normalize('NFC')
@@ -237,24 +270,47 @@ export async function verifyGitHubPlanPreconditions(input: { branch: string; bas
 }
 
 export function validatePlanDraftInput(input: {
-  branch: string; base: string; writes: PlanWrite[]; pr?: PlanPr;
+  branch: string; base: string; writes: PlanWrite[]; patches?: PlanPatch[]; create_branch?: PlanCreateBranch; pr?: PlanPr;
 }): void {
   branch(input.branch, 'branch');
   if (input.base !== 'main') branch(input.base, 'base');
   if (input.branch === input.base) throw new Error('Plan branch and base branch must differ.');
-  if (!Array.isArray(input.writes) || input.writes.length < 1 || input.writes.length > MAX_WRITES) throw new Error('Plan requires 1–20 writes.');
-  if (input.writes.some(item => !item || typeof item !== 'object' || !Number.isInteger(item.index)
+  const writes = Array.isArray(input.writes) ? input.writes : [];
+  const patches = Array.isArray(input.patches) ? input.patches : [];
+  if (writes.length + patches.length < 1 && !input.create_branch) throw new Error('Plan requires 1–20 writes.');
+  if (writes.length + patches.length > MAX_WRITES) throw new Error('Plan requires 1–20 writes.');
+  if (writes.some(item => !item || typeof item !== 'object' || !Number.isInteger(item.index)
     || typeof item.path !== 'string' || !['create', 'replace'].includes(item.op))) {
     throw new Error('Every plan write must be a valid create/replace record with an integer index and path.');
   }
-  if (new Set(input.writes.map(item => item.path.toLocaleLowerCase('en-US'))).size > MAX_FILES) throw new Error('Plan may touch at most 10 unique files.');
+  if (patches.some(item => !item || typeof item !== 'object' || !Number.isInteger(item.index)
+    || typeof item.path !== 'string' || !isSha1(item.expected_before_sha)
+    || !isSha256(item.old_sha256) || !isSha256(item.new_sha256)
+    || !isSha256(item.result_sha256) || !isSha256(item.message_sha256))) {
+    throw new Error('Every plan patch must bind path, prior blob SHA, old/new/result hashes, and commit-message hash.');
+  }
+  if (input.create_branch) {
+    if (typeof input.create_branch.from_branch !== 'string' || !input.create_branch.from_branch.trim()) {
+      throw new Error('create_branch plans must bind from_branch.');
+    }
+    if (!isSha1(input.create_branch.from_sha)) throw new Error('create_branch plans must bind the source branch head SHA.');
+  }
+  const uniquePaths = new Set([
+    ...writes.map(item => item.path.toLocaleLowerCase('en-US')),
+    ...patches.map(item => item.path.toLocaleLowerCase('en-US')),
+  ]);
+  if (uniquePaths.size > MAX_FILES) throw new Error('Plan may touch at most 10 unique files.');
   if (input.pr) {
     if (input.pr.draft !== true || input.pr.base === 'main' || input.pr.base === input.branch) throw new Error('Optional PR must be draft and must not target main or the plan branch.');
     branch(input.pr.base, 'PR base');
     if (!isSha256(input.pr.title_sha256) || !isSha256(input.pr.body_sha256)) throw new Error('PR title/body SHA-256 values are required.');
   }
+  patches.forEach((patchStep, index) => {
+    if (patchStep.index !== index) throw new Error('Patch indices must be contiguous and zero-based.');
+    path(patchStep.path);
+  });
   const priorPaths = new Map<string, string>();
-  input.writes.forEach((write, index) => {
+  writes.forEach((write, index) => {
     if (write.index !== index) throw new Error('Write indices must be contiguous and zero-based.');
     path(write.path);
     const folded = write.path.toLocaleLowerCase('en-US');
@@ -274,7 +330,7 @@ export function validatePlanDraftInput(input: {
 export async function createPlanDraft(input: {
   ownerId: string; tenantId: string; sessionId: string; branch: string; base: string;
   branchHeadSha: string; baseHeadSha: string; prBaseHeadSha?: string;
-  writes: PlanWrite[]; pr?: PlanPr;
+  writes: PlanWrite[]; patches?: PlanPatch[]; create_branch?: PlanCreateBranch; pr?: PlanPr;
 }): Promise<PlanRecord> {
   if (!input.ownerId || !input.tenantId || !input.sessionId) throw new Error('Authenticated owner, tenant, and session are required.');
   if (!isSha1(input.branchHeadSha) || !isSha1(input.baseHeadSha)
@@ -282,12 +338,23 @@ export async function createPlanDraft(input: {
   validatePlanDraftInput(input);
   const now = Date.now();
   const planId = 'plan_' + crypto.randomUUID();
-  const normalizedWrites: PlanWrite[] = input.writes.map(write => ({
+  const normalizedWrites: PlanWrite[] = (input.writes ?? []).map(write => ({
     index: write.index, path: write.path, op: write.op,
     expected_before_sha: write.expected_before_sha,
     result_sha256: write.result_sha256.toLowerCase(),
     message_sha256: write.message_sha256.toLowerCase(),
   }));
+  const normalizedPatches: PlanPatch[] | undefined = input.patches?.map(patchStep => ({
+    index: patchStep.index, path: patchStep.path,
+    expected_before_sha: patchStep.expected_before_sha.toLowerCase(),
+    old_sha256: patchStep.old_sha256.toLowerCase(),
+    new_sha256: patchStep.new_sha256.toLowerCase(),
+    result_sha256: patchStep.result_sha256.toLowerCase(),
+    message_sha256: patchStep.message_sha256.toLowerCase(),
+  }));
+  const normalizedCreateBranch: PlanCreateBranch | undefined = input.create_branch ? {
+    from_branch: input.create_branch.from_branch, from_sha: input.create_branch.from_sha.toLowerCase(),
+  } : undefined;
   const normalizedPr: PlanPr | undefined = input.pr ? {
     draft: true, base: input.pr.base,
     title_sha256: input.pr.title_sha256.toLowerCase(),
@@ -301,7 +368,10 @@ export async function createPlanDraft(input: {
     ...(input.prBaseHeadSha ? { pr_base_head_sha: input.prBaseHeadSha.toLowerCase() } : {}),
     created_at: now,
     execution_ttl_ms: EXECUTION_TTL_MS, max_writes: MAX_WRITES, max_files: MAX_FILES,
-    writes: normalizedWrites, ...(normalizedPr ? { pr: normalizedPr } : {}),
+    writes: normalizedWrites,
+    ...(normalizedPatches?.length ? { patches: normalizedPatches } : {}),
+    ...(normalizedCreateBranch ? { create_branch: normalizedCreateBranch } : {}),
+    ...(normalizedPr ? { pr: normalizedPr } : {}),
   };
   const json = stable(manifest);
   const manifestHash = hash(json);
@@ -470,10 +540,22 @@ export async function activatePlan(input: {
     throw new Error('Plan is not at the exact approved activation checkpoint.');
   }
   const actions: TrajectoryAction[] = [
+    ...(plan.manifest.create_branch ? [{
+      actionId: 'plan:' + plan.planId + ':create-branch',
+      toolName: 'create_branch',
+      declaredIntent: 'Create the approved non-protected branch ' + plan.manifest.branch,
+      risk: 'write' as const,
+    }] : []),
     ...plan.manifest.writes.map(write => ({
       actionId: 'plan:' + plan.planId + ':write:' + write.index,
       toolName: 'write_file',
       declaredIntent: 'Write the approved content hash to ' + write.path + ' on ' + plan.manifest.branch,
+      risk: 'write' as const,
+    })),
+    ...(plan.manifest.patches ?? []).map(patchStep => ({
+      actionId: 'plan:' + plan.planId + ':patch:' + patchStep.index,
+      toolName: 'patch_file',
+      declaredIntent: 'Patch the approved content hash at ' + patchStep.path + ' on ' + plan.manifest.branch,
       risk: 'write' as const,
     })),
     ...(plan.manifest.pr ? [{
@@ -485,7 +567,7 @@ export async function activatePlan(input: {
   ];
   const trajectoryPlan = createTrajectoryPlan({
     goal: 'Execute the exact bounded manifest ' + plan.planId,
-    authorizedScope: ['write_file', 'open_pr'],
+    authorizedScope: ['create_branch', 'write_file', 'patch_file', 'open_pr'],
     riskCeiling: plan.manifest.pr ? 'external' : 'write',
     actions,
   });
@@ -568,6 +650,10 @@ async function resolveExpectedBeforeSha(plan: PlanRecord, stepIndex: number, wri
 
 async function expectedBranchHeadForStep(plan: PlanRecord, stepIndex: number): Promise<string> {
   if (stepIndex === 0) {
+    if (plan.manifest.create_branch) {
+      if (!isSha1(plan.manifest.create_branch.from_sha)) throw new Error('Manifest create_branch source head identity is invalid.');
+      return plan.manifest.create_branch.from_sha;
+    }
     if (!isSha1(plan.manifest.branch_head_sha)) throw new Error('Manifest branch head identity is invalid.');
     return plan.manifest.branch_head_sha;
   }
@@ -599,9 +685,22 @@ async function readGitHubBranchHead(branchName: string): Promise<string> {
 
 async function assertPlanBranchHead(plan: PlanRecord, stepIndex: number): Promise<string> {
   const expected = await expectedBranchHeadForStep(plan, stepIndex);
+  if (planStepToolAt(plan.manifest, stepIndex) === 'create_branch' && plan.manifest.create_branch) {
+    const sourceHead = await readGitHubBranchHead(plan.manifest.create_branch.from_branch);
+    if (sourceHead !== plan.manifest.create_branch.from_sha.toLowerCase()) {
+      throw new Error('Approved create_branch source head drifted; execution is suspended.');
+    }
+    try {
+      await readGitHubBranchHead(plan.manifest.branch);
+      throw new Error('Approved create_branch target already exists; execution is suspended.');
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('already exists')) throw error;
+    }
+    return expected;
+  }
   const actual = await readGitHubBranchHead(plan.manifest.branch);
   if (actual !== expected) throw new Error('Approved branch head drifted from the previous plan checkpoint; execution is suspended.');
-  if (stepIndex === plan.manifest.writes.length && plan.manifest.pr) {
+  if (planStepToolAt(plan.manifest, stepIndex) === 'open_pr' && plan.manifest.pr) {
     if (!isSha1(plan.manifest.pr_base_head_sha)) throw new Error('Approved PR base head identity is missing.');
     const currentBase = await readGitHubBranchHead(plan.manifest.pr.base);
     if (currentBase !== plan.manifest.pr_base_head_sha.toLowerCase()) {
@@ -702,7 +801,7 @@ export async function verifyPlanPostcondition(
 
 export async function reservePlanStep(input: {
   plan: PlanRecord; trajectoryState: TrajectoryState; ownerId: string; tenantId: string; sessionId: string;
-  toolName: 'write_file' | 'open_pr'; args: Record<string, unknown>;
+  toolName: PlanStepTool; args: Record<string, unknown>;
   beforeMeasurement?: { C: number; R: number; S: number; M: number };
 }): Promise<{ executionArgs: Record<string, unknown>; context: PlanExecutionContext; actionId: string }> {
   await ensureSchema();
@@ -715,22 +814,32 @@ export async function reservePlanStep(input: {
   if (plan.expiresAt === null || Date.now() >= plan.expiresAt) throw new Error('Plan has expired.');
   const index = state.currentStep;
   await assertPlanBranchHead(plan, index);
-  const write = plan.manifest.writes[index];
+  const stepTool = planStepToolAt(plan.manifest, index);
+  if (!stepTool) throw new Error('Plan cursor is outside the approved manifest action range.');
+  if (input.toolName !== stepTool) throw new Error('Plan step tool does not match the approved manifest order.');
   if (input.args.approval_token !== undefined || input.args.approval_request_id !== undefined) {
     throw new Error('Plan steps use the approved manifest; per-action approval metadata is not accepted.');
   }
   const executionArgs = { ...input.args };
   let expectedBeforeSha: string | null = null;
   let resultSha256: string | null = null;
-  if (write) {
-    if (input.toolName !== 'write_file' || input.args.path !== write.path || input.args.branch !== plan.manifest.branch
+  if (stepTool === 'create_branch') {
+    const created = plan.manifest.create_branch;
+    if (!created || input.args.branch !== plan.manifest.branch
+      || (typeof input.args.from_branch === 'string' ? input.args.from_branch : 'main') !== created.from_branch) {
+      throw new Error('create_branch does not match the exact approved branch and source.');
+    }
+    executionArgs.from_branch = created.from_branch;
+  } else if (stepTool === 'write_file') {
+    const writeIndex = index - (plan.manifest.create_branch ? 1 : 0);
+    const write = plan.manifest.writes[writeIndex];
+    if (!write || input.args.path !== write.path || input.args.branch !== plan.manifest.branch
       || (input.args.repo !== undefined && input.args.repo !== PLAN_REPOSITORY)
       || typeof input.args.content !== 'string' || hash(input.args.content) !== write.result_sha256
-      // Bind the manifest to the exact commit message GitHub receives, including the adapter prefix.
       || typeof input.args.message !== 'string' || hash('[Lex CRS Agent] ' + input.args.message) !== write.message_sha256) {
       throw new Error('Write does not match the exact approved path, branch, content hash, and message hash.');
     }
-    expectedBeforeSha = await resolveExpectedBeforeSha(plan, index, write);
+    expectedBeforeSha = await resolveExpectedBeforeSha(plan, writeIndex, write);
     resultSha256 = write.result_sha256;
     delete executionArgs.expected_sha;
     delete executionArgs.expected_absent;
@@ -738,10 +847,22 @@ export async function reservePlanStep(input: {
     if (write.op === 'replace') executionArgs.expected_sha = expectedBeforeSha;
     else delete executionArgs.expected_sha;
     executionArgs.expected_absent = write.op === 'create';
+  } else if (stepTool === 'patch_file') {
+    const patchIndex = index - (plan.manifest.create_branch ? 1 : 0) - plan.manifest.writes.length;
+    const patchStep = plan.manifest.patches?.[patchIndex];
+    if (!patchStep || input.args.path !== patchStep.path || input.args.branch !== plan.manifest.branch
+      || (input.args.repo !== undefined && input.args.repo !== PLAN_REPOSITORY)
+      || typeof input.args.old_str !== 'string' || hash(input.args.old_str) !== patchStep.old_sha256
+      || typeof input.args.new_str !== 'string' || hash(input.args.new_str) !== patchStep.new_sha256
+      || typeof input.args.message !== 'string' || hash('[Lex CRS Agent] ' + input.args.message) !== patchStep.message_sha256) {
+      throw new Error('Patch does not match the exact approved path, branch, old/new hashes, and message hash.');
+    }
+    expectedBeforeSha = patchStep.expected_before_sha;
+    resultSha256 = patchStep.result_sha256;
+    executionArgs.repo = PLAN_REPOSITORY;
   } else {
-    if (index !== plan.manifest.writes.length) throw new Error('Plan cursor is outside the approved manifest action range.');
     const pr = plan.manifest.pr;
-    if (!pr || input.toolName !== 'open_pr' || plan.manifest.repository !== PLAN_REPOSITORY
+    if (!pr || plan.manifest.repository !== PLAN_REPOSITORY
       || (input.args.repo !== undefined && input.args.repo !== PLAN_REPOSITORY)
       || input.args.head !== plan.manifest.branch || input.args.base !== pr.base || input.args.draft !== true
       || typeof input.args.title !== 'string' || typeof input.args.body !== 'string'
@@ -877,7 +998,7 @@ export async function finalizePlanStep(input: {
       return false;
     }
     const manifest = JSON.parse(String(found.rows[0].manifest_json)) as PlanManifest;
-    const total = manifest.writes.length + (manifest.pr ? 1 : 0);
+    const total = planStepCount(manifest);
     const failedActionId = input.trajectoryState.plan.actions[input.context.stepIndex]?.actionId;
     const nextState: TrajectoryState = {
       ...input.trajectoryState,
@@ -958,7 +1079,7 @@ export async function getPlanStatus(input: { planId: string; ownerId: string; te
 export async function suspendPlanForManifestMismatch(input: {
   plan: PlanRecord;
   stepIndex: number;
-  toolName: 'write_file' | 'open_pr';
+  toolName: PlanStepTool;
   args: Record<string, unknown>;
   expectedTrajectoryVersion: number;
   reason: string;
@@ -1352,7 +1473,7 @@ export async function reconcilePlan(input: {
     version: nextVersion,
     updatedAt: reconciledAt,
   };
-  const totalSteps = plan.manifest.writes.length + (plan.manifest.pr ? 1 : 0);
+  const totalSteps = planStepCount(plan.manifest);
   const nextStatus: PlanStatus = nextState.currentStep >= totalSteps ? 'COMPLETED' : 'ACTIVE';
   const evidence = {
     ...priorEvidence,

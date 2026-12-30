@@ -15,7 +15,7 @@ const { readCanonicalGovernanceState, canonicalExecutionAllowed, interceptToolCa
 vi.mock('../lib/agents/canonical_governance_state', () => ({ readCanonicalGovernanceState, canonicalExecutionAllowed }));
 vi.mock('../lib/agents/tool_interceptor', () => ({ interceptToolCall, interceptToolCallDeferred: interceptToolCall, commitDeferredInterceptorDecision: async (d: { approved: boolean }) => d }));
 vi.mock('../lib/approval_requests', () => ({ consumeApprovalRequest, approvalArgsHash, releaseConsumedApprovalRequest }));
-vi.mock('../lib/scoped_grants', () => ({ consumeScopedGrant }));
+vi.mock('../lib/scoped_grants', () => ({ consumeScopedGrant, findMatchingScopedGrant: async () => null }));
 vi.mock('../lib/agents/principal_delegation_store', () => ({ findPrincipalDelegation: vi.fn(async () => null) }));
 vi.mock('../lib/agents/governance_commit', () => ({ writeGovernanceReceipt }));
 
