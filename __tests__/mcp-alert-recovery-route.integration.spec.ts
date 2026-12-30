@@ -24,6 +24,8 @@ import { initSchema, getClient, runZTrajMigrations } from '../lib/db';
 import { defaultMcpSessionId } from '../lib/mcp_http';
 import { MAX_ALERT_BALANCE_STEP } from '../lib/canonical_trajectory';
 import { CONSTITUTION } from '../lib/constitution';
+import { CANONICAL_GOVERNANCE_STATE_VERSION } from '../lib/agents/canonical_governance_state';
+import { recoverySnapshotFingerprint } from '../lib/agents/recovery_canary_evidence';
 
 const operatorSessionId = defaultMcpSessionId('operator');
 
@@ -92,7 +94,7 @@ async function seedTrajectory(overrides: Record<string, number | string> = {}) {
 
 async function readTrajectory() {
   const result = await getClient().execute({
-    sql: 'SELECT last_c, last_r, last_s, last_m, n_stable, velocity, sigma_viol, attack_pressure FROM z_traj WHERE session_id = ?',
+    sql: 'SELECT last_c, last_r, last_s, last_m, n_stable, velocity, sigma_viol, attack_pressure, updated_at FROM z_traj WHERE session_id = ?',
     args: [operatorSessionId],
   });
   const row = result.rows[0] as Record<string, number>;
@@ -105,7 +107,42 @@ async function readTrajectory() {
     velocity: Number(row.velocity),
     sigmaViol: Number(row.sigma_viol),
     attackPressure: Number(row.attack_pressure),
+    updatedAt: String((row as Record<string, unknown>).updated_at),
   };
+}
+
+function pulsePayload(text: string): Record<string, unknown> {
+  const match = text.match(/\{[\s\S]*"grants_write_authority"[\s\S]*\}/);
+  if (!match) return {};
+  try {
+    return JSON.parse(match[0].replace(/\\"/g, '"')) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+async function recordFailedCanary() {
+  const state = await readTrajectory();
+  const fingerprint = recoverySnapshotFingerprint({
+    sessionId: operatorSessionId,
+    policyVersion: CANONICAL_GOVERNANCE_STATE_VERSION,
+    C: state.C, R: state.R, S: state.S,
+    nStable: state.nStable, sigmaViol: state.sigmaViol,
+    trajectoryUpdatedAt: state.updatedAt,
+  });
+  await getClient().execute({
+    sql: `INSERT INTO recovery_canary_evidence (
+      session_id, actor_id, canary_status, state_fingerprint, state_version,
+      probe_tool, receipt_id, c_value, r_value, s_value, m_value,
+      n_stable, sigma_viol, trajectory_updated_at, reason, recovery_state, issued_at, expires_at
+    ) VALUES (?, 'operator', 'failed', ?, ?, 'get_constitutional_state', ?, ?, ?, ?, ?, ?, ?, ?, 'recorded canary failure', 'RESTORING', ?, ?)`,
+    args: [
+      operatorSessionId, fingerprint, CANONICAL_GOVERNANCE_STATE_VERSION,
+      `failed-canary-${Date.now()}`,
+      state.C, state.R, state.S, state.M, state.nStable, state.sigmaViol, state.updatedAt,
+      new Date().toISOString(), new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    ],
+  });
 }
 
 async function backdateTrajectory() {
@@ -140,7 +177,7 @@ describe('MCP ALERT-band recovery pulse', () => {
   beforeEach(async () => {
     const client = getClient();
     await client.execute('DELETE FROM z_traj');
-    try { await client.execute('DELETE FROM recovery_canary_evidence'); } catch { /* table restored by the failed-canary case */ }
+    await client.execute('DELETE FROM recovery_canary_evidence');
     await client.execute('DELETE FROM tool_receipts');
     await seedTrajectory();
   });
@@ -179,25 +216,20 @@ describe('MCP ALERT-band recovery pulse', () => {
   }, 30_000);
 
   it.each([
-    ['attack pressure', { attack_pressure: 0.4 }, false],
-    ['a recent denial', {}, true],
-    ['a failed canary', {}, false],
-    ['unstable velocity', { velocity: 0.05 }, false],
-    ['low n_stable', { n_stable: 1 }, false],
-    ['nonzero sigma', { sigma_viol: 0.02 }, false],
-  ] as const)('refuses the ALERT balance step when %s is present', async (label, overrides, denial) => {
+    ['attack_pressure', { attack_pressure: 0.4 }, false, true],
+    ['recent_denial', {}, true, true],
+    ['velocity_unstable', { velocity: 0.05 }, false, false],
+    ['n_stable_insufficient', { n_stable: 1 }, false, false],
+    ['sigma_nonzero', { sigma_viol: 0.02 }, false, false],
+  ] as const)('refuses the ALERT balance step when %s is present', async (blockedReason, overrides, denial, expectBlocked) => {
     await seedTrajectory(overrides);
-    if (label === 'a failed canary') {
-      await getClient().execute('DROP TABLE recovery_canary_evidence');
-    } else {
-      await issueCanary();
-    }
+    if (expectBlocked) await issueCanary();
     if (denial) {
       await getClient().execute({
         sql: `INSERT INTO tool_receipts (
           receipt_id, session_id, actor_id, tool_name, args_hash, decision, reason, created_at
         ) VALUES (?, ?, 'operator', 'write_file', 'hash', 'DENIED_BLOCKED', 'blocked', ?)`,
-        args: [`denial-${label}`, operatorSessionId, new Date().toISOString()],
+        args: [`denial-${blockedReason}`, operatorSessionId, new Date().toISOString()],
       });
     }
     const before = await readTrajectory();
@@ -211,30 +243,46 @@ describe('MCP ALERT-band recovery pulse', () => {
     if (result.text.includes('grants_write_authority')) {
       expect(result.text).toMatch(/grants_write_authority["\\:\s]*false/);
     }
-    if (label === 'a failed canary') {
-      await getClient().execute(`CREATE TABLE IF NOT EXISTS recovery_canary_evidence (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        session_id TEXT NOT NULL,
-        actor_id TEXT NOT NULL,
-        canary_status TEXT NOT NULL,
-        state_fingerprint TEXT NOT NULL,
-        state_version TEXT NOT NULL,
-        probe_tool TEXT NOT NULL,
-        receipt_id TEXT NOT NULL UNIQUE,
-        c_value REAL NOT NULL,
-        r_value REAL NOT NULL,
-        s_value REAL NOT NULL,
-        m_value REAL NOT NULL,
-        n_stable INTEGER NOT NULL,
-        sigma_viol REAL NOT NULL,
-        trajectory_updated_at TEXT NOT NULL,
-        reason TEXT,
-        recovery_state TEXT,
-        issued_at TEXT,
-        expires_at TEXT,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      )`);
+    if (expectBlocked) {
+      const payload = pulsePayload(result.text);
+      expect(payload.status).toBe('BLOCKED');
+      expect(payload.blocked_reason).toBe(blockedReason);
     }
+  });
+
+  it('keeps a recorded failed canary blocked until an explicit fresh canary passes', async () => {
+    await issueCanary();
+    await recordFailedCanary();
+    const before = await readTrajectory();
+    expect(before.M).toBeCloseTo(0.18, 9);
+
+    const first = await pulse();
+    expect(first.status).toBe(200);
+    const firstPayload = pulsePayload(first.text);
+    expect(firstPayload.status).toBe('BLOCKED');
+    expect(firstPayload.blocked_reason).toBe('canary_failed');
+    expect(firstPayload.grants_write_authority).toBe(false);
+    expect((await readTrajectory()).M).toBeCloseTo(before.M, 9);
+
+    const second = await pulse();
+    const secondPayload = pulsePayload(second.text);
+    expect(secondPayload.status).toBe('BLOCKED');
+    expect(secondPayload.blocked_reason).toBe('canary_failed');
+    expect((await readTrajectory()).M).toBeCloseTo(before.M, 9);
+
+    const diagnostic = await call('get_constitutional_state');
+    expect(diagnostic.text).toMatch(/"canary_passed":\s*false/);
+
+    const canary = await call('run_recovery_canary', { session_id: operatorSessionId });
+    expect(canary.status).toBe(200);
+    expect(canary.text).toMatch(/"status":\s*"passed"|passed/);
+
+    const afterCanary = await pulse();
+    expect(afterCanary.status).toBe(200);
+    const risen = await readTrajectory();
+    expect(risen.M).toBeGreaterThan(before.M);
+    expect(risen.M).toBeLessThanOrEqual(CONSTITUTION.OPTIMAL_M_THRESHOLD + 1e-12);
+    expect(afterCanary.text).toMatch(/grants_write_authority["\\:\s]*false/);
   });
 
   it('resolves get_trajectory_status without session_id for operator-secret callers', async () => {

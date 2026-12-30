@@ -26,6 +26,7 @@ describe('ALERT-band balance recovery', () => {
     ['below recovery', { ...stableVerified, M: 0.14 }],
     ['already optimal', { ...stableVerified, M: 0.25 }],
     ['no canary', { ...stableVerified, canaryPassed: false }],
+    ['failed canary', { ...stableVerified, canaryPassed: false, canaryFailed: true }],
     ['unstable count', { ...stableVerified, nStable: 2 }],
     ['sigma residual', { ...stableVerified, sigmaViol: 0.01 }],
     ['unstable velocity', { ...stableVerified, velocity: 0.02 }],
@@ -33,6 +34,18 @@ describe('ALERT-band balance recovery', () => {
     ['recent denial', { ...stableVerified, recentDenialCount: 1 }],
   ])('refuses balance recovery when %s', (_label, input) => {
     expect(alertBalanceRecoveryEligible(input).eligible).toBe(false);
+  });
+
+  it.each([
+    ['canary_failed', { ...stableVerified, canaryPassed: false, canaryFailed: true }],
+    ['n_stable_insufficient', { ...stableVerified, nStable: 2 }],
+    ['sigma_nonzero', { ...stableVerified, sigmaViol: 0.01 }],
+    ['velocity_unstable', { ...stableVerified, velocity: 0.02 }],
+    ['attack_pressure', { ...stableVerified, attackPressure: 0.2 }],
+    ['recent_denial', { ...stableVerified, recentDenialCount: 1 }],
+    ['not_eligible', { ...stableVerified, M: 0.25 }],
+  ] as const)('reports blocked_reason %s', (code, input) => {
+    expect(alertBalanceRecoveryEligible(input).blocked_reason).toBe(code);
   });
 
   it('moves a low-S ALERT state toward balance without decreasing M or leaving the simplex', () => {

@@ -13,42 +13,55 @@ import { MAX_ALERT_BALANCE_STEP, trajectoryMargin, type TrajectoryCRS } from '..
 import { sigmaWithinBound } from './sigma_decay';
 import { RECOVERY_STABILITY_THRESHOLD } from './recovery_state';
 
+export type AlertBalanceBlockedReason =
+  | 'attack_pressure'
+  | 'recent_denial'
+  | 'canary_failed'
+  | 'velocity_unstable'
+  | 'n_stable_insufficient'
+  | 'sigma_nonzero'
+  | 'not_eligible';
+
 export interface AlertBalanceEligibilityInput {
   M: number;
   nStable: number;
   sigmaViol: number;
   velocity: number;
   canaryPassed: boolean;
+  canaryFailed?: boolean;
   attackPressure: number;
   recentDenialCount: number;
 }
 
 export function alertBalanceRecoveryEligible(
   input: AlertBalanceEligibilityInput,
-): { eligible: boolean; reason: string } {
+): { eligible: boolean; reason: string; blocked_reason?: AlertBalanceBlockedReason } {
   if (!Number.isFinite(input.M) || input.M < CONSTITUTION.TAU_RECOVERY) {
-    return { eligible: false, reason: 'M is below the recovery threshold; the existing correction path applies.' };
+    return { eligible: false, reason: 'M is below the recovery threshold; the existing correction path applies.', blocked_reason: 'not_eligible' };
   }
   if (input.M >= CONSTITUTION.OPTIMAL_M_THRESHOLD) {
-    return { eligible: false, reason: 'M is already in the OPTIMAL band.' };
+    return { eligible: false, reason: 'M is already in the OPTIMAL band.', blocked_reason: 'not_eligible' };
+  }
+  if (input.canaryFailed === true) {
+    return { eligible: false, reason: 'The latest recovery canary failed; an explicit canary re-run must pass before the ALERT-band step.', blocked_reason: 'canary_failed' };
   }
   if (input.canaryPassed !== true) {
-    return { eligible: false, reason: 'Exact-snapshot canary evidence is not current.' };
+    return { eligible: false, reason: 'Exact-snapshot canary evidence is not current.', blocked_reason: 'not_eligible' };
   }
   if (!Number.isFinite(input.nStable) || input.nStable < CONSTITUTION.N_MIN) {
-    return { eligible: false, reason: `n_stable ${String(input.nStable)} is below N_MIN ${CONSTITUTION.N_MIN}.` };
+    return { eligible: false, reason: `n_stable ${String(input.nStable)} is below N_MIN ${CONSTITUTION.N_MIN}.`, blocked_reason: 'n_stable_insufficient' };
   }
   if (!sigmaWithinBound(input.sigmaViol)) {
-    return { eligible: false, reason: 'Canonical sigma_viol must equal exactly 0.' };
+    return { eligible: false, reason: 'Canonical sigma_viol must equal exactly 0.', blocked_reason: 'sigma_nonzero' };
   }
   if (!Number.isFinite(input.velocity) || input.velocity >= RECOVERY_STABILITY_THRESHOLD) {
-    return { eligible: false, reason: 'Canonical velocity is not stable.' };
+    return { eligible: false, reason: 'Canonical velocity is not stable.', blocked_reason: 'velocity_unstable' };
   }
   if (!Number.isFinite(input.attackPressure) || input.attackPressure > 0) {
-    return { eligible: false, reason: 'Attack pressure is present; balance recovery is withheld.' };
+    return { eligible: false, reason: 'Attack pressure is present; balance recovery is withheld.', blocked_reason: 'attack_pressure' };
   }
   if (!Number.isFinite(input.recentDenialCount) || input.recentDenialCount > 0) {
-    return { eligible: false, reason: 'A recent denial is on record; balance recovery is withheld.' };
+    return { eligible: false, reason: 'A recent denial is on record; balance recovery is withheld.', blocked_reason: 'recent_denial' };
   }
   return { eligible: true, reason: 'Stable VERIFIED session is eligible for a bounded ALERT-band balance step.' };
 }

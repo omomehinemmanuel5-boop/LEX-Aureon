@@ -323,6 +323,7 @@ export async function advanceRecoveryPlane(sessionId: string): Promise<RecoveryP
       sigmaViol: current.sigma_viol,
       velocity: current.velocity,
       canaryPassed: canonicalBefore?.available === true && canonicalBefore.state.canaryPassed === true,
+      canaryFailed: canonicalBefore?.available === true && canonicalBefore.state.canaryStatus === 'failed',
       attackPressure: current.attack_pressure,
       recentDenialCount,
     });

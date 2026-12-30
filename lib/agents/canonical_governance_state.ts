@@ -42,6 +42,7 @@ export interface CanonicalGovernanceState {
   trajectoryAvailable: boolean;
   nStable: number;
   canaryPassed?: boolean;
+  canaryStatus?: 'passed' | 'failed' | 'invalidated' | null;
   canaryReceiptId?: string | null;
   canaryEvidenceId?: number | null;
   stateFingerprint?: string | null;
@@ -175,6 +176,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
           trajectoryAvailable: false,
           nStable: 0,
           canaryPassed: false,
+          canaryStatus: null,
           canaryReceiptId: null,
           stateFingerprint: null,
           trajectoryUpdatedAt: null,
@@ -220,7 +222,12 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
     // and owner-bound the session. Keep recovery probes excluded because they
     // are evidence-inspection paths, not canary issuance triggers.
     const serverMayIssueCanary = input.capability !== 'recovery_probe';
-    if (serverMayIssueCanary && !canary.passed
+    // A recorded canary failure stays failed until an explicit canary re-run.
+    // Auto-issuing a fresh pass here would let a healthy-looking snapshot
+    // erase that failure on the next read, including the read inside
+    // request_recovery_pulse.
+    const latestCanaryFailed = canary.status === 'failed';
+    if (serverMayIssueCanary && !canary.passed && !latestCanaryFailed
       && recoveryCanaryPredicateFailures({ trajectoryAvailable: true, M, nStable, sigmaViol, velocity }).length === 0) {
       try {
         await recordRecoveryCanaryEvidence({
@@ -272,6 +279,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
       trajectoryAvailable: true,
       nStable,
       canaryPassed: canary.passed,
+      canaryStatus: canary.status,
       canaryReceiptId: canary.receiptId,
       canaryEvidenceId: canary.evidenceId ?? null,
       stateFingerprint,
@@ -299,6 +307,7 @@ export async function readCanonicalGovernanceState(input: CanonicalGovernanceRea
         trajectoryAvailable: false,
         nStable: 0,
         canaryPassed: false,
+        canaryStatus: null,
         canaryReceiptId: null,
         stateFingerprint: null,
         trajectoryUpdatedAt: null,

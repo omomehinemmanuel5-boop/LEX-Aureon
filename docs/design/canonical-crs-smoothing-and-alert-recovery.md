@@ -53,6 +53,10 @@ The step uses the existing z-aware governor, capped at L2 `0.015`, and is reject
 
 The step is not applied under attack pressure, sigma residual, recent denial, unstable velocity, missing canary, or incomplete stability count.
 
+A recorded canary failure is sticky. The server does not auto-issue a replacement pass while the latest canary for the session is `failed`, even if the stored snapshot currently looks healthy. `request_recovery_pulse` then returns `BLOCKED` with `blocked_reason: canary_failed` and leaves M unchanged. Clearing that failure requires a separate explicit `run_recovery_canary` evaluated against the current snapshot. The pulse that would apply the ALERT step cannot perform that re-run. Ordinary recovery pulses below the ALERT band keep their existing observation semantics.
+
+Blocked ALERT-step pulses include a machine-readable `blocked_reason` of `attack_pressure`, `recent_denial`, `canary_failed`, `velocity_unstable`, `n_stable_insufficient`, `sigma_nonzero`, or `not_eligible`, plus a human message. `grants_write_authority` remains `false`.
+
 ## Shared API keys
 
 Auth is unchanged. Non-operator callers may already pass an owner-bound `session_id`. Agents that share one API key should send a distinct session id per agent. `request_recovery_pulse` remains bound to the actor default session; allowing a per-agent pulse session is follow-up work.

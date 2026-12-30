@@ -83,24 +83,25 @@ describe('client recovery service', () => {
     expect(result).toMatchObject({
       status: 'BLOCKED',
       canary_passed: true,
+      blocked_reason: 'not_eligible',
       grants_write_authority: false,
-      reason: 'The current canonical snapshot already has passing canary evidence; no recovery pulse was issued.',
     });
     expect(advanceRecoveryPlane).not.toHaveBeenCalled();
     expect(readCanonicalGovernanceState).toHaveBeenCalledTimes(1);
   });
 
   it.each([
-    ['attack pressure', { attack_pressure: 0.2 }, 0, {}],
-    ['a recent denial', { attack_pressure: 0 }, 1, {}],
-    ['unstable velocity', { attack_pressure: 0 }, 0, { velocity: 0.02 }],
-    ['low n_stable', { attack_pressure: 0 }, 0, { nStable: 2 }],
-    ['nonzero sigma', { attack_pressure: 0 }, 0, { sigmaViol: 0.01 }],
-  ])('keeps the canary-certified BLOCKED path when %s is present', async (_label, traj, denials, overrides) => {
+    ['attack_pressure', { attack_pressure: 0.2 }, 0, {}],
+    ['recent_denial', { attack_pressure: 0 }, 1, {}],
+    ['velocity_unstable', { attack_pressure: 0 }, 0, { velocity: 0.02 }],
+    ['n_stable_insufficient', { attack_pressure: 0 }, 0, { nStable: 2 }],
+    ['sigma_nonzero', { attack_pressure: 0 }, 0, { sigmaViol: 0.01 }],
+  ] as const)('keeps the canary-certified BLOCKED path when %s is present', async (blockedReason, traj, denials, overrides) => {
     readCanonicalGovernanceState.mockResolvedValueOnce(canonical(0.18, {
       recoveryState: 'VERIFIED',
       nStable: 3,
       canaryPassed: true,
+      canaryStatus: 'passed',
       ...overrides,
     }));
     getZTraj.mockResolvedValueOnce(traj);
@@ -109,6 +110,23 @@ describe('client recovery service', () => {
     expect(result).toMatchObject({
       status: 'BLOCKED',
       canary_passed: true,
+      blocked_reason: blockedReason,
+      grants_write_authority: false,
+    });
+    expect(advanceRecoveryPlane).not.toHaveBeenCalled();
+  });
+
+  it('blocks the ALERT step after a failed canary without calling the controller', async () => {
+    readCanonicalGovernanceState.mockResolvedValueOnce(canonical(0.18, {
+      recoveryState: 'RESTORING',
+      nStable: 3,
+      canaryPassed: false,
+      canaryStatus: 'failed',
+    }));
+    const result = await requestClientRecoveryPulse('owner:session');
+    expect(result).toMatchObject({
+      status: 'BLOCKED',
+      blocked_reason: 'canary_failed',
       grants_write_authority: false,
     });
     expect(advanceRecoveryPlane).not.toHaveBeenCalled();
