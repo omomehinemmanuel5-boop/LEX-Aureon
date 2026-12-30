@@ -42,11 +42,23 @@ next-env.d.ts
 # (HarmBench prompts and adversarial generations stay local)
 /data/
 
-# local SQLite databases — never commit (may contain session data, embeddings)
+# local SQLite / libSQL databases — never commit (may contain session data, embeddings, leads)
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 local.db
+local.db-journal
+local.db-wal
+local.db-shm
 
 # scratch / patch files
 _patch_sr_block.txt
