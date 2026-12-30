@@ -1,0 +1,60 @@
+# Canonical CRS smoothing and stable ALERT recovery
+
+This note records the 2026-12-30 design for tool-call receipt labels, canonical trajectory blending, and the bounded path out of a stable ALERT band.
+
+## Receipt labels
+
+Every governed tool receipt now prints the per-call measurement as `call_crs` and `call_health_band`. The previous `crs` / `health_band` lines remain as aliases so existing parsers keep working. Canonical state is printed separately and the receipt states that canonical state gates execution. The per-call reading never authorizes a write.
+
+## Canonical trajectory
+
+A completed mutating tool call no longer replaces `z_traj.last_*` with that one call's normalized CRS.
+
+Parameters:
+
+- `rho = 0.85`, the same memory convention as the proven z-weight update.
+- Latest observation is stored in `obs_*`.
+- EMA trajectory is stored in `smooth_*`.
+- Execution gates continue to read `last_*`.
+
+Update rule for a tool observation:
+
+1. Project the call CRS onto the constitutional simplex.
+2. `smooth_{t+1} = project(0.85 * smooth_t + 0.15 * observation)`.
+3. If the observation M is less than or equal to the smoothed M, `last_*` becomes the observation. A worse call still drops the gate immediately, matching the previous overwrite.
+4. If the observation is healthier, `last_*` becomes the EMA sample. The gate therefore rises more slowly than a raw overwrite.
+
+Velocity is the distance between consecutive raw observations, not the smaller EMA step. Stability and velocity gates therefore stay intact.
+
+Safety invariant: after a tool observation, gate M is never higher than the latest observation M. Because the previous rule stored the observation itself, the new gate is never more permissive than the old overwrite for the same call. Write and destructive admission remain functions of that gate M, `n_stable`, sigma, velocity, and canary evidence.
+
+Recovery corrections and no-op pulses still use compare-and-set replacement. A pulse that re-records the current gate does not clobber `obs_*` / `smooth_*`.
+
+Reads still record no observation. A read's per-call CRS is often high; recording it would let inspection traffic pull the trajectory toward OPTIMAL and would weaken the conservative gate.
+
+## z-weights
+
+`z_c` / `z_r` / `z_s` remain text-governance Lyapunov weights. They are updated only by `updateZTraj()` on the kernel path. Tool observations do not rewrite them. Recovery uses the persisted z-weights when it applies a governor step. The two quantities share a row and must not be read as the same measurement.
+
+## Stable ALERT recovery
+
+Health band ALERT is `0.15 <= M < 0.25`. Recovery state VERIFIED means the same M range plus current stability evidence. The pairing is coherent and now explained in `recovery_meaning`.
+
+A recovery pulse may apply one bounded balance step only when all of the following hold:
+
+- `TAU_RECOVERY <= M < OPTIMAL_M_THRESHOLD`
+- canary passed, `n_stable >= 3`, sigma exactly 0, velocity `< 0.02`
+- attack pressure is 0
+- no denial receipt in the last 15 minutes
+
+The step uses the existing z-aware governor, capped at L2 `0.015`, and is rejected if M would fall. The write uses compare-and-set and resets `n_stable`, so the session must rebuild the same stability evidence before writes resume. Crossing into NORMAL still requires M `>= 0.25` plus that evidence. The pulse never grants write authority.
+
+The step is not applied under attack pressure, sigma residual, recent denial, unstable velocity, missing canary, or incomplete stability count.
+
+## Shared API keys
+
+Auth is unchanged. Non-operator callers may already pass an owner-bound `session_id`. Agents that share one API key should send a distinct session id per agent. `request_recovery_pulse` remains bound to the actor default session; allowing a per-agent pulse session is follow-up work.
+
+## get_trajectory_status
+
+The schema no longer lists `session_id` as required. The MCP route already substitutes the caller default session when it is omitted.

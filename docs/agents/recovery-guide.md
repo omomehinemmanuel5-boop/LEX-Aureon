@@ -12,7 +12,11 @@ Read it before you retry a denied request.
 - **RESTORING**: the session has a healthy trajectory (M at or above 0.15) but
   does not yet have a canary. Consequential actions are denied. Reads work.
 - **VERIFIED / NORMAL**: a canary has passed. Consequential actions still need
-  per-action approval.
+  per-action approval. **VERIFIED** means the session is stable while M is still
+  in the ALERT band (`0.15 <= M < 0.25`). **NORMAL** means M is at least 0.25.
+  A stable VERIFIED session may use `request_recovery_pulse` for a bounded
+  balance step; that step resets stability credit and never grants write
+  authority.
 - **UNINITIALIZED**: no trajectory exists yet. A consequential call creates one
   at the uniform starting state, which is RESTORING.
 

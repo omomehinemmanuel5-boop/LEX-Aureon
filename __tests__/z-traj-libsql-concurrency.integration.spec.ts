@@ -56,7 +56,13 @@ describe('z_traj embedded libSQL transaction integration', () => {
         z_r REAL NOT NULL,
         z_s REAL NOT NULL,
         attack_pressure REAL NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        smooth_c REAL,
+        smooth_r REAL,
+        smooth_s REAL,
+        obs_c REAL,
+        obs_r REAL,
+        obs_s REAL
       )
     `);
     await clientA.execute(`CREATE TABLE IF NOT EXISTS z_traj_observation_events (

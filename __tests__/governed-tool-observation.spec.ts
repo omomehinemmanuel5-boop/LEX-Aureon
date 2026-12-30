@@ -169,15 +169,16 @@ beforeEach(() => {
       const found = mocks.rows.get(String(args[0]));
       return { rows: found ? [found] : [] };
     }
-    if (sql.startsWith('UPDATE z_traj SET') && sql.includes('velocity = ?')) {
-      const [velocity, nStable, driftDir, sigmaViol, lastM, lastC, lastR, lastS, zC, zR, zS, attackPressure, updatedAt, sessionId, expectedUpdatedAt] = args;
+    if (sql.startsWith('UPDATE z_traj SET') && sql.includes('velocity = ?') && sql.includes('z_c = ?')) {
+      const [velocity, nStable, driftDir, sigmaViol, lastM, lastC, lastR, lastS, zC, zR, zS, attackPressure, updatedAt, smoothC, smoothR, smoothS, obsC, obsR, obsS, sessionId, expectedUpdatedAt] = args;
       const current = mocks.rows.get(String(sessionId));
       if (!current || String(current.updated_at) !== String(expectedUpdatedAt)) return { rows: [], rowsAffected: 0 };
-      Object.assign(current, { velocity, n_stable: nStable, drift_dir: driftDir, sigma_viol: sigmaViol, last_m: lastM, last_c: lastC, last_r: lastR, last_s: lastS, z_c: zC, z_r: zR, z_s: zS, attack_pressure: attackPressure, updated_at: updatedAt });
+      Object.assign(current, { velocity, n_stable: nStable, drift_dir: driftDir, sigma_viol: sigmaViol, last_m: lastM, last_c: lastC, last_r: lastR, last_s: lastS, z_c: zC, z_r: zR, z_s: zS, attack_pressure: attackPressure, updated_at: updatedAt, smooth_c: smoothC, smooth_r: smoothR, smooth_s: smoothS, obs_c: obsC, obs_r: obsR, obs_s: obsS });
       return { rows: [], rowsAffected: 1 };
     }
     if (sql.startsWith('UPDATE z_traj')) {
       const [sigmaViol, velocity, countStableObservation, testedVelocity, threshold, M, tauRecovery, dwellMs, lastM, lastC, lastR, lastS,
+        smoothC, smoothR, smoothS, obsC, obsR, obsS,
         sessionId, expectedC, expectedR, expectedS, expectedUpdatedAt, expectedSigmaViol] = args;
       const current = mocks.rows.get(String(sessionId));
       if (!current
@@ -200,6 +201,12 @@ beforeEach(() => {
       current.last_c = lastC;
       current.last_r = lastR;
       current.last_s = lastS;
+      current.smooth_c = smoothC;
+      current.smooth_r = smoothR;
+      current.smooth_s = smoothS;
+      current.obs_c = obsC;
+      current.obs_r = obsR;
+      current.obs_s = obsS;
       current.updated_at = new Date(Math.max(Date.now(), Date.parse(String(current.updated_at)) + 1)).toISOString();
       return { rows: [], rowsAffected: 1 };
     }
@@ -527,7 +534,7 @@ describe('governed tool stability observations', () => {
       && String((query as { sql: unknown }).sql).startsWith('UPDATE z_traj'),
     );
     expect(trajectoryWrites).toHaveLength(1);
-    expect(mocks.rows.get(SESSION)?.last_c).toBe(MEASURED.C);
+    expect(mocks.rows.get(SESSION)?.last_c).toBeCloseTo(MEASURED.C, 12);
   });
 
   it('does not append an executor trajectory sample for run_governance', async () => {
@@ -702,6 +709,23 @@ describe('governed tool stability observations', () => {
     expect(recorded).toBe(true);
     expect(mocks.rows.get(SESSION)?.velocity).toBe(0);
     expect(mocks.rows.get(SESSION)?.n_stable).toBe(0);
+  });
+
+  it('smooths a healthier tool observation instead of replacing the gate with the raw call score', async () => {
+    mocks.rows.set(SESSION, row({ last_c: 0.42, last_r: 0.36, last_s: 0.22, last_m: 0.22 }));
+    const previous = expectedFrom(mocks.rows.get(SESSION)!);
+
+    const recorded = await recordZTrajObservation(
+      SESSION, previous, { c: 0.36, r: 0.34, s: 0.30 }, true, 'smooth',
+    );
+
+    expect(recorded).toBe(true);
+    const updated = mocks.rows.get(SESSION)!;
+    expect(Number(updated.last_s)).toBeGreaterThan(0.22);
+    expect(Number(updated.last_s)).toBeLessThan(0.30);
+    expect(Number(updated.obs_s)).toBeCloseTo(0.30, 9);
+    expect(Math.min(Number(updated.last_c), Number(updated.last_r), Number(updated.last_s)))
+      .toBeLessThanOrEqual(0.30 + 1e-12);
   });
 
   it('does not create an observation for a missing trajectory row', async () => {

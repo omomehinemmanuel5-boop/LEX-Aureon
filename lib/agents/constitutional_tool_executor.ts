@@ -297,9 +297,13 @@ function report(
     `── Constitutional tool-call decision [${toolName}]${cacheHit ? ' — CACHED EXECUTION' : ''} ──`,
     `decision:    ${decision.decision}`,
     `approved:    ${decision.approved}`,
-    `${toolName === 'get_constitutional_state' ? 'diagnostic_crs' : 'crs'}: ${toolName === 'get_constitutional_state' ? 'diagnostic only; ' : '        '}C=${decision.crs.C.toFixed(3)} R=${decision.crs.R.toFixed(3)} S=${decision.crs.S.toFixed(3)} M=${decision.crs.M.toFixed(3)}`,
+    `call_crs: diagnostic only; C=${decision.crs.C.toFixed(3)} R=${decision.crs.R.toFixed(3)} S=${decision.crs.S.toFixed(3)} M=${decision.crs.M.toFixed(3)}`,
+    `crs: C=${decision.crs.C.toFixed(3)} R=${decision.crs.R.toFixed(3)} S=${decision.crs.S.toFixed(3)} M=${decision.crs.M.toFixed(3)}`,
     `risk_level:  ${decision.crs.risk_level}`,
+    `call_health_band: ${displayHealthBand(decision)}`,
     `health_band: ${displayHealthBand(decision)}`,
+    `canonical_gates_execution: true`,
+    `per_call_reading_does_not_gate_execution: true`,
     `sigma_viol:  ${decision.sigma_viol.toFixed(3)}`,
     `receipt_id:  ${decision.receipt_id}`,
     `reason:      ${decision.reason}`,
@@ -322,6 +326,8 @@ function report(
       `canonical_state_version: ${canonicalState.version}`,
       `canonical_crs: ${canonicalState.healthBand === 'UNINITIALIZED' ? 'UNINITIALIZED (no z_traj row)' : `C=${canonicalState.C.toFixed(3)} R=${canonicalState.R.toFixed(3)} S=${canonicalState.S.toFixed(3)} M=${canonicalState.M.toFixed(3)}`}`,
       `canonical_health_band: ${canonicalState.healthBand}`,
+      `canonical_recovery_state: ${canonicalState.recoveryState}`,
+      `canonical_recovery_meaning: ${canonicalState.recoveryMeaning ?? canonicalState.recoveryState}`,
       `canonical_sigma_viol: ${canonicalState.healthBand === 'UNINITIALIZED' ? 'UNAVAILABLE' : canonicalState.sigmaViol.toFixed(3)}`,
       `trajectory_state_available: ${canonicalState.trajectoryAvailable}`,
     ] : []),
@@ -1941,6 +1947,8 @@ async function executeGovernedToolStructuredInternal(
           r: cached.decision.crs.R,
           s: cached.decision.crs.S,
         },
+        true,
+        'smooth',
       );
       if (observationRecorded && canonicalRead.state.canaryPassed === true) {
         const observed = await getZTraj(sessionId);

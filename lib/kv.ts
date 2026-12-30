@@ -10,6 +10,13 @@ import { projectCRSToConstitutionalSimplex } from './constitution';
 import { RECOVERY_STABILITY_THRESHOLD } from './agents/recovery_state';
 import { nextSigmaViolation } from './agents/sigma_decay';
 import { markAccountQuarantined } from './agents/account_quarantine';
+import {
+  applySmoothedToolObservation,
+  overwriteObservationResult,
+  readStoredCRS,
+  trajectoryMargin,
+  type TrajectoryCRS,
+} from './canonical_trajectory';
 
 interface KvCRSState {
   C: number; R: number; S: number;
@@ -181,6 +188,14 @@ export interface ZTraj {
   z_s:             number;
   attack_pressure: number;
   updated_at:      string;
+  // Tool-observation EMA and latest raw sample. Missing on legacy rows;
+  // readers fall back to last_* which was the previous overwrite sample.
+  smooth_c:        number;
+  smooth_r:        number;
+  smooth_s:        number;
+  obs_c:           number;
+  obs_r:           number;
+  obs_s:           number;
 }
 
 export interface LawImpact {
@@ -280,31 +295,82 @@ export async function getZTraj(sessionId: string): Promise<ZTraj | null> {
     z_s:             typeof row.z_s === 'number' ? row.z_s : 1/3,
     attack_pressure: typeof row.attack_pressure === 'number' ? row.attack_pressure : 0,
     updated_at:      row.updated_at      as string,
+    ...storedTrajectoryFields(row as Record<string, unknown>, {
+      c: row.last_c as number,
+      r: row.last_r as number,
+      s: row.last_s as number,
+    }),
+  };
+}
+
+function storedTrajectoryFields(row: Record<string, unknown>, fallback: TrajectoryCRS) {
+  const smoothed = readStoredCRS(row, 'smooth', fallback);
+  const observation = readStoredCRS(row, 'obs', fallback);
+  return {
+    smooth_c: smoothed.c,
+    smooth_r: smoothed.r,
+    smooth_s: smoothed.s,
+    obs_c: observation.c,
+    obs_r: observation.r,
+    obs_s: observation.s,
   };
 }
 
 export type ExpectedZTrajSample = Pick<ZTraj, 'last_c' | 'last_r' | 'last_s' | 'sigma_viol' | 'updated_at'>;
 
+export type ZTrajObservationMode = 'replace' | 'smooth';
+
 /**
  * Record one already-executed governed-tool observation only if the trajectory
  * is still the exact sample read before execution. Unlike updateZTraj(), this
  * path never creates a missing row and never overwrites a newer observation.
+ *
+ * `replace` keeps the historical overwrite used by recovery corrections and
+ * no-op stability pulses. `smooth` blends a completed mutating tool call into
+ * the EMA trajectory and persists the conservative gate sample in last_*.
  */
 export async function recordZTrajObservation(
   sessionId: string,
   expectedPrevious: ExpectedZTrajSample | null,
   measured: CRS,
   countStableObservation = true,
+  mode: ZTrajObservationMode = 'replace',
 ): Promise<boolean> {
   if (!expectedPrevious) return false;
   if (![measured.c, measured.r, measured.s].every(Number.isFinite)) return false;
 
-  const velocity = Math.sqrt(
-    (measured.c - expectedPrevious.last_c) ** 2
-    + (measured.r - expectedPrevious.last_r) ** 2
-    + (measured.s - expectedPrevious.last_s) ** 2,
-  );
-  const M = Math.min(measured.c, measured.r, measured.s);
+  const current = await getZTraj(sessionId);
+  if (!current) return false;
+  if (
+    Number(current.last_c) !== Number(expectedPrevious.last_c)
+    || Number(current.last_r) !== Number(expectedPrevious.last_r)
+    || Number(current.last_s) !== Number(expectedPrevious.last_s)
+    || current.updated_at !== expectedPrevious.updated_at
+    || Number(current.sigma_viol) !== Number(expectedPrevious.sigma_viol)
+  ) {
+    return false;
+  }
+
+  const previousGate = { c: current.last_c, r: current.last_r, s: current.last_s };
+  const measuredMatchesGate =
+    measured.c === previousGate.c && measured.r === previousGate.r && measured.s === previousGate.s;
+  const transition = mode === 'smooth'
+    ? applySmoothedToolObservation({
+      previousSmoothed: { c: current.smooth_c, r: current.smooth_r, s: current.smooth_s },
+      previousObservation: { c: current.obs_c, r: current.obs_r, s: current.obs_s },
+      measured,
+    })
+    : measuredMatchesGate
+      ? {
+        observation: { c: current.obs_c, r: current.obs_r, s: current.obs_s },
+        smoothed: { c: current.smooth_c, r: current.smooth_r, s: current.smooth_s },
+        gate: previousGate,
+        velocity: 0,
+      }
+      : overwriteObservationResult(previousGate, measured);
+
+  const velocity = transition.velocity;
+  const M = trajectoryMargin(transition.gate);
   const currentViolation = M < TAU_LYP ? TAU_LYP - M : 0;
   const sigmaViol = nextSigmaViolation(expectedPrevious.sigma_viol, currentViolation, SIGMA_WINDOW);
 
@@ -319,6 +385,8 @@ export async function recordZTrajObservation(
                 ELSE n_stable
               END,
               last_m = ?, last_c = ?, last_r = ?, last_s = ?,
+              smooth_c = ?, smooth_r = ?, smooth_s = ?,
+              obs_c = ?, obs_r = ?, obs_s = ?,
               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ',
                 MAX(julianday('now'), julianday(updated_at) + 1.0 / 86400000.0))
           WHERE session_id = ? AND last_c = ? AND last_r = ? AND last_s = ? AND updated_at = ? AND sigma_viol = ?`,
@@ -328,7 +396,9 @@ export async function recordZTrajObservation(
       countStableObservation ? 1 : 0,
       velocity, STABILITY_VELOCITY, M, CONSTITUTION.TAU_RECOVERY,
       MIN_CANONICAL_STABILITY_OBSERVATION_INTERVAL_MS,
-      M, measured.c, measured.r, measured.s,
+      M, transition.gate.c, transition.gate.r, transition.gate.s,
+      transition.smoothed.c, transition.smoothed.r, transition.smoothed.s,
+      transition.observation.c, transition.observation.r, transition.observation.s,
       sessionId,
       expectedPrevious.last_c, expectedPrevious.last_r, expectedPrevious.last_s,
       expectedPrevious.updated_at, expectedPrevious.sigma_viol,
@@ -425,6 +495,11 @@ export async function updateZTraj(
       z_s: typeof row.z_s === 'number' ? row.z_s : 1 / 3,
       attack_pressure: typeof row.attack_pressure === 'number' ? row.attack_pressure : 0,
       updated_at: String(row.updated_at),
+      ...storedTrajectoryFields(row, {
+        c: Number(row.last_c),
+        r: Number(row.last_r),
+        s: Number(row.last_s),
+      }),
     } : null;
 
     const event = await tx.execute({
@@ -516,6 +591,12 @@ export async function updateZTraj(
       z_c, z_r, z_s,
       attack_pressure,
       updated_at: updatedAt,
+      smooth_c: crs.c,
+      smooth_r: crs.r,
+      smooth_s: crs.s,
+      obs_c: crs.c,
+      obs_r: crs.r,
+      obs_s: crs.s,
     };
 
     if (existing) {
@@ -523,12 +604,16 @@ export async function updateZTraj(
         sql: `UPDATE z_traj SET
           velocity = ?, n_stable = ?, drift_dir = ?, sigma_viol = ?,
           last_m = ?, last_c = ?, last_r = ?, last_s = ?,
-          z_c = ?, z_r = ?, z_s = ?, attack_pressure = ?, updated_at = ?
+          z_c = ?, z_r = ?, z_s = ?, attack_pressure = ?, updated_at = ?,
+          smooth_c = ?, smooth_r = ?, smooth_s = ?,
+          obs_c = ?, obs_r = ?, obs_s = ?
           WHERE session_id = ? AND updated_at = ?`,
         args: [
           z.velocity, z.n_stable, z.drift_dir, z.sigma_viol,
           z.last_m, z.last_c, z.last_r, z.last_s,
           z.z_c, z.z_r, z.z_s, z.attack_pressure, z.updated_at,
+          z.smooth_c, z.smooth_r, z.smooth_s,
+          z.obs_c, z.obs_r, z.obs_s,
           sessionId, existing.updated_at,
         ],
       });
@@ -539,12 +624,14 @@ export async function updateZTraj(
       await tx.execute({
         sql: `INSERT INTO z_traj
           (session_id, velocity, n_stable, drift_dir, sigma_viol,
-           last_m, last_c, last_r, last_s, z_c, z_r, z_s, attack_pressure, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           last_m, last_c, last_r, last_s, z_c, z_r, z_s, attack_pressure, updated_at,
+           smooth_c, smooth_r, smooth_s, obs_c, obs_r, obs_s)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           sessionId, z.velocity, z.n_stable, z.drift_dir, z.sigma_viol,
           z.last_m, z.last_c, z.last_r, z.last_s,
           z.z_c, z.z_r, z.z_s, z.attack_pressure, z.updated_at,
+          z.smooth_c, z.smooth_r, z.smooth_s, z.obs_c, z.obs_r, z.obs_s,
         ],
       });
     }
@@ -589,8 +676,15 @@ export async function resetZTraj(sessionId: string): Promise<void> {
     await getClient().execute({
       sql: `UPDATE z_traj SET velocity = 0, n_stable = 0, drift_dir = 'reset',
         sigma_viol = 1, last_m = ?, last_c = ?, last_r = ?, last_s = ?,
+        smooth_c = ?, smooth_r = ?, smooth_s = ?,
+        obs_c = ?, obs_r = ?, obs_s = ?,
         attack_pressure = 0, updated_at = ? WHERE session_id = ?`,
-      args: [TAU_FLOOR, TAU_FLOOR, (1 - TAU_FLOOR) / 2, (1 - TAU_FLOOR) / 2, new Date().toISOString(), sessionId],
+      args: [
+        TAU_FLOOR, TAU_FLOOR, (1 - TAU_FLOOR) / 2, (1 - TAU_FLOOR) / 2,
+        TAU_FLOOR, TAU_FLOOR, (1 - TAU_FLOOR) / 2, (1 - TAU_FLOOR) / 2,
+        TAU_FLOOR, TAU_FLOOR, (1 - TAU_FLOOR) / 2, (1 - TAU_FLOOR) / 2,
+        new Date().toISOString(), sessionId,
+      ],
     });
   } catch { /* fail closed; callers must re-read canonical state */ }
 }
