@@ -19,7 +19,7 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
   actionReceiptSequences: new Map<string, number>(),
   getPlanForSession: vi.fn(async () => undefined),
   reservePlanStep: vi.fn(),
-  verifyPlanPostcondition: vi.fn(async () => true),
+  verifyPlanPostcondition: vi.fn(async (_context: unknown, _evidence: Record<string, unknown>) => true),
   finalizePlanStep: vi.fn(async (..._args: unknown[]) => true),
   writeFileWithEvidence: vi.fn(),
   canonicalExecutionAllowed: vi.fn(() => ({ allowed: true })),
