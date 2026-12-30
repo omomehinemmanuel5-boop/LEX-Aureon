@@ -2,6 +2,7 @@ import { getClient } from '../db';
 import {
   validateActionReceiptLineage,
   type ActionReceiptEventType,
+  type ActionReceiptLineageEvent,
   type ActionReceiptLineageValidation,
 } from './action_receipt_lineage';
 
@@ -199,10 +200,28 @@ export async function appendActionReceiptEvent(
 export async function readActionReceiptLineage(
   scope: { ownerId: string; tenantId: string; sessionId: string },
 ): Promise<ActionReceiptLineageValidation> {
+  return (await readActionReceiptEvidence(scope)).validation;
+}
+
+export interface ActionReceiptEvidenceRead {
+  events: ActionReceiptLineageEvent[];
+  validation: ActionReceiptLineageValidation;
+}
+
+/**
+ * Returns the server-scoped durable receipt events for one exact owner/tenant/session
+ * scope. This is an evidence read, not a tenant-discovery endpoint or grant.
+ */
+export async function readActionReceiptEvidence(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+): Promise<ActionReceiptEvidenceRead> {
   if (!nonEmpty(scope?.ownerId) || scope.ownerId.length > 256
     || !nonEmpty(scope?.tenantId) || scope.tenantId.length > 256
     || !nonEmpty(scope?.sessionId) || scope.sessionId.length > 256) {
-    return validateActionReceiptLineage(null, scope?.sessionId ?? '');
+    return {
+      events: [],
+      validation: validateActionReceiptLineage(null, scope?.sessionId ?? ''),
+    };
   }
   const client = getClient() as ReturnType<typeof getClient> & {
     execute?: (statement: { sql: string; args: unknown[] }) => Promise<{
@@ -210,7 +229,10 @@ export async function readActionReceiptLineage(
     }>;
   };
   if (typeof client.execute !== 'function') {
-    return validateActionReceiptLineage(null, scope.sessionId);
+    return {
+      events: [],
+      validation: validateActionReceiptLineage(null, scope.sessionId),
+    };
   }
   const result = await client.execute({
     sql: `SELECT event_id, owner_id, tenant_id, session_id, action_id, event_sequence,
@@ -240,10 +262,13 @@ export async function readActionReceiptLineage(
       actionHash: row.action_hash,
       provenanceGraphHash: row.provenance_graph_hash,
       parentActionIds: parents,
-    };
+    } as ActionReceiptLineageEvent;
   });
-  return validateActionReceiptLineage(events, scope.sessionId, {
-    ownerId: scope.ownerId,
-    tenantId: scope.tenantId,
-  });
+  return {
+    events,
+    validation: validateActionReceiptLineage(events, scope.sessionId, {
+      ownerId: scope.ownerId,
+      tenantId: scope.tenantId,
+    }),
+  };
 }

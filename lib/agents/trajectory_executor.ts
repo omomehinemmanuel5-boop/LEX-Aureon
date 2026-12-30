@@ -20,6 +20,7 @@ import { writeTrajectoryReceipt } from './trajectory_receipts';
 import { normalizeTrajectoryToolArguments } from './governance_tool_session';
 import { UnknownExternalSideEffectError } from './external_side_effect';
 import type { GovernanceDisposition } from './tool_governance_gateway';
+import type { ActionRuntimeMeasurementResult } from '../crs/action_runtime_measurement';
 import type { PlanExecutionContext } from './plan_approval';
 
 export interface GovernedToolExecutionResult {
@@ -30,6 +31,8 @@ export interface GovernedToolExecutionResult {
   interceptorApproved?: boolean;
   disposition: GovernanceDisposition;
   receiptId?: string | null;
+  /** Descriptive receipt-backed measurement; never used to authorize or advance recovery. */
+  actionMeasurement?: ActionRuntimeMeasurementResult;
 }
 
 export interface GovernedTrajectoryExecution {
@@ -328,6 +331,7 @@ export async function executeGovernedTrajectoryAction(
     interceptorApproved: execution.interceptorApproved,
     disposition: execution.disposition,
     receiptId: execution.receiptId,
+    ...(execution.actionMeasurement ? { actionMeasurement: execution.actionMeasurement } : {}),
   };
   return {
     state: finalState, result: execution.result, action, governance,

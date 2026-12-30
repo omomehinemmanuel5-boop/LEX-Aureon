@@ -41,8 +41,9 @@ import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { createPrincipalDelegation, listPrincipalDelegations, revokePrincipalDelegation, validatePrincipalDelegationInput } from '@/lib/agents/principal_delegation_store';
 import { env } from '@/lib/env';
 import { CONSTITUTION } from '@/lib/constitution';
+import { isActionMeasurementShadowEnabled, summarizeActionMeasurement } from '@/lib/crs/action_runtime_measurement';
 import { readBoundedBody } from '@/lib/http/bounded_body';
-import { canonicalMcpSessionId, credentialPathFor, defaultMcpSessionId, extractApiKey, extractSessionToken, ipHash, isOperatorRequest, mcpSessionError, mcpToolResult, oauthToolChallenge, unauthorized, type McpCredentialPath } from '@/lib/mcp_http';
+import { canonicalMcpSessionId, credentialPathFor, defaultMcpSessionId, extractApiKey, extractSessionToken, ipHash, isOperatorRequest, mcpSessionError, mcpToolResult, mcpToolResultWithMetadata, oauthToolChallenge, unauthorized, type McpCredentialPath } from '@/lib/mcp_http';
 import { quarantineHint } from '@/lib/agents/quarantine_hint';
 import { getMcpToolCatalogueVersion } from '@/lib/mcp_tool_catalogue';
 
@@ -2258,6 +2259,9 @@ async function handlePost(req: Request, requestStartedAt: number) {
                 drift_score: execution.trajectory.driftScore,
                 execution_status: execution.trajectory.executionStatus,
                 receipt_id: execution.governance.receiptId ?? null,
+                ...(execution.governance.actionMeasurement
+                  ? { action_measurement: summarizeActionMeasurement(execution.governance.actionMeasurement) }
+                  : {}),
               },
             },
             id,
@@ -2335,6 +2339,9 @@ async function handlePost(req: Request, requestStartedAt: number) {
               drift_score: execution.trajectory.driftScore,
               execution_status: execution.trajectory.executionStatus,
               receipt_id: execution.governance.receiptId ?? null,
+              ...(execution.governance.actionMeasurement
+                ? { action_measurement: summarizeActionMeasurement(execution.governance.actionMeasurement) }
+                : {}),
             },
           },
           id,
@@ -2383,6 +2390,9 @@ async function handlePost(req: Request, requestStartedAt: number) {
           execution: execution.result,
           receipt_id: execution.receiptId ?? null,
           approved: execution.approved,
+          ...(execution.actionMeasurement
+            ? { action_measurement: summarizeActionMeasurement(execution.actionMeasurement) }
+            : {}),
           grants_write_authority: false,
         });
       }
@@ -2515,6 +2525,9 @@ async function handlePost(req: Request, requestStartedAt: number) {
 
         return mcpToolResult(id, {
           execution: execution.result,
+          ...(execution.actionMeasurement
+            ? { action_measurement: summarizeActionMeasurement(execution.actionMeasurement) }
+            : {}),
           recovery_canary: {
             status: evidenceStatus,
             evidence_persisted: evidencePersisted,
@@ -2527,6 +2540,7 @@ async function handlePost(req: Request, requestStartedAt: number) {
       }
 
       const controller = new AbortController();
+      let structuredExecution: Awaited<ReturnType<typeof executeGovernedToolStructured>> | undefined;
       const outcome = await withDeadline(executeGovernedTool(
         dispatchToolName,
         toolArgs,
@@ -2539,6 +2553,9 @@ async function handlePost(req: Request, requestStartedAt: number) {
         ownerId,
         tenantId,
         planAuthorization,
+        isActionMeasurementShadowEnabled()
+          ? (execution) => { structuredExecution = execution; }
+          : undefined,
       ), 30_000, controller);
 
       const result = outcome.timedOut
@@ -2568,6 +2585,19 @@ async function handlePost(req: Request, requestStartedAt: number) {
           expires_at: new Date(pending.expiresAt).toISOString(),
           approval_url: new URL(`/approvals/link?id=${pending.requestId}`, env.NEXT_PUBLIC_SITE_URL).toString(),
           next_step: 'The grant could not be consumed; a human approver must approve this exact action. Retry with approval_request_id and unchanged arguments.',
+        });
+      }
+      if (
+        isActionMeasurementShadowEnabled()
+        && !outcome.timedOut
+        && structuredExecution?.actionMeasurement
+      ) {
+        return mcpToolResultWithMetadata(id, result, {
+          receipt_id: structuredExecution.receiptId,
+          approved: structuredExecution.approved,
+          decision: structuredExecution.decision,
+          disposition: structuredExecution.disposition,
+          action_measurement: summarizeActionMeasurement(structuredExecution.actionMeasurement),
         });
       }
       return mcpToolResult(id, result);
