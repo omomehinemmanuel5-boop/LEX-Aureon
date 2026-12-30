@@ -28,6 +28,8 @@ vi.mock('../lib/agents/recovery_state', () => ({
   // eligibility. Keep bootstrap's n_stable=0 state out of the canary path.
   recoveryCanaryPredicateFailures: vi.fn(() => ['n_stable below canary threshold']),
   recoveryCapabilityAllowed: vi.fn(() => ({ allowed: true, state: 'NORMAL' })),
+  formatCanonicalMargin: (M: number) => Number.isFinite(M) ? M.toFixed(6) : String(M),
+  RECOVERY_STABILITY_THRESHOLD: 0.02,
 }));
 
 vi.mock('../lib/agents/recovery_canary_evidence', () => ({

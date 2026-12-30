@@ -18,6 +18,9 @@ import {
   alertBalanceRecoveryEligible,
   capStepBelowRecoveryThreshold,
   computeAlertBalanceStep,
+  marginAtMost,
+  TERMINAL_CANARY_WRITE_FLOOR_CAP,
+  TERMINAL_CANARY_WRITE_FLOOR_CAP_REASON,
 } from './alert_balance_recovery';
 import { canaryStatusBlocksAutoIssue } from './recovery_canary_evidence';
 
@@ -248,6 +251,8 @@ export interface RecoveryPulseResult {
   nStable: number;
   velocity: number;
   reason: string;
+  step_capped?: boolean;
+  capped_reason?: string;
 }
 
 /**
@@ -456,6 +461,7 @@ export async function advanceRecoveryPlane(sessionId: string): Promise<RecoveryP
 
   let next = x;
   let reason = 'Recovery state is already above τ_recovery; recording a stabilization observation.';
+  let stepCapped = false;
 
   if (M < CONSTITUTION.TAU_RECOVERY) {
     const margin = M - CONSTITUTION.TAU_FLOOR;
@@ -490,11 +496,17 @@ export async function advanceRecoveryPlane(sessionId: string): Promise<RecoveryP
     // TAU_RECOVERY so quarantine recovery can still raise M without granting
     // the ALERT/write band.
     if (canonicalBefore.available && canaryStatusBlocksAutoIssue(canonicalBefore.state.canaryStatus)) {
+      const proposed = { c: next[0], r: next[1], s: next[2] };
       const capped = capStepBelowRecoveryThreshold(
         { c: current.last_c, r: current.last_r, s: current.last_s },
-        { c: next[0], r: next[1], s: next[2] },
+        proposed,
       );
       next = [capped.c, capped.r, capped.s];
+      const proposedM = Math.min(proposed.c, proposed.r, proposed.s);
+      if (!marginAtMost(proposedM, TERMINAL_CANARY_WRITE_FLOOR_CAP)
+        || M + 1e-12 >= TERMINAL_CANARY_WRITE_FLOOR_CAP) {
+        stepCapped = true;
+      }
     }
 
     reason = 'Bounded governor correction applied by the recovery plane; ordinary tool execution remains denied.';
@@ -569,6 +581,9 @@ export async function advanceRecoveryPlane(sessionId: string): Promise<RecoveryP
     M: updatedM,
     nStable: canonical.available ? canonical.state.nStable : updated.n_stable,
     velocity: updated.velocity,
-    reason: recoveryReason,
+    reason: stepCapped
+      ? `${recoveryReason} The below-ALERT correction was capped at M<=${TERMINAL_CANARY_WRITE_FLOOR_CAP} because the latest canary has not passed.`
+      : recoveryReason,
+    ...(stepCapped ? { step_capped: true, capped_reason: TERMINAL_CANARY_WRITE_FLOOR_CAP_REASON } : {}),
   };
 }

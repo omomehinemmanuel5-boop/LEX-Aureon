@@ -24,6 +24,7 @@ import { initSchema, getClient, runZTrajMigrations } from '../lib/db';
 import { defaultMcpSessionId } from '../lib/mcp_http';
 import { MAX_ALERT_BALANCE_STEP } from '../lib/canonical_trajectory';
 import { CONSTITUTION } from '../lib/constitution';
+import { TERMINAL_CANARY_WRITE_FLOOR_CAP } from '../lib/agents/alert_balance_recovery';
 import { CANONICAL_GOVERNANCE_STATE_VERSION } from '../lib/agents/canonical_governance_state';
 import { recoverySnapshotFingerprint } from '../lib/agents/recovery_canary_evidence';
 
@@ -249,7 +250,10 @@ describe('MCP ALERT-band recovery pulse', () => {
       expect(payload.status).toBe('BLOCKED');
       expect(payload.blocked_reason).toBe(blockedReason);
     } else if (blockedReason === 'sigma_nonzero') {
+      const payload = pulsePayload(result.text);
       expect(result.text).toContain('blocked_reason: sigma_nonzero');
+      expect(payload.blocked_reason).toBe('sigma_nonzero');
+      expect(payload.grants_write_authority).toBe(false);
     } else {
       const payload = pulsePayload(result.text);
       expect(payload.step_applied).toBe(false);
@@ -307,18 +311,28 @@ describe('MCP ALERT-band recovery pulse', () => {
     expect(diagnostic.text).toMatch(/"canary_passed":\s*false/);
   });
 
-  it('does not lift a below-ALERT session with a failed canary to the 0.15 write floor', async () => {
+  it('does not lift a below-ALERT session with a failed canary above the 0.149 cap', async () => {
     await seedTrajectory({ last_m: 0.12, last_c: 0.12, last_r: 0.44, last_s: 0.44, n_stable: 0 });
     await recordTerminalCanary('failed');
     const before = await readTrajectory();
     expect(before.M).toBeCloseTo(0.12, 9);
-    for (let i = 0; i < 4; i += 1) {
+    let sawCap = false;
+    for (let i = 0; i < 12; i += 1) {
       const result = await pulse();
       expect(result.status).toBe(200);
       const after = await readTrajectory();
+      expect(after.M).toBeLessThanOrEqual(TERMINAL_CANARY_WRITE_FLOOR_CAP + 1e-12);
       expect(after.M).toBeLessThan(CONSTITUTION.TAU_RECOVERY);
+      const payload = pulsePayload(result.text);
+      if (payload.step_capped === true) {
+        sawCap = true;
+        expect(payload.capped_reason).toBe('canary_not_passed_write_floor_cap');
+        expect(payload.grants_write_authority).toBe(false);
+      }
     }
-  });
+    expect(sawCap).toBe(true);
+    expect((await readTrajectory()).M).toBeLessThanOrEqual(TERMINAL_CANARY_WRITE_FLOOR_CAP + 1e-12);
+  }, 30_000);
 
   it('resolves get_trajectory_status without session_id for operator-secret callers', async () => {
     const result = await call('get_trajectory_status');

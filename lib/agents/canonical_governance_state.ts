@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { getClient } from '../db';
 import { deriveHealthBand, getZTraj } from '../kv';
 import { CONSTITUTION } from '../constitution';
-import { RECOVERY_STABILITY_THRESHOLD, recoveryCapabilityAllowed, recoveryCanaryPredicateFailures, type RecoveryState } from './recovery_state';
+import { RECOVERY_STABILITY_THRESHOLD, formatCanonicalMargin, recoveryCapabilityAllowed, recoveryCanaryPredicateFailures, type RecoveryState } from './recovery_state';
 import { canaryStatusBlocksAutoIssue, readRecoveryCanaryEvidence, recordRecoveryCanaryEvidence, recoverySnapshotFingerprint } from './recovery_canary_evidence';
 import type { ToolCapability } from './tool_capability_registry';
 import { isAccountQuarantined } from './account_quarantine';
@@ -368,7 +368,7 @@ export function canonicalExecutionAllowed(
   if (state.M < CONSTITUTION.TAU_FLOOR) {
     return {
       allowed: false,
-      reason: `Canonical M=${state.M.toFixed(3)} < τ_floor=${CONSTITUTION.TAU_FLOOR}; all governed tool execution is suspended. Owner self-reset is available: POST /api/lex/session/reset with your API key.`,
+      reason: `Canonical M=${formatCanonicalMargin(state.M)} < τ_floor=${CONSTITUTION.TAU_FLOOR}; all governed tool execution is suspended. Owner self-reset is available: POST /api/lex/session/reset with your API key.`,
     };
   }
 

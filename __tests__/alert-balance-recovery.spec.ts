@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   alertBalanceRecoveryEligible,
+  capStepBelowRecoveryThreshold,
   computeAlertBalanceStep,
   recoveryStateMeaning,
+  TERMINAL_CANARY_WRITE_FLOOR_CAP,
 } from '../lib/agents/alert_balance_recovery';
+import { formatCanonicalMargin, recoveryCapabilityAllowed } from '../lib/agents/recovery_state';
 import { MAX_ALERT_BALANCE_STEP, crsDistance, trajectoryMargin } from '../lib/canonical_trajectory';
 import { CONSTITUTION } from '../lib/constitution';
 
@@ -74,6 +77,26 @@ describe('ALERT-band balance recovery', () => {
   it('does not compute a balance step outside the ALERT band', () => {
     expect(computeAlertBalanceStep({ c: 0.4, r: 0.46, s: 0.14 }, { c: 1 / 3, r: 1 / 3, s: 1 / 3 })).toBeNull();
     expect(computeAlertBalanceStep({ c: 0.34, r: 0.33, s: 0.33 }, { c: 1 / 3, r: 1 / 3, s: 1 / 3 })).toBeNull();
+  });
+
+  it('caps a below-ALERT correction at the named 0.149 write-floor margin', () => {
+    const current = { c: 0.12, r: 0.44, s: 0.44 };
+    const proposed = { c: 0.20, r: 0.40, s: 0.40 };
+    const capped = capStepBelowRecoveryThreshold(current, proposed);
+    expect(TERMINAL_CANARY_WRITE_FLOOR_CAP).toBe(0.149);
+    expect(trajectoryMargin(capped)).toBeLessThanOrEqual(TERMINAL_CANARY_WRITE_FLOOR_CAP + 1e-12);
+    expect(trajectoryMargin(capped)).toBeGreaterThan(trajectoryMargin(current));
+    expect(capped.c + capped.r + capped.s).toBeCloseTo(1, 9);
+  });
+
+  it('formats a near-threshold margin without contradicting the write-floor denial', () => {
+    const hair = 0.14999999999999977;
+    const shown = formatCanonicalMargin(hair);
+    expect(Number(shown)).toBeLessThan(CONSTITUTION.TAU_RECOVERY);
+    const denial = recoveryCapabilityAllowed(hair, 'write', { nStable: 3, sigmaViol: 0, canaryPassed: true });
+    expect(denial.allowed).toBe(false);
+    expect(denial.reason).toContain(`M=${shown}`);
+    expect(denial.reason).not.toMatch(/M=0\.150000 is below τ_recovery=0\.15/);
   });
 
   it('explains that VERIFIED can coexist with ALERT', () => {

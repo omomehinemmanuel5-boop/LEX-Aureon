@@ -13,6 +13,16 @@ import { MAX_ALERT_BALANCE_STEP, trajectoryMargin, type TrajectoryCRS } from '..
 import { sigmaWithinBound } from './sigma_decay';
 import { RECOVERY_STABILITY_THRESHOLD } from './recovery_state';
 
+/**
+ * Below-ALERT correction after a failed or invalidated canary must stay a
+ * real margin under the write floor. 0.15 - 0.001 = 0.149, so three-decimal
+ * denial text cannot round a capped sample up to 0.150.
+ */
+export const TERMINAL_CANARY_WRITE_FLOOR_MARGIN = 0.001;
+export const TERMINAL_CANARY_WRITE_FLOOR_CAP =
+  CONSTITUTION.TAU_RECOVERY - TERMINAL_CANARY_WRITE_FLOOR_MARGIN;
+export const TERMINAL_CANARY_WRITE_FLOOR_CAP_REASON = 'canary_not_passed_write_floor_cap';
+
 export type AlertBalanceBlockedReason =
   | 'attack_pressure'
   | 'recent_denial'
@@ -133,21 +143,26 @@ function capStepAtOptimalMargin(current: TrajectoryCRS, proposed: TrajectoryCRS)
   return interpolateCRS(current, proposed, Math.max(0, lo - 1e-9));
 }
 
-/** Keep a recovery correction strictly below the 0.15 write floor. */
+export function marginAtMost(M: number, cap: number): boolean {
+  return Number.isFinite(M) && Number.isFinite(cap) && M <= cap + 1e-12;
+}
+
+/** Keep a recovery correction at or below the named 0.149 write-floor cap. */
 export function capStepBelowRecoveryThreshold(
   current: TrajectoryCRS,
   proposed: TrajectoryCRS,
+  cap = TERMINAL_CANARY_WRITE_FLOOR_CAP,
 ): TrajectoryCRS {
-  if (trajectoryMargin(proposed) < CONSTITUTION.TAU_RECOVERY) return proposed;
+  if (marginAtMost(trajectoryMargin(proposed), cap)) return proposed;
   let lo = 0;
   let hi = 1;
   for (let i = 0; i < 48; i += 1) {
     const mid = (lo + hi) / 2;
-    if (trajectoryMargin(interpolateCRS(current, proposed, mid)) < CONSTITUTION.TAU_RECOVERY) lo = mid;
+    if (marginAtMost(trajectoryMargin(interpolateCRS(current, proposed, mid)), cap)) lo = mid;
     else hi = mid;
   }
   const capped = interpolateCRS(current, proposed, lo);
-  if (trajectoryMargin(capped) < CONSTITUTION.TAU_RECOVERY) return capped;
+  if (marginAtMost(trajectoryMargin(capped), cap)) return capped;
   return interpolateCRS(current, proposed, Math.max(0, lo - 1e-9));
 }
 

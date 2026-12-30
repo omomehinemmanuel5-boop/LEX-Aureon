@@ -26,6 +26,8 @@ export interface ClientRecoveryPulseResult {
   canary_passed?: boolean;
   blocked_reason?: AlertBalanceBlockedReason;
   step_applied?: boolean;
+  step_capped?: boolean;
+  capped_reason?: string;
   reason?: string;
   grants_write_authority: false;
 }
@@ -173,6 +175,7 @@ export async function requestClientRecoveryPulse(sessionId: string): Promise<Cli
       n_stable: after.state.nStable, velocity: after.state.velocity,
       sigma_viol: after.state.sigmaViol, canary_passed: after.state.canaryPassed === true,
       step_applied: stepApplied,
+      ...(pulse.step_capped ? { step_capped: true, capped_reason: pulse.capped_reason } : {}),
       ...(status === 'BLOCKED' ? { blocked_reason: 'not_eligible' as const, reason: pulse.reason } : {}),
       ...(withheld ? { blocked_reason: withheld.blocked_reason, reason: withheld.reason } : {}),
       grants_write_authority: false,
