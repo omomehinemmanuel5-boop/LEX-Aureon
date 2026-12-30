@@ -582,10 +582,14 @@ export async function activatePlan(input: {
     const { ensureApprovedDurablePlanManifest } = await import('./action_plan_manifest_producer');
     await ensureApprovedDurablePlanManifest(plan);
   } catch (error) {
-    const { logManifestProducerFailure } = await import('./action_plan_manifest_producer');
+    const { logManifestProducerFailure, classifyManifestProducerReason, recordManifestCoverageLoss } = await import('./action_plan_manifest_producer');
+    const reason = classifyManifestProducerReason(error);
     logManifestProducerFailure({
       ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.planId,
-    }, error instanceof Error ? error.message : 'manifest_producer_failed', error);
+    }, reason, error);
+    recordManifestCoverageLoss({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+    }, reason);
     if (error instanceof Error && error.message === 'action_plan_manifest_conflict') {
       throw new Error('manifest_conflict');
     }

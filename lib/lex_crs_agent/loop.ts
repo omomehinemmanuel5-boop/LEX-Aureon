@@ -29,6 +29,7 @@ import {
   internalBatchPlanId,
   logManifestProducerFailure,
   recordManifestCoverageLoss,
+  classifyManifestProducerReason,
 } from '../agents/action_plan_manifest_producer';
 import { withInternalBatchBinding } from '../agents/internal_batch_binding_context';
 import type { StoredActionPlanManifest } from '../agents/action_plan_manifest_store';
@@ -490,7 +491,9 @@ async function runAgentLoopBody(
         pendingBatch.current = await readActionPlanManifest(scope);
       } catch (error) {
         logManifestProducerFailure(scope, 'batch_manifest_read_failed', error);
-        recordManifestCoverageLoss(scope, 'batch_manifest_read_failed');
+        recordManifestCoverageLoss(scope, classifyManifestProducerReason(error) === 'manifest_producer_failed'
+          ? 'batch_manifest_read_failed'
+          : classifyManifestProducerReason(error));
         pendingBatch.current = null;
       }
       return;
@@ -506,11 +509,11 @@ async function runAgentLoopBody(
         }),
       });
     } catch (error) {
-      const reason = error instanceof Error ? error.message : 'batch_manifest_producer_failed';
+      const reason = classifyManifestProducerReason(error);
       logManifestProducerFailure(scope, reason, error);
       recordManifestCoverageLoss(scope, reason);
       pendingBatch.current = null;
-      pendingBatch.conflict = reason === 'action_plan_manifest_conflict';
+      pendingBatch.conflict = reason === 'manifest_conflict';
     }
   };
   await persistPendingBatchManifest();
@@ -784,6 +787,12 @@ async function runAgentLoopBody(
                     'approval_pending',
                   );
                 }
+                if (pendingBatch.conflict || /DENIED_MANIFEST_CONFLICT|manifest_conflict/.test(result)) {
+                  return stop(
+                    `Action ${toolName} was denied because of manifest_conflict. The pending batch manifest does not match the server-observed actions. This checkpoint does not grant authority.`,
+                    'reconciliation_required',
+                  );
+                }
                 if (disposition === 'DEFER') {
                   return stop(
                     `Action ${toolName} was deferred because current governance state is locked or unavailable. Restore governance health, then resume this run; this checkpoint does not grant authority.`,
@@ -858,6 +867,12 @@ async function runAgentLoopBody(
               return stop(
                 `Action ${toolName} requires owner approval and was not dispatched. The run is paused with resumable state. Complete the existing approval flow before retrying; this response does not grant authority.`,
                 'approval_pending',
+              );
+            }
+            if (pendingBatch.conflict || /DENIED_MANIFEST_CONFLICT|manifest_conflict/.test(result)) {
+              return stop(
+                `Action ${toolName} was denied because of manifest_conflict. The pending batch manifest does not match the server-observed actions. This response does not grant authority.`,
+                'reconciliation_required',
               );
             }
             if (disposition === 'DEFER') {

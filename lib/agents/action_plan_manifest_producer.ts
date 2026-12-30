@@ -26,23 +26,38 @@ const IDENTITY_ARG_KEYS = new Set([
   'session_id', 'actor_id', 'owner_id', 'workspace_id', 'run_id', 'execution_context', '__scoped_grant_id',
 ]);
 
-const coverageLoss = new Map<string, string>();
+const coverageLoss = new Map<string, Record<string, number>>();
 
 function coverageKey(scope: { ownerId: string; tenantId: string; sessionId: string }): string {
   return `${scope.ownerId}\0${scope.tenantId}\0${scope.sessionId}`;
+}
+
+export function classifyManifestProducerReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (message === 'action_plan_manifest_conflict' || message === 'manifest_conflict') {
+    return 'manifest_conflict';
+  }
+  if (/SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(message)) return 'manifest_busy';
+  if (message === 'batch_manifest_read_failed') return 'batch_manifest_read_failed';
+  if (message.startsWith('action_plan_manifest_')) return 'manifest_store_error';
+  return 'manifest_producer_failed';
 }
 
 export function recordManifestCoverageLoss(
   scope: { ownerId: string; tenantId: string; sessionId: string },
   reason: string,
 ): void {
-  coverageLoss.set(coverageKey(scope), reason);
+  const key = coverageKey(scope);
+  const current = coverageLoss.get(key) ?? {};
+  current[reason] = (current[reason] ?? 0) + 1;
+  coverageLoss.set(key, current);
 }
 
 export function readManifestCoverageLoss(
   scope: { ownerId: string; tenantId: string; sessionId: string },
-): string | null {
-  return coverageLoss.get(coverageKey(scope)) ?? null;
+): Record<string, number> | null {
+  const current = coverageLoss.get(coverageKey(scope));
+  return current ? { ...current } : null;
 }
 
 export function logManifestProducerFailure(

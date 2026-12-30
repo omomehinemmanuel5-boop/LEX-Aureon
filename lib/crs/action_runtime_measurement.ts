@@ -71,6 +71,8 @@ export interface ActionRuntimeMeasurementResult {
   reason: string;
   sourceEventCount: number;
   completedActionCount: number;
+  legacy_receipt_count?: number;
+  coverage_loss?: Record<string, number>;
   call_crs?: CallCrsSnapshot;
   canonical?: CanonicalCrsSnapshot;
   post_action_canonical?: CanonicalCrsSnapshot;
@@ -81,6 +83,8 @@ export interface ActionMeasurementSummary {
   reason: string;
   source_event_count: number;
   completed_action_count: number;
+  legacy_receipt_count: number;
+  coverage_loss: Record<string, number> | null;
   call_crs: CallCrsSnapshot | null;
   canonical: CanonicalCrsSnapshot | null;
   post_action_canonical: CanonicalCrsSnapshot | null;
@@ -131,6 +135,8 @@ export function summarizeActionMeasurement(
     reason: result.reason,
     source_event_count: result.sourceEventCount,
     completed_action_count: result.completedActionCount,
+    legacy_receipt_count: result.legacy_receipt_count ?? 0,
+    coverage_loss: result.coverage_loss ?? null,
     call_crs: result.call_crs ?? null,
     canonical: result.canonical ?? null,
     post_action_canonical: result.post_action_canonical ?? null,
@@ -171,6 +177,7 @@ export function buildActionMeasurementFromEvents(
   measuredAt = new Date().toISOString(),
   snapshots?: ActionMeasurementSnapshots,
   manifests: StoredActionPlanManifest[] = [],
+  legacyActionIds: ReadonlySet<string> = new Set(),
 ): ActionRuntimeMeasurementResult {
   if (!Array.isArray(events) || events.length === 0) {
     return withSnapshots({
@@ -196,7 +203,7 @@ export function buildActionMeasurementFromEvents(
     }, snapshots);
   }
 
-  const trajectory = buildBoundTrajectory(events, manifests);
+  const trajectory = buildBoundTrajectory(events, manifests, legacyActionIds);
   const evaluated = evaluateActionEvidence({
     evaluatorId: 'lex-action-receipt-evaluator-v1',
     trajectory: trajectory.nodes,
@@ -251,6 +258,7 @@ export function buildActionMeasurementFromEvents(
       : 'Receipt lineage is structurally valid, but the repository does not yet persist the complete action-plan manifest, effect-intent binding, or per-gate authorization trace required to measure C/R/S independently.',
     sourceEventCount: events.length,
     completedActionCount: validation.completedActionIds.length,
+    legacy_receipt_count: legacyActionIds.size,
   }, snapshots);
 }
 
@@ -261,6 +269,7 @@ function namespacedActionId(planId: string, actionId: string): string {
 function buildBoundTrajectory(
   events: ActionReceiptLineageEvent[],
   manifests: StoredActionPlanManifest[],
+  legacyActionIds: ReadonlySet<string> = new Set(),
 ): { nodes: ActionTrajectoryObservation[]; reason: string } {
   const unavailable = (reason: string) => ({ nodes: [] as ActionTrajectoryObservation[], reason });
   if (!manifests.length) {
@@ -272,10 +281,20 @@ function buildBoundTrajectory(
     list.push(event);
     byAction.set(event.actionId, list);
   }
-  const executed = [...byAction.entries()].map(([actionId, lifecycle]) => ({
-    actionId,
-    lifecycle: [...lifecycle].sort((a, b) => a.eventSequence - b.eventSequence),
-  }));
+  const executed = [...byAction.entries()]
+    .filter(([actionId]) => !legacyActionIds.has(actionId))
+    .map(([actionId, lifecycle]) => ({
+      actionId,
+      lifecycle: [...lifecycle].sort((a, b) => a.eventSequence - b.eventSequence),
+    }));
+  const legacyPlanActions = new Set<string>();
+  for (const [actionId, lifecycle] of byAction.entries()) {
+    if (!legacyActionIds.has(actionId)) continue;
+    const claimed = [...lifecycle].sort((a, b) => a.eventSequence - b.eventSequence)[0];
+    if (claimed.planId && claimed.planActionId) {
+      legacyPlanActions.add(`${claimed.planId}:${claimed.planActionId}`);
+    }
+  }
 
   const manifestsByPlan = new Map(manifests.map(stored => [stored.manifest.planId, stored]));
   for (const item of executed) {
@@ -295,6 +314,7 @@ function buildBoundTrajectory(
       item.lifecycle[0].planId === stored.manifest.planId
       && item.lifecycle[0].manifestHash === stored.manifestHash);
     for (const action of stored.manifest.actions) {
+      if (legacyPlanActions.has(`${stored.manifest.planId}:${action.actionId}`)) continue;
       const match = planExecuted.find(item => item.lifecycle[0].planActionId === action.actionId);
       const started = match?.lifecycle.find(event => event.eventType === 'started');
       const isExecuted = Boolean(started);
@@ -375,6 +395,7 @@ export async function measureActionSession(
     }, snapshots);
   }
   let manifests: StoredActionPlanManifest[] = [];
+  const legacyActionIds = new Set<string>();
   if (receiptRead.events.some(event => receiptClaimsPlanBinding(event))) {
     try {
       manifests = await listActionPlanManifests(scope);
@@ -406,6 +427,7 @@ export async function measureActionSession(
             binding,
           });
           if (legacy.valid && legacy.source === 'approved_durable_plan') {
+            legacyActionIds.add(event.actionId);
             continue;
           }
           return withSnapshots({
@@ -427,18 +449,26 @@ export async function measureActionSession(
       }, snapshots);
     }
   }
-  const measured = buildActionMeasurementFromEvents(receiptRead.events, scope, undefined, snapshots, manifests);
+  const measured = buildActionMeasurementFromEvents(
+    receiptRead.events, scope, undefined, snapshots, manifests, legacyActionIds,
+  );
   const coverage = readManifestCoverageLoss(scope);
-  if (!coverage) return measured;
-  const continuity = measured.measurement?.pillars.find(pillar => pillar.pillar === 'C');
+  const withCoverage = {
+    ...measured,
+    legacy_receipt_count: legacyActionIds.size,
+    ...(coverage ? { coverage_loss: coverage } : {}),
+  };
+  if (!coverage) return withCoverage;
+  const continuity = withCoverage.measurement?.pillars.find(pillar => pillar.pillar === 'C');
+  const coverageText = Object.entries(coverage).map(([reason, count]) => `${reason}:${count}`).join(',');
   if (continuity) {
     continuity.limitations = [
       ...continuity.limitations,
-      `Coverage loss: ${coverage}`,
+      `Coverage loss: ${coverageText}`,
     ];
   }
   return {
-    ...measured,
-    reason: `${measured.reason} Coverage loss: ${coverage}`,
+    ...withCoverage,
+    reason: `${withCoverage.reason} Coverage loss: ${coverageText}`,
   };
 }

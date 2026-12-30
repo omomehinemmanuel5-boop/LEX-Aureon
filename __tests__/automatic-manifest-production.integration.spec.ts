@@ -613,6 +613,37 @@ describe('automatic action-plan manifest production', () => {
       ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
     });
     expect(measurement.status).not.toBe('invalid');
+    expect(measurement.legacy_receipt_count).toBe(1);
+    expect(measurement.measurement?.pillars.find(pillar => pillar.pillar === 'C')?.value).not.toBe(0);
+    expect(measurement.measurement?.pillars.find(pillar => pillar.pillar === 'C')?.status).not.toBe('measured');
+  });
+
+  it('keeps a real plan-binding failure invalid', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const plan = await activateWritePlan('invalid-binding-session', 'owner-invalid-bind');
+    const digest = 'a'.repeat(64);
+    const graph = 'b'.repeat(64);
+    const binding = {
+      planId: plan.draft.planId,
+      manifestHash: 'c'.repeat(64),
+      planActionId: 'step:0',
+      toolName: 'write_file',
+      target: 'docs/wrong.md',
+      argsHash: digest,
+    };
+    for (const eventType of ['admitted', 'started', 'completed'] as const) {
+      await appendActionReceiptEvent({
+        eventId: `invalid-${eventType}`,
+        ownerId: plan.ownerId, tenantId: plan.tenantId, actorId: 'actor-invalid',
+        sessionId: plan.sessionId, actionId: 'invalid-action',
+        eventType, actionHash: digest, parentActionIds: [], provenanceGraphHash: graph,
+        planBinding: binding,
+      });
+    }
+    const measurement = await measureActionSession({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+    });
+    expect(measurement.status).toBe('invalid');
   });
 
   it('fails closed for governed writes when the internal batch manifest conflicts', async () => {
@@ -640,10 +671,14 @@ describe('automatic action-plan manifest production', () => {
     expect(writeFile).not.toHaveBeenCalled();
     expect(result.governance?.[0]).toMatchObject({ tool: 'write_file', approved: false, decision: 'DENIED_LOCKED' });
     expect(result.stop_reason).toBe('reconciliation_required');
+    expect(result.answer).toMatch(/manifest_conflict/);
+    expect(result.answer).not.toMatch(/governance state is locked or unavailable/);
 
     vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
     const measurement = await measureActionSession({ ownerId, tenantId, sessionId });
-    expect(measurement.reason).toMatch(/Coverage loss: action_plan_manifest_conflict/);
+    expect(measurement.coverage_loss).toEqual({ manifest_conflict: 1 });
+    expect(measurement.reason).toMatch(/Coverage loss: manifest_conflict:1/);
+    expect(measurement.reason).not.toMatch(/SQLITE_|database is locked/i);
   });
 
   it('keeps a read containing __provenance approved, matching main', async () => {
