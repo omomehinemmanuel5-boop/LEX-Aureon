@@ -490,7 +490,7 @@ describe('trajectory-aware MCP dispatch', () => {
     const plan = {
       planId: 'plan-composed-postcondition-receipt',
       goal: 'Verify one manifest-bound resource write end to end',
-      authorizedScope: ['write_file'],
+      authorizedScope: ['write_file', 'read_file'],
       riskCeiling: 'write' as const,
       actions: [{
         actionId: 'plan:composed-postcondition:write:0',
@@ -498,6 +498,12 @@ describe('trajectory-aware MCP dispatch', () => {
         declaredIntent: 'Create the approved documentation file',
         risk: 'write' as const,
         arguments: { path: 'docs/composed-test.md', content: 'composed approved content', branch: 'fix/composed-test' },
+      }, {
+        actionId: 'plan:composed-postcondition:follow-up-read:1',
+        toolName: 'read_file',
+        declaredIntent: 'Keep the trajectory active after the verified write',
+        risk: 'read' as const,
+        arguments: { path: 'docs/composed-test.md' },
       }],
     };
     await setTrajectoryState(session, createTrajectoryState(plan));
