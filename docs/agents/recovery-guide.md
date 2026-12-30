@@ -16,7 +16,7 @@ Read it before you retry a denied request.
   in the ALERT band (`0.15 <= M < 0.25`). **NORMAL** means M is at least 0.25.
   A stable VERIFIED session may use `request_recovery_pulse` for a bounded
   balance step; that step resets stability credit and never grants write
-  authority.
+  authority. The step cannot carry M above 0.25.
 - **UNINITIALIZED**: no trajectory exists yet. A consequential call creates one
   at the uniform starting state, which is RESTORING.
 

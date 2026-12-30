@@ -12,7 +12,8 @@ export function bindGovernanceToolSession(
   // the same resolved session as the outer executor, including operator-secret
   // callers that did not explicitly supply session_id.
   if (toolName === 'run_governance' || toolName === 'get_constitutional_state'
-    || toolName === 'request_recovery_pulse' || toolName === 'activate_plan') {
+    || toolName === 'get_trajectory_status' || toolName === 'request_recovery_pulse'
+    || toolName === 'activate_plan') {
     return { ...args, session_id: sessionId };
   }
   return args;
@@ -31,6 +32,7 @@ export function normalizeTrajectoryToolArguments(
   const sessionBoundTools = new Set([
     'run_governance',
     'get_constitutional_state',
+    'get_trajectory_status',
     'request_recovery_pulse',
     'activate_plan',
   ]);
