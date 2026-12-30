@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 process.env.MCP_OPERATOR_SECRET = 'trajectory-test-operator';
 
-const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, getPlanForSession, reservePlanStep, verifyPlanPostcondition, finalizePlanStep, writeFileWithEvidence, canonicalExecutionAllowed } = vi.hoisted(() => ({
+const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, dbTransaction, actionReceiptEvents, actionReceiptSequences, getPlanForSession, reservePlanStep, verifyPlanPostcondition, finalizePlanStep, writeFileWithEvidence, canonicalExecutionAllowed } = vi.hoisted(() => ({
   executeGovernedTool: vi.fn(),
   executeGovernedToolStructured: vi.fn(),
   executeGovernedTrajectoryAction: vi.fn(),
@@ -14,6 +14,9 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
     refresh: (...args: unknown[]) => readCanonicalGovernanceState(...args),
   })),
   dbExecute: vi.fn(),
+  dbTransaction: vi.fn(),
+  actionReceiptEvents: [] as Array<Record<string, unknown>>,
+  actionReceiptSequences: new Map<string, number>(),
   getPlanForSession: vi.fn(async () => undefined),
   reservePlanStep: vi.fn(),
   verifyPlanPostcondition: vi.fn(async () => true),
@@ -75,7 +78,7 @@ vi.mock('@/lib/db', () => ({
 // in-memory table simulation — same approach as trajectory-session-store.spec.ts
 // — rather than needing a real DB connection for this dispatch-routing test.
 vi.mock('../lib/db', () => ({
-  getClient: () => ({ execute: dbExecute }),
+  getClient: () => ({ execute: dbExecute, transaction: dbTransaction }),
   runZTrajMigrations: vi.fn(async () => {}),
 }));
 
@@ -147,7 +150,8 @@ vi.mock('../lib/lex_crs_agent/tools', async (importOriginal) => {
 // invoke the real toolFn it's given.
 import { declare_trajectory_plan, simulate_agent_plan } from '../lib/lex_crs_agent/tools';
 import { getTrajectoryState, clearTrajectoryState, setTrajectoryState } from '../lib/agents/trajectory_session_store';
-import { createTrajectoryState } from '../lib/agents/trajectory_governance';
+import { createTrajectoryState, hashTrajectoryArguments } from '../lib/agents/trajectory_governance';
+import { appendActionReceiptEvent } from '../lib/agents/action_receipt_store';
 import { POST, maxDuration } from '../app/api/mcp/route';
 import { hasSafePlanExecutionWindow, MCP_PLAN_FINALIZATION_RESERVE_MS, MCP_PLAN_MIN_EXECUTION_WINDOW_MS, MCP_PLAN_STEP_DEADLINE_MS, MCP_ROUTE_MAX_DURATION_MS, MCP_TOOL_DEADLINE_MS, mcpExecutionDeadlineMs } from '../lib/agents/mcp_execution_deadline';
 
@@ -175,6 +179,67 @@ describe('simulation risk summary', () => {
     expect(output.memory_persisted).toBe(false);
   });
 });
+
+
+function installFakeActionReceiptStore() {
+  dbTransaction.mockImplementation(async () => {
+    const stagedEvents = [...actionReceiptEvents];
+    const stagedSequences = new Map(actionReceiptSequences);
+    let closed = false;
+    const scopeKey = (owner: unknown, tenant: unknown, session: unknown) =>
+      [owner, tenant, session].map(String).join('|');
+    return {
+      async execute({ sql, args }: { sql: string; args: unknown[] }) {
+        if (closed) throw new Error('transaction_closed');
+        if (sql.includes('SELECT event_type, action_hash, parent_action_ids, provenance_graph_hash')) {
+          return { rows: stagedEvents.filter(row => row.owner_id === args[0]
+            && row.tenant_id === args[1] && row.session_id === args[2] && row.action_id === args[3]) };
+        }
+        if (sql.includes("event_type = 'completed'") && sql.includes('action_id IN')) {
+          const key = scopeKey(args[0], args[1], args[2]);
+          const parents = new Set(args.slice(3).map(String));
+          return { rows: stagedEvents.filter(row =>
+            scopeKey(row.owner_id, row.tenant_id, row.session_id) === key
+            && row.event_type === 'completed' && parents.has(String(row.action_id)))
+            .map(row => ({ action_id: row.action_id })) };
+        }
+        if (sql.startsWith('INSERT OR IGNORE INTO action_receipt_sequences')) {
+          const key = scopeKey(args[0], args[1], args[2]);
+          if (!stagedSequences.has(key)) stagedSequences.set(key, 0);
+          return { rowsAffected: 1, rows: [] };
+        }
+        if (sql.startsWith('UPDATE action_receipt_sequences')) {
+          const key = scopeKey(args[0], args[1], args[2]);
+          if (!stagedSequences.has(key)) return { rowsAffected: 0, rows: [] };
+          stagedSequences.set(key, stagedSequences.get(key)! + 1);
+          return { rowsAffected: 1, rows: [] };
+        }
+        if (sql.startsWith('SELECT last_sequence')) {
+          return { rows: [{ last_sequence: stagedSequences.get(scopeKey(args[0], args[1], args[2])) }] };
+        }
+        if (sql.includes('INSERT INTO action_receipt_events')) {
+          const [event_id, owner_id, tenant_id, actor_id, session_id, action_id,
+            event_sequence, event_type, action_hash, parent_action_ids,
+            provenance_graph_hash, decision_receipt_id] = args;
+          stagedEvents.push({
+            event_id, owner_id, tenant_id, actor_id, session_id, action_id,
+            event_sequence, event_type, action_hash, parent_action_ids,
+            provenance_graph_hash, decision_receipt_id,
+          });
+          return { rowsAffected: 1, rows: [] };
+        }
+        throw new Error('unhandled_action_receipt_sql:' + sql);
+      },
+      async commit() {
+        closed = true;
+        actionReceiptEvents.splice(0, actionReceiptEvents.length, ...stagedEvents);
+        actionReceiptSequences.clear();
+        for (const [key, value] of stagedSequences) actionReceiptSequences.set(key, value);
+      },
+      async rollback() { closed = true; },
+    };
+  });
+}
 
 function request(body: Record<string, unknown>) {
   return new Request('http://localhost/api/mcp', {
@@ -367,6 +432,122 @@ describe('trajectory-aware MCP dispatch', () => {
     });
     expect(finalizePlanStep).toHaveBeenCalledOnce();
     expect(finalizePlanStep.mock.calls[0]?.[0]).toMatchObject({ outcome: 'completed' });
+  });
+
+
+  it('composes the real route and trajectory executor through resource verification into durable completed action receipts', async () => {
+    const session = 'composed-postcondition-receipt-session';
+    installFakeActionReceiptStore();
+    actionReceiptEvents.splice(0, actionReceiptEvents.length);
+    actionReceiptSequences.clear();
+
+    const actualTrajectory = await vi.importActual<typeof import('../lib/agents/trajectory_executor')>(
+      '../lib/agents/trajectory_executor',
+    );
+    executeGovernedTrajectoryAction.mockImplementation((...args: Parameters<typeof actualTrajectory.executeGovernedTrajectoryAction>) =>
+      actualTrajectory.executeGovernedTrajectoryAction(...args));
+
+    executeGovernedToolStructured.mockImplementation(async (...args: unknown[]) => {
+      const [toolName, actionArgs, toolFn, sessionId, , actorId, signal, , ownerId, tenantId, , , verifier] = args as [
+        string, Record<string, unknown>,
+        (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>,
+        string, unknown, string, AbortSignal, unknown, string, string | null, unknown, unknown,
+        ((result: string) => Promise<{ status: 'verified' | 'failed' | 'unknown'; summary: string }>) | undefined,
+      ];
+      const actionId = 'composed:' + sessionId + ':' + toolName;
+      const identity = {
+        ownerId: ownerId || 'operator',
+        tenantId: tenantId || 'tenant-composed',
+        actorId: actorId || 'integration-test',
+        sessionId,
+        actionId,
+        actionHash: 'a'.repeat(64),
+        parentActionIds: [],
+        provenanceGraphHash: 'b'.repeat(64),
+      };
+      const append = (eventType: 'admitted' | 'started' | 'completed' | 'failed' | 'unverified', sequence: number) =>
+        appendActionReceiptEvent({
+          ...identity,
+          eventId: 'composed-event-' + sequence,
+          eventType,
+          decisionReceiptId: 'composed-governance-receipt',
+        });
+      await append('admitted', 1);
+      await append('started', 2);
+      const result = await toolFn(actionArgs, signal);
+      const verification = verifier
+        ? await verifier(result)
+        : { status: 'unknown' as const, summary: 'No resource verifier was supplied.' };
+      await append(verification.status === 'verified' ? 'completed'
+        : verification.status === 'failed' ? 'failed' : 'unverified', 3);
+      return {
+        result, approved: true, decision: 'APPROVED', disposition: 'ALLOW',
+        receiptId: 'composed-governance-receipt', verification,
+      };
+    });
+
+    const plan = {
+      planId: 'plan-composed-postcondition-receipt',
+      goal: 'Verify one manifest-bound resource write end to end',
+      authorizedScope: ['write_file'],
+      riskCeiling: 'write' as const,
+      actions: [{
+        actionId: 'plan:composed-postcondition:write:0',
+        toolName: 'write_file',
+        declaredIntent: 'Create the approved documentation file',
+        risk: 'write' as const,
+        arguments: { path: 'docs/composed-test.md', content: 'composed approved content', branch: 'fix/composed-test' },
+      }],
+    };
+    await setTrajectoryState(session, createTrajectoryState(plan));
+    const executionArgs = {
+      path: 'docs/composed-test.md', content: 'composed approved content',
+      branch: 'fix/composed-test', repo: 'omomehinemmanuel5-boop/LEX-Aureon', session_id: session,
+    };
+    const manifestWrite = {
+      index: 0, path: executionArgs.path, op: 'create',
+      expected_before_sha: null, result_sha256: 'c'.repeat(64), message_sha256: 'd'.repeat(64),
+    };
+    getPlanForSession.mockResolvedValueOnce({
+      planId: 'durable-plan-composed-test', ownerId: 'operator', tenantId: 'tenant-composed', sessionId: session,
+      status: 'ACTIVE', manifestHash: 'manifest-hash-composed-test', trajectoryPlanId: plan.planId,
+      manifest: { branch: 'fix/composed-test', base: 'main', writes: [manifestWrite], pr: null },
+      version: 1,
+    } as never);
+    const planContext = {
+      kind: 'plan_step', planId: 'durable-plan-composed-test', manifestHash: 'manifest-hash-composed-test',
+      stepIndex: 0, toolName: 'write_file', ownerId: 'operator', tenantId: 'tenant-composed', sessionId: session,
+      argsHash: hashTrajectoryArguments(executionArgs),
+      reservationId: 'reservation-composed-test', resultSha256: 'c'.repeat(64), expectedBeforeSha: null,
+    };
+    reservePlanStep.mockResolvedValueOnce({ context: planContext, executionArgs });
+    readCanonicalGovernanceState.mockResolvedValue({
+      available: true, state: { C: 0.4, R: 0.3, S: 0.3, M: 0.3 },
+    });
+    writeFileWithEvidence.mockResolvedValueOnce({
+      status: 'committed', commitSha: 'a'.repeat(40), blobSha: 'b'.repeat(40),
+      resultSha256: 'c'.repeat(64), displayText: 'WRITE_COMMITTED',
+    });
+    verifyPlanPostcondition.mockImplementationOnce(async (_context, evidence) =>
+      evidence?.commit_sha === 'a'.repeat(40)
+      && evidence?.blob_sha === 'b'.repeat(40)
+      && evidence?.result_sha256 === 'c'.repeat(64));
+
+    const response = await call('write_file', {
+      ...executionArgs, approval_token: 'synthetic-approved-token',
+    });
+
+    expect(response.status).toBe(200);
+    expect(executeGovernedTrajectoryAction).toHaveBeenCalledOnce();
+    expect(executeGovernedToolStructured).toHaveBeenCalledOnce();
+    expect(writeFileWithEvidence).toHaveBeenCalledOnce();
+    expect(verifyPlanPostcondition).toHaveBeenCalledOnce();
+    expect(finalizePlanStep).toHaveBeenCalledOnce();
+    expect(finalizePlanStep.mock.calls[0]?.[0]).toMatchObject({ outcome: 'completed' });
+    expect(actionReceiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'completed']);
+    expect(actionReceiptEvents.map(event => event.event_sequence)).toEqual([1, 2, 3]);
+    expect(actionReceiptEvents.every(event => event.session_id === session)).toBe(true);
+    expect((await getTrajectoryState(session))?.currentStep).toBe(1);
   });
 
   it('with no declared plan, dispatches through bare executeGovernedTool as before', async () => {
