@@ -628,8 +628,11 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
         includeToolTelemetry: true,
       });
       const state = canonical.state;
+      const uninitialized = state.healthBand === 'UNINITIALIZED' || state.trajectoryAvailable === false;
       const nextStep = !canonical.available
         ? 'Canonical storage is unavailable; execution remains fail-closed.'
+        : uninitialized
+          ? 'This session has no canonical trajectory yet. Read-only diagnostics are available. Writes remain blocked until the existing bootstrap path initializes z_traj; a read never creates write eligibility.'
         : state.M < CONSTITUTION.TAU_FLOOR
           ? 'Quarantined below the hard floor; only operator recovery diagnostics are actionable.'
           : state.M < CONSTITUTION.TAU_RECOVERY
@@ -648,10 +651,10 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
       return JSON.stringify({
         session_id: state.sessionId,
         available: canonical.available,
-        C: state.C,
-        R: state.R,
-        S: state.S,
-        M: state.M,
+        C: uninitialized ? null : state.C,
+        R: uninitialized ? null : state.R,
+        S: uninitialized ? null : state.S,
+        M: uninitialized ? null : state.M,
         health_band: state.healthBand,
         recovery_state: state.recoveryState,
         recovery_meaning: state.recoveryMeaning ?? state.recoveryState,
@@ -674,7 +677,8 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
         state_version: state.version,
         state_fingerprint: state.stateFingerprint ?? null,
         gate_snapshot: {
-          C: state.C, R: state.R, S: state.S, M: state.M,
+          C: uninitialized ? null : state.C, R: uninitialized ? null : state.R,
+          S: uninitialized ? null : state.S, M: uninitialized ? null : state.M,
           health_band: state.healthBand,
           recovery_state: state.recoveryState,
           session_lifecycle: state.sessionLifecycle ?? 'UNINITIALIZED',

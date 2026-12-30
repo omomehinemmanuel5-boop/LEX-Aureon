@@ -9,7 +9,7 @@ This note records the authorization invariants for bounded coding work. It does 
 3. Irreversible or external effects always need exact-effect human approval, even inside an envelope.
 4. An agent may request an envelope. Only a human owner approval can activate it. An agent cannot self-approve.
 5. Envelope revocation is checked at consumption time and takes effect immediately.
-6. Fresh-session reads may inspect state. They do not create write eligibility. Writes on an uninitialized session remain denied until the session is initialized by the existing write/bootstrap path.
+6. Fresh-session reads may inspect state. `get_constitutional_state`, `get_recent_receipts`, `get_trajectory_status`, and `query_database` SELECT answer read-only on an uninitialized session and report `UNINITIALIZED` with null CRS. They do not persist `z_traj` and do not create write eligibility. Writes on an uninitialized session remain denied until the session is initialized by the existing write/bootstrap path.
 7. Plan steps bound to an active approved manifest do not need per-action approval metadata. `reservePlanStep` still enforces manifest hash, order, branch head, expiry, and receipt binding.
 
 ## Reversibility

@@ -905,7 +905,11 @@ async function executeGovernedToolStructuredInternal(
     // An explicitly registered bootstrap capability may initialize an
     // UNINITIALIZED session; do not let the absent trajectory block recovery.
     enforceFloor: toolName !== 'request_recovery_pulse'
-      && !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true),
+      && !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true)
+      // Absent trajectory is missing state, not a measured floor breach.
+      // Read-only diagnostics may inspect an uninitialized session; writes
+      // remain denied by the canonical uninitialized gate above.
+      && !(canonicalRead.state.healthBand === 'UNINITIALIZED' && actionCapability === 'read'),
     governanceAvailable: canonicalRead.available,
   });
 
