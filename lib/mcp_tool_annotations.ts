@@ -12,6 +12,9 @@ export interface McpToolAnnotations {
 const PUBLIC_TOOL_ANNOTATIONS: Record<string, McpToolAnnotations> = {
   run_governance: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   request_approval: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  request_approval_envelope: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  activate_approval_envelope: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  list_pending_approvals: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   get_constitutional_state: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   request_recovery_pulse: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   draft_plan: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },

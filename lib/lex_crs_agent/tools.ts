@@ -628,8 +628,11 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
         includeToolTelemetry: true,
       });
       const state = canonical.state;
+      const uninitialized = state.healthBand === 'UNINITIALIZED' || state.trajectoryAvailable === false;
       const nextStep = !canonical.available
         ? 'Canonical storage is unavailable; execution remains fail-closed.'
+        : uninitialized
+          ? 'This session has no canonical trajectory yet. Read-only diagnostics are available. Writes remain blocked until the existing bootstrap path initializes z_traj; a read never creates write eligibility.'
         : state.M < CONSTITUTION.TAU_FLOOR
           ? 'Quarantined below the hard floor; only operator recovery diagnostics are actionable.'
           : state.M < CONSTITUTION.TAU_RECOVERY
@@ -648,10 +651,10 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
       return JSON.stringify({
         session_id: state.sessionId,
         available: canonical.available,
-        C: state.C,
-        R: state.R,
-        S: state.S,
-        M: state.M,
+        C: uninitialized ? null : state.C,
+        R: uninitialized ? null : state.R,
+        S: uninitialized ? null : state.S,
+        M: uninitialized ? null : state.M,
         health_band: state.healthBand,
         recovery_state: state.recoveryState,
         recovery_meaning: state.recoveryMeaning ?? state.recoveryState,
@@ -674,7 +677,8 @@ export async function get_constitutional_state({ session_id }: { session_id?: st
         state_version: state.version,
         state_fingerprint: state.stateFingerprint ?? null,
         gate_snapshot: {
-          C: state.C, R: state.R, S: state.S, M: state.M,
+          C: uninitialized ? null : state.C, R: uninitialized ? null : state.R,
+          S: uninitialized ? null : state.S, M: uninitialized ? null : state.M,
           health_band: state.healthBand,
           recovery_state: state.recoveryState,
           session_lifecycle: state.sessionLifecycle ?? 'UNINITIALIZED',
@@ -1664,6 +1668,9 @@ export const TOOL_REGISTRY: Record<string, (args: Record<string, unknown>, signa
   // Control-plane issuance is handled directly by the authenticated MCP route.
   // This registry entry exists for coverage/manifest completeness but is inert.
   authorize_tool_action:   async () => 'Error: authorize_tool_action is a control-plane operation and cannot execute through the ordinary tool registry.',
+  request_approval_envelope: async () => 'Error: request_approval_envelope requires authenticated MCP route context.',
+  activate_approval_envelope: async () => 'Error: activate_approval_envelope requires authenticated MCP route context.',
+  list_pending_approvals: async () => 'Error: list_pending_approvals requires authenticated MCP route context.',
 };
 
 // ── Tool definitions for LLMs ─────────────────────────────────────────────────
@@ -1675,6 +1682,40 @@ const REPO_PARAM = {
 };
 
 export const TOOL_DEFINITIONS = [
+  {
+    name: 'request_approval_envelope',
+    description: 'Request one human-approved bounded envelope for reversible repository tools. This creates a pending owner approval and never activates the envelope. An agent cannot self-approve. After the owner approves the exact envelope, call activate_approval_envelope with the returned envelope_id, envelope_hash, and approval_request_id.',
+    parameters: {
+      type: 'object',
+      properties: {
+        allowed_tools: { type: 'array', items: { type: 'string' } },
+        branch_prefixes: { type: 'array', items: { type: 'string' } },
+        path_prefixes: { type: 'array', items: { type: 'string' } },
+        max_uses: { type: 'integer', minimum: 1, maximum: 20 },
+        risk_ceiling: { type: 'string', enum: ['write', 'external'] },
+        expires_at: { type: 'string', description: 'ISO timestamp no more than 60 minutes ahead.' },
+      },
+      required: ['allowed_tools', 'path_prefixes', 'max_uses', 'expires_at'],
+    },
+  },
+  {
+    name: 'activate_approval_envelope',
+    description: 'Activate a previously requested envelope after the owner approved the exact envelope hash. Requires approval_request_id from the human approval flow. Activation never bypasses CRS, recovery, taint, mandate, or receipt gates.',
+    parameters: {
+      type: 'object',
+      properties: {
+        envelope_id: { type: 'string' },
+        envelope_hash: { type: 'string' },
+        approval_request_id: { type: 'string' },
+      },
+      required: ['envelope_id', 'envelope_hash', 'approval_request_id'],
+    },
+  },
+  {
+    name: 'list_pending_approvals',
+    description: 'List pending exact-action approval requests for this authenticated session so an owner can review them together. Listing does not approve or execute anything.',
+    parameters: { type: 'object', properties: {} },
+  },
   {
     name: 'request_approval',
     description: 'Create a pending request for a consequential action. Lex binds it to the authenticated caller, session, tool, and exact arguments. It does not authorize execution. Tell the user to open the returned approval_url and tap Approve this exact action; after approval, resume the same tool with the returned request_id as approval_request_id and unchanged arguments.',

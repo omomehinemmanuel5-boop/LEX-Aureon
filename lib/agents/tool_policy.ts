@@ -53,7 +53,7 @@ export const NON_MUTATING_GOVERNANCE_TOOL_NAMES = [
   'review_agent_action', 'narrate_origin', 'run_recovery_canary',
   'simulate_agent_plan', 'read_directory', 'list_files', 'read_memory',
   'search_memory', 'fetch_page', 'http_get', 'get_file', 'read_json', 'parse_csv',
-  'cat', 'head', 'tail', 'grep', 'find', 'ls', 'dir', 'glob',
+  'cat', 'head', 'tail', 'grep', 'find', 'ls', 'dir', 'glob', 'query_database',
 ] as const;
 
 /**
@@ -80,7 +80,7 @@ export const NON_MUTATING_GOVERNANCE_TOOLS: ReadonlySet<string> = new Set(NON_MU
 export const KERNEL_GATED_WRITE_TOOLS: ReadonlySet<string> = new Set(KERNEL_GATED_WRITE_TOOL_NAMES);
 
 export function isReadOnlyGovernanceTool(name: string, args: Record<string, unknown> = {}): boolean {
-  if (name === 'execute_sql') {
+  if (name === 'execute_sql' || name === 'query_database') {
     const sql = typeof args.sql === 'string' ? args.sql : typeof args.query === 'string' ? args.query : '';
     return classifyDatabaseOperation(sql) === 'read';
   }

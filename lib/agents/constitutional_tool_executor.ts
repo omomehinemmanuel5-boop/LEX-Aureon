@@ -50,7 +50,9 @@ import { healthBand } from '../health_band';
 import { getZTraj, recordZTrajObservation } from '../kv';
 import { advanceRecoveryPlane, shouldAdvanceRecoveryPlane } from './recovery_runtime';
 import { approvalArgsHash, consumeApprovalRequest, getApprovalRequestStatus, releaseConsumedApprovalRequest } from '../approval_requests';
-import { consumeScopedGrant } from '../scoped_grants';
+import { consumeScopedGrant, findMatchingScopedGrant } from '../scoped_grants';
+import { findMatchingApprovalEnvelope } from '../approval_envelopes';
+import { classifyReversibility } from '../reversibility';
 import { findPrincipalDelegation } from './principal_delegation_store';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
 import { UnknownExternalSideEffectError } from './external_side_effect';
@@ -94,6 +96,8 @@ const APPROVAL_CONTROL_TOOLS = new Set(['request_approval']);
 // their fixed handler. Consequential tools remain mandate-gated.
 const PRINCIPAL_MANDATE_EXEMPT_CONTROL_PLANE_TOOLS = new Set([
   'request_approval',
+  'request_approval_envelope',
+  'list_pending_approvals',
   'run_governance',
   'request_recovery_pulse',
 ]);
@@ -105,7 +109,7 @@ export function isPrincipalMandateExemptControlPlaneTool(toolName: string): bool
 
 // Only these existing governance-decision tools suppress generic medium-risk
 // approval prompts. Recovery still passes its own action-CRS and canonical gates.
-const GENERIC_APPROVAL_EXEMPT_CONTROL_PLANE_TOOLS = new Set(['request_approval', 'run_governance']);
+const GENERIC_APPROVAL_EXEMPT_CONTROL_PLANE_TOOLS = new Set(['request_approval', 'request_approval_envelope', 'list_pending_approvals', 'run_governance']);
 
 /**
  * Control-plane admission is not external-effect authorization. These fixed
@@ -497,7 +501,16 @@ async function executeGovernedToolStructuredInternal(
 ): Promise<GovernedToolExecutionInternal> {
   // Internal grant metadata is injected only by the authenticated MCP route after a read-only match.
   // Strip it before hashing arguments, classification, or invoking any tool adapter.
-  const scopedGrantId = typeof args.__scoped_grant_id === 'string' ? args.__scoped_grant_id : undefined;
+  let scopedGrantId = typeof args.__scoped_grant_id === 'string' ? args.__scoped_grant_id : undefined;
+  if (!scopedGrantId && classifyReversibility(toolName, args).envelopeEligible) {
+    const envelope = await findMatchingApprovalEnvelope({
+      ownerId, tenantId: tenantId ?? '', sessionId, toolName, args,
+    }).catch(() => null);
+    const grant = envelope ?? await findMatchingScopedGrant({
+      ownerId, toolName, args,
+    }).catch(() => null);
+    if (grant) scopedGrantId = grant.grant_id;
+  }
   if (scopedGrantId || '__provenance' in args || '__lex_provenance' in args) {
     args = { ...args };
     if (scopedGrantId) delete args.__scoped_grant_id;
@@ -910,7 +923,11 @@ async function executeGovernedToolStructuredInternal(
     // An explicitly registered bootstrap capability may initialize an
     // UNINITIALIZED session; do not let the absent trajectory block recovery.
     enforceFloor: toolName !== 'request_recovery_pulse'
-      && !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true),
+      && !(canonicalRead.state.healthBand === 'UNINITIALIZED' && capability.bootstrapAllowed === true)
+      // Absent trajectory is missing state, not a measured floor breach.
+      // Read-only diagnostics may inspect an uninitialized session; writes
+      // remain denied by the canonical uninitialized gate above.
+      && !(canonicalRead.state.healthBand === 'UNINITIALIZED' && actionCapability === 'read'),
     governanceAvailable: canonicalRead.available,
   });
 
@@ -1722,6 +1739,7 @@ async function executeGovernedToolStructuredInternal(
     try {
       scopedGrantUse = await consumeScopedGrant({
         grantId: scopedGrantId, ownerId, toolName, args, sessionId, actorId,
+        tenantId: tenantId ?? '',
       });
     } catch {
       scopedGrantUse = null;

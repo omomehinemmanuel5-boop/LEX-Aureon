@@ -118,7 +118,8 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/approval_requests', () => ({ createApprovalRequest, getApprovalRequestStatus }));
-vi.mock('@/lib/scoped_grants', () => ({ findMatchingScopedGrant }));
+vi.mock('@/lib/scoped_grants', () => ({ findMatchingScopedGrant, consumeScopedGrant: vi.fn(async () => null) }));
+vi.mock('@/lib/approval_envelopes', () => ({ findMatchingApprovalEnvelope: vi.fn(async () => null) }));
 
 vi.mock('../lib/agents/canonical_governance_state', () => ({
   ensureCanonicalTrajectoryState,

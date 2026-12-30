@@ -1,4 +1,4 @@
-import { getPlan } from './plan_approval';
+import { getPlan, planStepToolAt, type PlanManifest } from './plan_approval';
 import { hashTrajectoryArguments } from './trajectory_governance';
 import {
   findManifestAction,
@@ -110,11 +110,10 @@ async function verifyAgainstApprovedPlan(
   if (!Number.isSafeInteger(stepIndex) || stepIndex < 0) {
     return fail('off_manifest_action', 'approved_durable_plan');
   }
-  const write = plan.manifest.writes[stepIndex];
-  const isPrStep = stepIndex === plan.manifest.writes.length && Boolean(plan.manifest.pr);
-  if (!write && !isPrStep) return fail('off_manifest_action', 'approved_durable_plan');
-  const expectedTool = write ? 'write_file' : 'open_pr';
-  const expectedTarget = write ? write.path : (plan.manifest.pr?.base ?? null);
+  const expectedTool = planStepToolAt(plan.manifest, stepIndex);
+  if (!expectedTool) return fail('off_manifest_action', 'approved_durable_plan');
+  const expectedTarget = durablePlanStepTarget(plan.manifest, stepIndex, expectedTool);
+  if (expectedTarget === undefined) return fail('off_manifest_action', 'approved_durable_plan');
   if (claimed.toolName !== expectedTool || binding.toolName !== expectedTool) {
     return fail('manifest_tool_mismatch', 'approved_durable_plan');
   }
@@ -164,6 +163,24 @@ export async function verifyActionReceiptPlanBinding(input: {
   }
 }
 
+function durablePlanStepTarget(
+  manifest: PlanManifest,
+  stepIndex: number,
+  toolName: string,
+): string | null | undefined {
+  if (toolName === 'create_branch') return manifest.branch;
+  if (toolName === 'write_file') {
+    const writeIndex = stepIndex - (manifest.create_branch ? 1 : 0);
+    return manifest.writes[writeIndex]?.path;
+  }
+  if (toolName === 'patch_file') {
+    const patchIndex = stepIndex - (manifest.create_branch ? 1 : 0) - manifest.writes.length;
+    return manifest.patches?.[patchIndex]?.path;
+  }
+  if (toolName === 'open_pr') return manifest.pr?.base ?? null;
+  return undefined;
+}
+
 export function claimedActionFromArgs(
   toolName: string,
   args: Record<string, unknown>,
@@ -175,7 +192,9 @@ export function claimedActionFromArgs(
       ? args.target
       : typeof args.base === 'string' && args.base.trim()
         ? args.base
-        : null;
+        : typeof args.branch === 'string' && args.branch.trim()
+          ? args.branch
+          : null;
   return { toolName, target, argsHash };
 }
 

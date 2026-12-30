@@ -28,6 +28,9 @@ const grant: ScopedGrantRecord = {
   expires_at: now + 60 * 60 * 1000,
   revoked_at: null,
   created_at: now,
+  envelope_id: null,
+  tenant_id: null,
+  session_id: null,
 };
 
 let rows: Array<Record<string, unknown>>;
@@ -43,6 +46,7 @@ function installDb() {
       rows.push({
         grant_id: args[0], owner_id: args[1], allowed_tools: args[2], branch_prefixes: args[3],
         path_prefixes: args[4], max_uses: args[5], uses: 0, expires_at: args[6], revoked_at: null, created_at: args[7],
+        envelope_id: args[8] ?? null, tenant_id: args[9] ?? null, session_id: args[10] ?? null,
       });
       return { rowsAffected: 1, rows: [] };
     }
@@ -140,10 +144,11 @@ describe('scoped branch grants — safety contract', () => {
     expect(scopedGrantMatchesAction(grant, action('patch_file', { branch: 'govern/scoped', path: 'docs\\\\..\\\\.env' }))).toBe(false);
   });
 
-  it('requires open_pr base main and a scoped non-main head', () => {
-    expect(scopedGrantMatchesAction(grant, action('open_pr', { head: 'govern/scoped', base: 'release' }))).toBe(false);
-    expect(scopedGrantMatchesAction(grant, action('open_pr', { head: 'main', base: 'main' }))).toBe(false);
-    expect(scopedGrantMatchesAction(grant, action('open_pr', { head: 'govern/scoped', base: 'main' }))).toBe(true);
+  it('allows only a draft open_pr to a non-main scoped base and never a main head', () => {
+    expect(scopedGrantMatchesAction(grant, action('open_pr', { head: 'govern/scoped', base: 'govern/release', draft: true }))).toBe(true);
+    expect(scopedGrantMatchesAction(grant, action('open_pr', { head: 'govern/scoped', base: 'govern/release' }))).toBe(false);
+    expect(scopedGrantMatchesAction(grant, action('open_pr', { head: 'main', base: 'main', draft: true }))).toBe(false);
+    expect(scopedGrantMatchesAction(grant, action('open_pr', { head: 'govern/scoped', base: 'main', draft: true }))).toBe(false);
   });
 
   it('does not authorize tools outside the four-tool allowlist', () => {

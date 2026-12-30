@@ -13,6 +13,9 @@ import { env } from '../env';
 export const PUBLIC_MCP_TOOLS = new Set([
   'run_governance',
   'request_approval',
+  'request_approval_envelope',
+  'activate_approval_envelope',
+  'list_pending_approvals',
   'get_constitutional_state',
   'request_recovery_pulse',
   'draft_plan',
