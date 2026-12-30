@@ -39,8 +39,24 @@ export function classifyManifestProducerReason(error: unknown): string {
   }
   if (/SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(message)) return 'manifest_busy';
   if (message === 'batch_manifest_read_failed') return 'batch_manifest_read_failed';
+  if (/hash_mismatch|payload_invalid|json_invalid|scope_mismatch|plan_id_mismatch|source_mismatch|created_at_mismatch/.test(message)) {
+    return 'manifest_conflict';
+  }
   if (message.startsWith('action_plan_manifest_')) return 'manifest_store_error';
   return 'manifest_producer_failed';
+}
+
+export function planStepManifestFailureReason(error: unknown): 'manifest_conflict' | 'manifest_store_unavailable' | null {
+  const reason = classifyManifestProducerReason(error);
+  if (reason === 'manifest_conflict') return 'manifest_conflict';
+  if (reason === 'manifest_busy' || reason === 'manifest_store_error' || reason === 'manifest_producer_failed') {
+    return 'manifest_store_unavailable';
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (message === 'manifest_store_unavailable' || message === 'manifest_producer_failed') {
+    return 'manifest_store_unavailable';
+  }
+  return null;
 }
 
 export function recordManifestCoverageLoss(

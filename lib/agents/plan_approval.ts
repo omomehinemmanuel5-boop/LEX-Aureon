@@ -836,14 +836,15 @@ export async function reservePlanStep(input: {
     const { ensureApprovedDurablePlanManifest } = await import('./action_plan_manifest_producer');
     await ensureApprovedDurablePlanManifest(plan);
   } catch (error) {
-    if (error instanceof Error && (
-      error.message === 'action_plan_manifest_conflict'
-      || error.message === 'manifest_conflict'
-      || error.message.startsWith('action_plan_manifest_')
-    )) {
-      throw new Error('manifest_conflict');
+    const { planStepManifestFailureReason, logManifestProducerFailure } = await import('./action_plan_manifest_producer');
+    const reason = planStepManifestFailureReason(error);
+    if (reason) {
+      logManifestProducerFailure({
+        ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.planId,
+      }, reason, error);
+      throw new Error(reason);
     }
-    throw error instanceof Error ? error : new Error('manifest_producer_failed');
+    throw error instanceof Error ? error : new Error('manifest_store_unavailable');
   }
   const index = state.currentStep;
   await assertPlanBranchHead(plan, index);

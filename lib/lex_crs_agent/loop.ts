@@ -49,8 +49,14 @@ export interface GovernanceRecord {
   receipt_id: string | null;
   /** Normalized authorization outcome; optional for backward-compatible checkpoints. */
   disposition?: GovernanceDisposition;
+  /** Structured denial code from the executor. Never inferred from tool output text. */
+  denial_reason?: string;
   /** Compact descriptive measurement; raw source evidence remains in receipt storage. */
   action_measurement?: ActionMeasurementSummary;
+}
+
+function isManifestConflictDenial(record: GovernanceRecord | undefined): boolean {
+  return record?.decision === 'DENIED_MANIFEST_CONFLICT' || record?.denial_reason === 'manifest_conflict';
 }
 
 function governanceDisposition(record: GovernanceRecord | undefined): GovernanceDisposition | null {
@@ -218,6 +224,7 @@ export function buildLoopTools(
           records.push({
             tool: name, approved: execution.approved, decision: execution.decision,
             receipt_id: execution.receiptId, disposition: execution.disposition,
+            ...(execution.denial_reason ? { denial_reason: execution.denial_reason } : {}),
             ...(execution.actionMeasurement ? { action_measurement: summarizeActionMeasurement(execution.actionMeasurement) } : {}),
           });
           return execution.result;
@@ -243,6 +250,7 @@ export function buildLoopTools(
       records.push({
         tool: 'patch_file', approved: execution.approved, decision: execution.decision,
         receipt_id: execution.receiptId, disposition: execution.disposition,
+        ...(execution.denial_reason ? { denial_reason: execution.denial_reason } : {}),
         ...(execution.actionMeasurement ? { action_measurement: summarizeActionMeasurement(execution.actionMeasurement) } : {}),
       });
       return execution.result;
@@ -787,7 +795,7 @@ async function runAgentLoopBody(
                     'approval_pending',
                   );
                 }
-                if (pendingBatch.conflict || /DENIED_MANIFEST_CONFLICT|manifest_conflict/.test(result)) {
+                if (isManifestConflictDenial(latest)) {
                   return stop(
                     `Action ${toolName} was denied because of manifest_conflict. The pending batch manifest does not match the server-observed actions. This checkpoint does not grant authority.`,
                     'reconciliation_required',
@@ -869,7 +877,7 @@ async function runAgentLoopBody(
                 'approval_pending',
               );
             }
-            if (pendingBatch.conflict || /DENIED_MANIFEST_CONFLICT|manifest_conflict/.test(result)) {
+            if (isManifestConflictDenial(currentGovernance)) {
               return stop(
                 `Action ${toolName} was denied because of manifest_conflict. The pending batch manifest does not match the server-observed actions. This response does not grant authority.`,
                 'reconciliation_required',

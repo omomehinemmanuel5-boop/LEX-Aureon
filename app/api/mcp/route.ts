@@ -2106,6 +2106,22 @@ async function handlePost(req: Request, requestStartedAt: number) {
                 execution_granted: false,
               });
             }
+            if (error instanceof Error && (
+              error.message === 'manifest_store_unavailable'
+              || /SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(error.message)
+            )) {
+              const { logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+              logManifestProducerFailure({
+                ownerId, tenantId: tenantId ?? '', sessionId, planId: sessionPlan.planId,
+              }, 'manifest_store_unavailable', error);
+              await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
+              return mcpToolResult(id, {
+                status: 'denied',
+                decision: 'DENIED_MANIFEST_STORE',
+                reason: 'manifest_store_unavailable',
+                execution_granted: false,
+              });
+            }
             const planStatus = await getPlanStatus({
               planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
             }).catch(() => undefined);

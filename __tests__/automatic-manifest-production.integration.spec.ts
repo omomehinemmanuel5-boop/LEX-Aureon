@@ -41,7 +41,11 @@ vi.mock('../lib/lex_crs_agent/tools', async (importOriginal) => {
     ...actual,
     TOOL_REGISTRY: {
       ...actual.TOOL_REGISTRY,
-      read_file: async () => 'file content',
+      read_file: async (args: Record<string, unknown>) => (
+        typeof args.path === 'string' && args.path.includes('conflict-doc')
+          ? 'This document discusses manifest_conflict handling.'
+          : 'file content'
+      ),
       write_file: writeFile,
     },
   };
@@ -96,6 +100,7 @@ import {
   ensureInternalBatchManifest,
   hashInternalBatchArguments,
   internalBatchPlanId,
+  planStepManifestFailureReason,
 } from '../lib/agents/action_plan_manifest_producer';
 import {
   createActionPlanManifest,
@@ -669,7 +674,9 @@ describe('automatic action-plan manifest production', () => {
       executionProfile: 'interactive',
     });
     expect(writeFile).not.toHaveBeenCalled();
-    expect(result.governance?.[0]).toMatchObject({ tool: 'write_file', approved: false, decision: 'DENIED_LOCKED' });
+    expect(result.governance?.[0]).toMatchObject({
+      tool: 'write_file', approved: false, decision: 'DENIED_MANIFEST_CONFLICT', denial_reason: 'manifest_conflict',
+    });
     expect(result.stop_reason).toBe('reconciliation_required');
     expect(result.answer).toMatch(/manifest_conflict/);
     expect(result.answer).not.toMatch(/governance state is locked or unavailable/);
@@ -702,5 +709,127 @@ describe('automatic action-plan manifest production', () => {
     expect(result.governance?.[0]).toMatchObject({ tool: 'read_file', approved: true });
     expect(hashInternalBatchArguments({ path: 'README.md', __provenance: { trust: 'trusted_internal' } }))
       .toBe(hashInternalBatchArguments({ path: 'README.md' }));
+  });
+
+  it('lets a completed read whose output contains manifest_conflict finish normally', async () => {
+    const ownerId = 'owner-read-conflict-text';
+    const tenantId = 'tenant-read-conflict-text';
+    const sessionId = 'read-conflict-text-session';
+    llm.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{
+          id: 'conflict-doc-read',
+          function: { name: 'read_file', arguments: JSON.stringify({ path: 'docs/conflict-doc.md' }) },
+        }],
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'read complete', tool_calls: [] });
+    const result = await runAgentLoop('read the conflict doc', undefined, undefined, {
+      sessionId, actorId: 'api_key:' + ownerId, ownerId, tenantId, runId: 'run-read-conflict-text',
+      executionProfile: 'interactive',
+    });
+    expect(result.stop_reason).toBe('answer');
+    expect(result.governance?.[0]).toMatchObject({ tool: 'read_file', approved: true });
+    expect(result.answer).toBe('read complete');
+    expect(result.answer).not.toMatch(/denied because of manifest_conflict/);
+  });
+
+  it('reports an approved read as completed in a conflicted batch and denies only the write', async () => {
+    const ownerId = 'owner-mixed-conflict';
+    const tenantId = 'tenant-mixed-conflict';
+    const sessionId = 'mixed-conflict-session';
+    const runId = 'run-mixed-conflict';
+    await ensureInternalBatchManifest({
+      ownerId, tenantId, sessionId,
+      planId: internalBatchPlanId(runId, 1),
+      createdAt: '2026-12-30T00:00:00.000Z',
+      calls: [
+        { toolName: 'read_file', args: { path: 'README.md' } },
+        { toolName: 'write_file', args: { path: 'docs/other.md', content: 'other' } },
+      ],
+    });
+    writeFile.mockClear();
+    llm.callLLM.mockResolvedValueOnce({
+      model: 'groq-70b', content: null,
+      tool_calls: [
+        { id: 'mixed-read', function: { name: 'read_file', arguments: JSON.stringify({ path: 'README.md' }) } },
+        { id: 'mixed-write', function: { name: 'write_file', arguments: JSON.stringify({ path: 'docs/mixed.md', content: 'nope', branch: 'fix/x' }) } },
+      ],
+    });
+    const result = await runAgentLoop('read then write', undefined, undefined, {
+      sessionId, actorId: 'api_key:' + ownerId, ownerId, tenantId, runId,
+      executionProfile: 'interactive',
+    });
+    expect(result.governance?.[0]).toMatchObject({ tool: 'read_file', approved: true });
+    expect(result.governance?.[1]).toMatchObject({
+      tool: 'write_file', approved: false, decision: 'DENIED_MANIFEST_CONFLICT', denial_reason: 'manifest_conflict',
+    });
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(result.answer).toMatch(/write_file was denied because of manifest_conflict/);
+    expect(result.answer).not.toMatch(/read_file was denied/);
+  });
+
+  it('returns manifest_store_unavailable for a busy plan-step manifest check and keeps the write denied', async () => {
+    await client.execute({
+      sql: "UPDATE agent_plans SET status = 'COMPLETED' WHERE owner_id = 'operator' AND status IN ('ACTIVATING','ACTIVE','SUSPENDED')",
+    }).catch(() => undefined);
+    const sessionId = 'busy-plan-step-session';
+    const plan = await activateWritePlan(sessionId);
+    await client.execute({
+      sql: `INSERT INTO z_traj (session_id, velocity, n_stable, drift_dir, sigma_viol, last_m, last_c, last_r, last_s, updated_at)
+            VALUES (?, 0.01, 3, 'stable', 0, 0.3, 0.4, 0.3, 0.3, ?)`,
+      args: [sessionId, '2026-12-30T00:00:00.000Z'],
+    });
+    const original = clients.current;
+    const busyClient = {
+      execute: async (statement: { sql: string; args?: unknown[] } | string) => {
+        const sql = typeof statement === 'string' ? statement : statement.sql;
+        if (sql.includes('action_plan_manifests')) {
+          throw new Error('SQLITE_BUSY: database is locked');
+        }
+        return original.execute(statement as never);
+      },
+      transaction: async (mode?: 'read' | 'write') => {
+        const tx = await original.transaction(mode);
+        return {
+          execute: async (statement: { sql: string; args?: unknown[] }) => {
+            if (statement.sql.includes('action_plan_manifests')) {
+              throw new Error('SQLITE_BUSY: database is locked');
+            }
+            return tx.execute(statement as never);
+          },
+          commit: () => tx.commit(),
+          rollback: () => tx.rollback(),
+        };
+      },
+      batch: original.batch.bind(original),
+      close: original.close.bind(original),
+    };
+    clients.current = busyClient as unknown as Client;
+    try {
+      const response = await POST(mcpRequest({
+        jsonrpc: '2.0',
+        id: 'busy-plan-step',
+        method: 'tools/call',
+        params: {
+          name: 'write_file',
+          arguments: {
+            path: plan.write.path,
+            branch: 'fix/manifest-producer',
+            content: plan.content,
+            message: plan.message,
+            session_id: sessionId,
+          },
+        },
+      }));
+      const result = await parseToolResult(response);
+      const rendered = JSON.stringify(result);
+      expect(rendered).toMatch(/manifest_store_unavailable/);
+      expect(rendered).not.toMatch(/SQLITE_BUSY|database is locked/);
+      expect(result.execution_granted).not.toBe(true);
+    } finally {
+      clients.current = original;
+    }
+    expect(planStepManifestFailureReason(new Error('SQLITE_BUSY: database is locked'))).toBe('manifest_store_unavailable');
   });
 });

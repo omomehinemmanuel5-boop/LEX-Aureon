@@ -477,6 +477,7 @@ export interface GovernedToolExecution {
   result: string;
   approved: boolean;
   decision: string;
+  denial_reason?: string;
   receiptId: string | null;
   risk?: string;
   policy?: GovernancePolicyDecision;
@@ -530,7 +531,8 @@ async function executeGovernedToolStructuredInternal(
     return {
       result: 'DENIED_MANIFEST_CONFLICT',
       approved: false,
-      decision: 'DENIED_LOCKED',
+      decision: 'DENIED_MANIFEST_CONFLICT',
+      denial_reason: 'manifest_conflict',
       receiptId: null,
       risk: 'write',
     };
@@ -1787,7 +1789,8 @@ async function executeGovernedToolStructuredInternal(
     return {
       result: 'DENIED_MANIFEST_CONFLICT',
       approved: false,
-      decision: 'DENIED_LOCKED',
+      decision: 'DENIED_MANIFEST_CONFLICT',
+      denial_reason: 'manifest_conflict',
       receiptId: null,
       risk: capability.capability,
     };
@@ -1814,12 +1817,12 @@ async function executeGovernedToolStructuredInternal(
       if (isReadOnlyTool(toolName)) {
         planBinding = null;
       } else {
+        const conflict = bindingCheck.reason === 'manifest_conflict' || bindingCheck.reason === 'action_plan_manifest_conflict';
         return {
-          result: bindingCheck.reason === 'manifest_conflict' || bindingCheck.reason === 'action_plan_manifest_conflict'
-            ? 'DENIED_MANIFEST_CONFLICT'
-            : 'DENIED_PLAN_MANIFEST_BINDING',
+          result: conflict ? 'DENIED_MANIFEST_CONFLICT' : 'DENIED_PLAN_MANIFEST_BINDING',
           approved: false,
-          decision: 'DENIED_LOCKED',
+          decision: conflict ? 'DENIED_MANIFEST_CONFLICT' : 'DENIED_LOCKED',
+          ...(conflict ? { denial_reason: 'manifest_conflict' } : {}),
           receiptId: null,
           risk: capability.capability,
         };
@@ -2265,6 +2268,7 @@ function normalizedGovernanceDisposition(result: GovernedToolExecutionInternal):
   if (result.decision === 'DENIED_LOCKED'
     || result.decision === 'EXECUTION_CANCELLED_BEFORE_START'
     || result.policy?.disposition === 'DEFER') return 'DEFER';
+  if (result.decision === 'DENIED_MANIFEST_CONFLICT') return 'DENY';
   return 'DENY';
 }
 
