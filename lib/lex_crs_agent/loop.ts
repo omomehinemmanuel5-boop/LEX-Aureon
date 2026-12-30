@@ -174,7 +174,7 @@ export interface AgentRunContext {
 
 // Identity fields a model may try to supply. They are removed from tool arguments
 // and replaced by the run context, so model output cannot choose the session or actor.
-const IDENTITY_ARG_KEYS = ['session_id', 'actor_id', 'owner_id', 'workspace_id', 'run_id', 'execution_context'] as const;
+const IDENTITY_ARG_KEYS = ['session_id', 'actor_id', 'owner_id', 'workspace_id', 'run_id', 'execution_context', '__scoped_grant_id'] as const;
 
 function sanitizeToolArgs(args: Record<string, unknown>): Record<string, unknown> {
   const clean: Record<string, unknown> = { ...args };

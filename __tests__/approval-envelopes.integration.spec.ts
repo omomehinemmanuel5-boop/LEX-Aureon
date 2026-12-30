@@ -105,12 +105,12 @@ describe('approval envelopes — human activation and fail-closed matching', () 
       approvalRequestId: created.requestId, nowMs: now,
     });
     const first = await consumeScopedGrant({
-      grantId: active.grant_id!, ownerId: 'owner-env', toolName: 'write_file',
+      grantId: active.grant_id!, ownerId: 'owner-env', tenantId: 'tenant-env', toolName: 'write_file',
       args: { branch: 'fix/ok', path: 'docs/a.md' }, sessionId: 'session-limits', actorId: 'agent', nowMs: now,
     });
     expect(first?.useNumber).toBe(1);
     expect(await consumeScopedGrant({
-      grantId: active.grant_id!, ownerId: 'owner-env', toolName: 'write_file',
+      grantId: active.grant_id!, ownerId: 'owner-env', tenantId: 'tenant-env', toolName: 'write_file',
       args: { branch: 'fix/ok', path: 'docs/a.md' }, sessionId: 'session-limits', actorId: 'agent', nowMs: now,
     })).toBeNull();
 

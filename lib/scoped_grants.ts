@@ -16,6 +16,9 @@ export interface ScopedGrantRecord {
   expires_at: number;
   revoked_at: number | null;
   created_at: number;
+  envelope_id: string | null;
+  tenant_id: string | null;
+  session_id: string | null;
 }
 
 export interface ScopedGrantInput {
@@ -25,6 +28,9 @@ export interface ScopedGrantInput {
   path_prefixes: string[];
   max_uses: number;
   expires_at: number | string;
+  envelope_id?: string;
+  tenant_id?: string;
+  session_id?: string;
 }
 
 export interface ScopedGrantAction {
@@ -33,6 +39,23 @@ export interface ScopedGrantAction {
   args: Record<string, unknown>;
   nowMs?: number;
   recoveryAllowed?: boolean;
+  tenantId?: string;
+  sessionId?: string;
+}
+
+export type ScopedGrantBinding = 'operator' | 'envelope' | 'malformed';
+
+function optionalScope(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+export function classifyScopedGrantBinding(grant: Pick<ScopedGrantRecord, 'envelope_id' | 'tenant_id' | 'session_id'>): ScopedGrantBinding {
+  const envelopeId = optionalScope(grant.envelope_id);
+  const tenantId = optionalScope(grant.tenant_id);
+  const sessionId = optionalScope(grant.session_id);
+  if (!envelopeId && !tenantId && !sessionId) return 'operator';
+  if (envelopeId && tenantId && sessionId) return 'envelope';
+  return 'malformed';
 }
 
 function asStrings(value: unknown, field: string): string[] {
@@ -68,6 +91,12 @@ export function validateScopedGrantInput(input: ScopedGrantInput, nowMs = Date.n
   if (expiresAt > nowMs + 60 * 60 * 1000) {
     throw new Error('expires_at must be no more than 60 minutes ahead.');
   }
+  const envelopeId = optionalScope(input.envelope_id);
+  const tenantId = optionalScope(input.tenant_id);
+  const sessionId = optionalScope(input.session_id);
+  if ((envelopeId || tenantId || sessionId) && !(envelopeId && tenantId && sessionId)) {
+    throw new Error('Envelope-backed grants require envelope_id, tenant_id, and session_id together.');
+  }
   return {
     ownerId: input.owner_id.trim(),
     allowedTools: allowedTools as ScopedGrantTool[],
@@ -75,6 +104,9 @@ export function validateScopedGrantInput(input: ScopedGrantInput, nowMs = Date.n
     pathPrefixes,
     maxUses,
     expiresAt,
+    envelopeId,
+    tenantId,
+    sessionId,
   };
 }
 
@@ -126,6 +158,14 @@ export function scopedGrantMatchesAction(grant: ScopedGrantRecord, action: Scope
     const path = typeof action.args.path === 'string' ? action.args.path.trim() : '';
     if (!path || !isSafeRelativePath(path) || !grant.path_prefixes.some(prefix => path.startsWith(prefix))) return false;
   }
+  const binding = classifyScopedGrantBinding(grant);
+  if (binding === 'malformed') return false;
+  if (binding === 'envelope') {
+    const tenantId = optionalScope(action.tenantId);
+    const sessionId = optionalScope(action.sessionId);
+    if (!tenantId || !sessionId) return false;
+    if (tenantId !== grant.tenant_id || sessionId !== grant.session_id) return false;
+  }
   return true;
 }
 
@@ -149,6 +189,9 @@ export async function ensureScopedGrantSchema(): Promise<void> {
   await alter('ALTER TABLE tool_receipts ADD COLUMN grant_path TEXT');
   await alter('ALTER TABLE tool_receipts ADD COLUMN grant_use_number INTEGER');
   await db.execute('CREATE INDEX IF NOT EXISTS idx_scoped_grants_owner ON scoped_grants(owner_id)');
+  await alter('ALTER TABLE scoped_grants ADD COLUMN envelope_id TEXT');
+  await alter('ALTER TABLE scoped_grants ADD COLUMN tenant_id TEXT');
+  await alter('ALTER TABLE scoped_grants ADD COLUMN session_id TEXT');
 }
 
 export async function createScopedGrant(input: ScopedGrantInput, operator: boolean, nowMs = Date.now()): Promise<ScopedGrantRecord> {
@@ -158,15 +201,18 @@ export async function createScopedGrant(input: ScopedGrantInput, operator: boole
   await ensureScopedGrantSchema();
   await getClient().execute({
     sql: `INSERT INTO scoped_grants
-      (grant_id, owner_id, allowed_tools, branch_prefixes, path_prefixes, max_uses, uses, expires_at, revoked_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?)`,
+      (grant_id, owner_id, allowed_tools, branch_prefixes, path_prefixes, max_uses, uses, expires_at, revoked_at, created_at,
+       envelope_id, tenant_id, session_id)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ?)`,
     args: [grantId, normalized.ownerId, JSON.stringify(normalized.allowedTools), JSON.stringify(normalized.branchPrefixes),
-      JSON.stringify(normalized.pathPrefixes), normalized.maxUses, normalized.expiresAt, nowMs],
+      JSON.stringify(normalized.pathPrefixes), normalized.maxUses, normalized.expiresAt, nowMs,
+      normalized.envelopeId, normalized.tenantId, normalized.sessionId],
   });
   return {
     grant_id: grantId, owner_id: normalized.ownerId, allowed_tools: normalized.allowedTools,
     branch_prefixes: normalized.branchPrefixes, path_prefixes: normalized.pathPrefixes,
     max_uses: normalized.maxUses, uses: 0, expires_at: normalized.expiresAt, revoked_at: null, created_at: nowMs,
+    envelope_id: normalized.envelopeId, tenant_id: normalized.tenantId, session_id: normalized.sessionId,
   };
 }
 
@@ -193,7 +239,46 @@ function recordFromRow(row: Record<string, unknown>): ScopedGrantRecord {
     expires_at: Number(row.expires_at),
     revoked_at: row.revoked_at === null || row.revoked_at === undefined ? null : Number(row.revoked_at),
     created_at: Number(row.created_at),
+    envelope_id: optionalScope(row.envelope_id),
+    tenant_id: optionalScope(row.tenant_id),
+    session_id: optionalScope(row.session_id),
   };
+}
+
+async function envelopeBindingIsLive(
+  tx: { execute: (stmt: { sql: string; args: Array<string | number | null> }) => Promise<{ rows?: Array<Record<string, unknown>> }> },
+  grant: ScopedGrantRecord,
+  action: ScopedGrantAction & { grantId: string; sessionId: string; actorId: string; tenantId?: string },
+  now: number,
+): Promise<boolean> {
+  const binding = classifyScopedGrantBinding(grant);
+  if (binding === 'operator') return true;
+  if (binding !== 'envelope') return false;
+  const tenantId = optionalScope(action.tenantId);
+  const sessionId = optionalScope(action.sessionId);
+  if (!tenantId || !sessionId) return false;
+  if (tenantId !== grant.tenant_id || sessionId !== grant.session_id) return false;
+  try {
+    const envelope = await tx.execute({
+      sql: `SELECT envelope_id, owner_id, tenant_id, session_id, grant_id, status, expires_at, revoked_at
+            FROM approval_envelopes
+            WHERE envelope_id = ? AND owner_id = ? AND tenant_id = ? AND session_id = ? AND grant_id = ?
+            LIMIT 1`,
+      args: [grant.envelope_id, grant.owner_id, grant.tenant_id, grant.session_id, grant.grant_id],
+    });
+    const row = envelope.rows?.[0];
+    if (!row) return false;
+    if (String(row.status) !== 'active') return false;
+    if (row.revoked_at !== null && row.revoked_at !== undefined) return false;
+    if (!(Number(row.expires_at) > now)) return false;
+    return String(row.envelope_id) === grant.envelope_id
+      && String(row.owner_id) === grant.owner_id
+      && String(row.tenant_id) === grant.tenant_id
+      && String(row.session_id) === grant.session_id
+      && String(row.grant_id) === grant.grant_id;
+  } catch {
+    return false;
+  }
 }
 
 export async function getScopedGrantById(grantId: string, ownerId: string): Promise<ScopedGrantRecord | null> {
@@ -218,6 +303,9 @@ export async function findMatchingScopedGrant(action: ScopedGrantAction): Promis
     });
     for (const raw of result.rows) {
       const grant = recordFromRow(raw as Record<string, unknown>);
+      // Envelope-backed grants stay on the envelope-aware path. The generic
+      // owner lookup must not reuse them across tenant or session boundaries.
+      if (classifyScopedGrantBinding(grant) !== 'operator') continue;
       if (scopedGrantMatchesAction(grant, action)) return grant;
     }
     return null;
@@ -226,7 +314,7 @@ export async function findMatchingScopedGrant(action: ScopedGrantAction): Promis
   }
 }
 
-export async function consumeScopedGrant(action: ScopedGrantAction & { grantId: string; sessionId: string; actorId: string }): Promise<{ grantId: string; useNumber: number; receiptId: string } | null> {
+export async function consumeScopedGrant(action: ScopedGrantAction & { grantId: string; sessionId: string; actorId: string; tenantId?: string }): Promise<{ grantId: string; useNumber: number; receiptId: string } | null> {
   const now = action.nowMs ?? Date.now();
   const client = getClient() as ReturnType<typeof getClient> & {
     transaction?: (mode?: 'read' | 'write') => Promise<{
@@ -247,6 +335,7 @@ export async function consumeScopedGrant(action: ScopedGrantAction & { grantId: 
       if (!found.rows.length) { await tx.rollback(); return null; }
       const grant = recordFromRow(found.rows[0]);
       if (!scopedGrantMatchesAction(grant, action)) { await tx.rollback(); return null; }
+      if (!await envelopeBindingIsLive(tx, grant, action, now)) { await tx.rollback(); return null; }
       const updated = await tx.execute({
         sql: `UPDATE scoped_grants SET uses = uses + 1
           WHERE grant_id = ? AND owner_id = ? AND uses = ? AND uses < max_uses

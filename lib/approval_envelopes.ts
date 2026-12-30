@@ -291,6 +291,9 @@ export async function activateApprovalEnvelope(input: {
     path_prefixes: envelope.path_prefixes,
     max_uses: envelope.max_uses,
     expires_at: envelope.expires_at,
+    envelope_id: envelope.envelope_id,
+    tenant_id: envelope.tenant_id,
+    session_id: envelope.session_id,
   }, true, now);
 
   const updated = await getClient().execute({
@@ -352,6 +355,8 @@ export async function findMatchingApprovalEnvelope(action: {
         toolName: action.toolName,
         args: action.args,
         nowMs: now,
+        tenantId: action.tenantId,
+        sessionId: action.sessionId,
       })) {
         return { ...grant, envelope_id: envelope.envelope_id };
       }

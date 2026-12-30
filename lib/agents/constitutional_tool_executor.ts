@@ -1739,6 +1739,7 @@ async function executeGovernedToolStructuredInternal(
     try {
       scopedGrantUse = await consumeScopedGrant({
         grantId: scopedGrantId, ownerId, toolName, args, sessionId, actorId,
+        tenantId: tenantId ?? '',
       });
     } catch {
       scopedGrantUse = null;
