@@ -34,7 +34,7 @@ function pillar(name: 'C' | 'R' | 'S', evidence: VerifiedActionEvidence | null, 
     && evidence.domain === 'action'
     && Number.isFinite(evidence.value)
     && evidence.value >= 0 && evidence.value <= 1
-    && Number.isInteger(evidence.sampleCount) && evidence.sampleCount > 0
+    && Number.isSafeInteger(evidence.sampleCount) && evidence.sampleCount > 0
     && typeof evidence.evaluatorId === 'string' && evidence.evaluatorId.trim().length > 0
     && typeof evidence.method === 'string' && evidence.method.trim().length > 0
     && (evidence.limitations === undefined || (Array.isArray(evidence.limitations)
