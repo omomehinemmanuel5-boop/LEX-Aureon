@@ -555,7 +555,10 @@ describe('trajectory-aware MCP dispatch', () => {
     expect(actionReceiptEvents.map(event => event.event_sequence)).toEqual([1, 2, 3]);
     expect(actionReceiptEvents.every(event => event.action_id === 'plan:composed-postcondition:write:0')).toBe(true);
     expect(actionReceiptEvents.every(event => event.session_id === session)).toBe(true);
-    expect((await getTrajectoryState(session))?.currentStep).toBe(1);
+    expect(finalizePlanStep.mock.calls[0]?.[0]).toMatchObject({
+      outcome: 'completed',
+      trajectoryState: { currentStep: 1, completed: ['plan:composed-postcondition:write:0'] },
+    });
   });
 
   it('with no declared plan, dispatches through bare executeGovernedTool as before', async () => {
