@@ -24,6 +24,12 @@ import { summarizeActionMeasurement, type ActionMeasurementSummary } from '../cr
 import { bindGovernanceToolSession } from '../agents/governance_tool_session';
 import { runZTrajMigrations } from '../db';
 import { createApprovalRequest, getApprovalRequestStatus } from '../approval_requests';
+import {
+  ensureInternalBatchManifest,
+  internalBatchPlanId,
+} from '../agents/action_plan_manifest_producer';
+import { withInternalBatchBinding } from '../agents/internal_batch_binding_context';
+import type { StoredActionPlanManifest } from '../agents/action_plan_manifest_store';
 
 export interface AgentStep {
   type: 'thought' | 'tool_call' | 'tool_result' | 'answer';
@@ -464,6 +470,45 @@ async function runAgentLoopBody(
     return stop('Stopped safely: the pending interactive tool batch lacks authenticated sibling-isolated provenance. Reconcile the prior action receipts before resuming.', 'reconciliation_required');
   }
 
+  const pendingBatch: { current: StoredActionPlanManifest | null } = { current: null };
+  const persistPendingBatchManifest = async (): Promise<void> => {
+    pendingBatch.current = null;
+    if (!state.pendingToolCalls.length || !context.tenantId) return;
+    // Reconstructing a batch after a sibling has run would contaminate the plan-time view.
+    if (state.pendingToolIndex > 0) {
+      try {
+        const { readActionPlanManifest } = await import('../agents/action_plan_manifest_store');
+        pendingBatch.current = await readActionPlanManifest({
+          ownerId: context.ownerId,
+          tenantId: context.tenantId,
+          sessionId: context.sessionId,
+          planId: internalBatchPlanId(context.runId, state.turns),
+        });
+      } catch {
+        pendingBatch.current = null;
+      }
+      return;
+    }
+    try {
+      pendingBatch.current = await ensureInternalBatchManifest({
+        ownerId: context.ownerId,
+        tenantId: context.tenantId,
+        sessionId: context.sessionId,
+        planId: internalBatchPlanId(context.runId, state.turns),
+        createdAt: new Date().toISOString(),
+        calls: state.pendingToolCalls.map(call => {
+          let args: Record<string, unknown> = {};
+          try { args = JSON.parse(call.function.arguments) as Record<string, unknown>; } catch { /* executor governs malformed args */ }
+          return { toolName: call.function.name, args };
+        }),
+      });
+    } catch {
+      // Manifest writes are evidence-only. A producer failure must not change gating.
+      pendingBatch.current = null;
+    }
+  };
+  await persistPendingBatchManifest();
+
     if (state.provenance.graph.length > budget.maxProvenanceNodes) {
     return stop('Stopped: checkpoint provenance graph already exceeds its profile-derived safety bound.', 'max_tool_calls');
   }
@@ -504,6 +549,7 @@ async function runAgentLoopBody(
       if (!preparePendingBatchProvenance()) {
         return stop('Stopped safely: the proposed tool batch exceeds the provenance safety bound.', 'max_tool_calls');
       }
+      await persistPendingBatchManifest();
       await persist();
     }
 
@@ -674,7 +720,14 @@ async function runAgentLoopBody(
                   args = { ...args, approval_request_id: state.pendingApproval.requestId };
                 }
               }
-              result = await withActionProvenance(state.provenance, () => toolFn(args));
+              result = await withInternalBatchBinding(
+                pendingBatch.current ? {
+                  planId: pendingBatch.current.manifest.planId,
+                  manifestHash: pendingBatch.current.manifestHash,
+                  planActionId: `batch:${state.pendingToolIndex}`,
+                } : null,
+                () => withActionProvenance(state.provenance, () => toolFn(args)),
+              );
               const resultHash = hashGovernedAction('tool-result', { result });
               const boundedActionResult = clipForContext(result, TOOL_RESULT_BUDGET);
               actionResultTruncated = boundedActionResult.truncated;
@@ -757,7 +810,14 @@ async function runAgentLoopBody(
                 args = { ...args, approval_request_id: state.pendingApproval.requestId };
               }
             }
-            result = await withActionProvenance(state.provenance, () => toolFn(args));
+            result = await withInternalBatchBinding(
+              pendingBatch.current ? {
+                planId: pendingBatch.current.manifest.planId,
+                manifestHash: pendingBatch.current.manifestHash,
+                planActionId: `batch:${state.pendingToolIndex}`,
+              } : null,
+              () => withActionProvenance(state.provenance, () => toolFn(args)),
+            );
             const currentGovernance = governance.length > governanceCountBefore
               ? governance[governance.length - 1]
               : undefined;

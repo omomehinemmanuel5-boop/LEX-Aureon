@@ -21,6 +21,11 @@ import {
   readActionPlanManifest,
 } from './action_plan_manifest_store';
 import {
+  approvedPlanStepArgsHash,
+  hashInternalBatchArguments,
+} from './action_plan_manifest_producer';
+import { currentInternalBatchBinding } from './internal_batch_binding_context';
+import {
   isActionMeasurementShadowEnabled,
   measureActionSession,
   type ActionRuntimeMeasurementResult,
@@ -57,7 +62,7 @@ import { findPrincipalDelegation } from './principal_delegation_store';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
 import { UnknownExternalSideEffectError } from './external_side_effect';
 import { isRefusal } from '../refusals';
-import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
+import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, getPlan, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
 import type { ToolCallDecision } from './types';
 import { EXECUTOR_READ_TOOLS, NON_MUTATING_GOVERNANCE_TOOLS } from './tool_policy';
 import {
@@ -2145,43 +2150,62 @@ async function resolveGovernedPlanBinding(input: {
   args: Record<string, unknown>;
   planAuthorization?: PlanExecutionContext | PlanActivationContext;
 }): Promise<ActionReceiptPlanBinding | null> {
-  if (input.planAuthorization?.kind !== 'plan_step') return null;
-  const plan = input.planAuthorization;
-  const tenantId = input.tenantId || plan.tenantId;
-  const claimedTarget = claimedActionFromArgs(input.toolName, input.args, plan.argsHash).target;
-  try {
-    const stored = tenantId
-      ? await readActionPlanManifest({
-        ownerId: input.ownerId,
-        tenantId,
-        sessionId: input.sessionId,
-        planId: plan.planId,
-      })
-      : null;
-    if (stored) {
-      const step = stored.manifest.actions.find(action => action.actionId === durablePlanStepActionId(plan.stepIndex))
-        ?? stored.manifest.actions[plan.stepIndex]
-        ?? stored.manifest.actions.find(action =>
-          action.toolName === input.toolName && (action.target ?? null) === claimedTarget);
-      return {
-        planId: stored.manifest.planId,
-        manifestHash: stored.manifestHash,
-        planActionId: step?.actionId ?? durablePlanStepActionId(plan.stepIndex),
-        toolName: input.toolName,
-        target: claimedTarget,
-        argsHash: hashActionPlanArguments(input.args),
-      };
+  const tenantId = input.tenantId || input.planAuthorization?.tenantId || '';
+  if (input.planAuthorization?.kind === 'plan_step') {
+    const plan = input.planAuthorization;
+    const claimedTarget = claimedActionFromArgs(input.toolName, input.args, plan.argsHash).target;
+    try {
+      const stored = tenantId
+        ? await readActionPlanManifest({
+          ownerId: input.ownerId,
+          tenantId,
+          sessionId: input.sessionId,
+          planId: plan.planId,
+        })
+        : null;
+      if (stored) {
+        const step = stored.manifest.actions.find(action => action.actionId === durablePlanStepActionId(plan.stepIndex))
+          ?? stored.manifest.actions[plan.stepIndex]
+          ?? stored.manifest.actions.find(action =>
+            action.toolName === input.toolName && (action.target ?? null) === claimedTarget);
+        let argsHash = hashActionPlanArguments(input.args);
+        if (stored.manifest.source === 'approved_durable_plan') {
+          const durable = await getPlan(plan.planId, input.ownerId, tenantId, input.sessionId);
+          const plannedHash = durable ? approvedPlanStepArgsHash(durable.manifest, plan.stepIndex) : null;
+          if (plannedHash) argsHash = plannedHash;
+        }
+        return {
+          planId: stored.manifest.planId,
+          manifestHash: stored.manifestHash,
+          planActionId: step?.actionId ?? durablePlanStepActionId(plan.stepIndex),
+          toolName: input.toolName,
+          target: claimedTarget,
+          argsHash,
+        };
+      }
+    } catch {
+      // Fall through to the approved durable-plan binding. Verification fails closed later.
     }
-  } catch {
-    // Fall through to the approved durable-plan binding. Verification fails closed later.
+    return {
+      planId: plan.planId,
+      manifestHash: plan.manifestHash,
+      planActionId: durablePlanStepActionId(plan.stepIndex),
+      toolName: plan.toolName,
+      target: claimedTarget,
+      argsHash: plan.argsHash,
+    };
   }
+
+  const batch = currentInternalBatchBinding();
+  if (!batch || !tenantId) return null;
+  const argsHash = hashInternalBatchArguments(input.args);
   return {
-    planId: plan.planId,
-    manifestHash: plan.manifestHash,
-    planActionId: durablePlanStepActionId(plan.stepIndex),
-    toolName: plan.toolName,
-    target: claimedTarget,
-    argsHash: plan.argsHash,
+    planId: batch.planId,
+    manifestHash: batch.manifestHash,
+    planActionId: batch.planActionId,
+    toolName: input.toolName,
+    target: claimedActionFromArgs(input.toolName, input.args, argsHash).target,
+    argsHash,
   };
 }
 

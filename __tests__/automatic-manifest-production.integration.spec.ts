@@ -1,0 +1,531 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createClient, type Client } from '@libsql/client/node';
+
+process.env.MCP_OPERATOR_SECRET = 'manifest-producer-operator';
+process.env.GITHUB_TOKEN = 'test-github-token';
+process.env.NEXT_PUBLIC_SITE_URL = 'https://www.lexaureon.com';
+process.env.GROQ_API_KEY = process.env.GROQ_API_KEY ?? 'test-groq';
+process.env.JINA_API_KEY = process.env.JINA_API_KEY ?? 'test-jina';
+process.env.TURSO_DATABASE_URL = process.env.TURSO_DATABASE_URL ?? 'file:manifest-producer.db';
+process.env.TURSO_AUTH_TOKEN = process.env.TURSO_AUTH_TOKEN ?? 'test-turso';
+process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? 'test-admin';
+process.env.CRON_SECRET = process.env.CRON_SECRET ?? 'test-cron';
+process.env.LEX_APPROVAL_SIGNING_SECRET = 'manifest-producer-signing-secret';
+
+const clients = vi.hoisted(() => ({ current: null as unknown as Client }));
+const llm = vi.hoisted(() => ({ callLLM: vi.fn() }));
+
+vi.mock('../lib/db', () => ({
+  getClient: () => clients.current,
+  recordMcpClientIdentity: vi.fn(async () => {}),
+  runZTrajMigrations: vi.fn(async () => {}),
+}));
+vi.mock('@/lib/db', () => ({
+  getClient: () => clients.current,
+  recordMcpClientIdentity: vi.fn(async () => {}),
+  runZTrajMigrations: vi.fn(async () => {}),
+}));
+vi.mock('@/lib/rate_limit', () => ({
+  checkRateLimit: vi.fn(async () => ({ allowed: true, remaining: 59, retryAfter: 0, storageError: false })),
+  checkRateLimitReserve: vi.fn(async () => ({ allowed: true, remaining: 24, retryAfter: 0, storageError: false })),
+}));
+vi.mock('../lib/lex_crs_agent/router', () => ({ callLLM: llm.callLLM }));
+vi.mock('../lib/lex_crs_agent/tools', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/lex_crs_agent/tools')>();
+  return {
+    ...actual,
+    TOOL_REGISTRY: {
+      ...actual.TOOL_REGISTRY,
+      read_file: async () => 'file content',
+    },
+  };
+});
+
+const healthyState = {
+  sessionId: 'manifest-session',
+  actorId: 'operator',
+  C: 0.4, R: 0.3, S: 0.3, M: 0.3,
+  healthBand: 'OPTIMAL',
+  recoveryState: 'VERIFIED',
+  sigmaViol: 0,
+  velocity: 0.01,
+  toolCalls: 4,
+  trajectoryAvailable: true,
+  nStable: 3,
+  canaryPassed: true,
+  canaryReceiptId: 'canary-receipt',
+  stateFingerprint: 'fingerprint',
+  trajectoryUpdatedAt: '2026-12-30T00:00:00.000Z',
+  authorization: 'approval_required',
+  policyRisk: 'write',
+  version: 'test',
+  observedAt: '2026-12-30T00:00:00.000Z',
+};
+
+vi.mock('../lib/agents/canonical_governance_state', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/agents/canonical_governance_state')>();
+  return {
+    ...actual,
+    readCanonicalGovernanceState: vi.fn(async () => ({ available: true, state: healthyState })),
+    createCanonicalGovernanceStateReader: vi.fn(() => ({
+      read: async () => ({ available: true, state: healthyState }),
+      refresh: async () => ({ available: true, state: healthyState }),
+    })),
+    canonicalExecutionAllowed: vi.fn(() => ({ allowed: true })),
+  };
+});
+
+import { POST } from '../app/api/mcp/route';
+import {
+  activatePlan,
+  beginPlanActivation,
+  createPlanDraft,
+  markPlanAwaitingApproval,
+  type PlanWrite,
+} from '../lib/agents/plan_approval';
+import {
+  ensureApprovedDurablePlanManifest,
+  ensureInternalBatchManifest,
+  hashInternalBatchArguments,
+  internalBatchPlanId,
+} from '../lib/agents/action_plan_manifest_producer';
+import {
+  createActionPlanManifest,
+  listActionPlanManifests,
+  readActionPlanManifest,
+} from '../lib/agents/action_plan_manifest_store';
+import { readActionReceiptEvidence } from '../lib/agents/action_receipt_store';
+import { verifyActionReceiptPlanBinding } from '../lib/agents/action_receipt_manifest_binding';
+import { executeGovernedToolStructured } from '../lib/agents/constitutional_tool_executor';
+import { withInternalBatchBinding } from '../lib/agents/internal_batch_binding_context';
+import { initializeActionReceiptSchema } from '../lib/action_receipt_schema';
+import { initializeActionPlanManifestSchema } from '../lib/action_plan_manifest_schema';
+import { runAgentLoop } from '../lib/lex_crs_agent/loop';
+import { measureActionSession } from '../lib/crs/action_runtime_measurement';
+import { appendActionReceiptEvent } from '../lib/agents/action_receipt_store';
+
+const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+const branchHead = 'a'.repeat(40);
+const baseHead = 'b'.repeat(40);
+
+function mcpRequest(body: Record<string, unknown>) {
+  return new Request('http://localhost/api/mcp', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-lex-operator-secret': 'manifest-producer-operator',
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function parseToolResult(response: Response): Promise<Record<string, unknown>> {
+  const body = await response.json() as {
+    result?: { content?: Array<{ text?: string }> };
+    error?: { message?: string };
+  };
+  const text = body.result?.content?.[0]?.text;
+  if (typeof text === 'string') {
+    try { return JSON.parse(text) as Record<string, unknown>; } catch { return { text, error: body.error }; }
+  }
+  return { error: body.error, raw: body };
+}
+
+async function activateWritePlan(sessionId: string, ownerId = 'operator', tenantId = ownerId) {
+  const content = 'approved plan content';
+  const message = 'write approved plan content';
+  const write: PlanWrite = {
+    index: 0,
+    path: 'docs/manifest-producer.md',
+    op: 'create',
+    expected_before_sha: null,
+    result_sha256: sha256(content),
+    message_sha256: sha256('[Lex CRS Agent] ' + message),
+  };
+  const draft = await createPlanDraft({
+    ownerId, tenantId, sessionId,
+    branch: 'fix/manifest-producer',
+    base: 'main',
+    branchHeadSha: branchHead,
+    baseHeadSha: baseHead,
+    writes: [write],
+  });
+  await markPlanAwaitingApproval({
+    planId: draft.planId, ownerId, tenantId, sessionId,
+    manifestHash: draft.manifestHash, approvalRequestId: 'approval-' + sessionId,
+  });
+  await beginPlanActivation({
+    planId: draft.planId, ownerId, tenantId, sessionId,
+    manifestHash: draft.manifestHash, activationRequestId: 'approval-' + sessionId,
+  });
+  const activated = await activatePlan({
+    planId: draft.planId, ownerId, tenantId, sessionId,
+    manifestHash: draft.manifestHash, activationRequestId: 'approval-' + sessionId,
+  });
+  return { ownerId, tenantId, sessionId, write, draft, activated, content, message };
+}
+
+describe('automatic action-plan manifest production', () => {
+  let client: Client;
+  let directory: string;
+
+  beforeAll(async () => {
+    directory = await mkdtemp(join(tmpdir(), 'lex-manifest-producer-'));
+    client = createClient({ url: `file:${join(directory, 'producer.db')}` });
+    clients.current = client;
+    await initializeActionReceiptSchema(client);
+    await initializeActionPlanManifestSchema(client);
+    await client.execute(`CREATE TABLE IF NOT EXISTS z_traj (
+      session_id TEXT PRIMARY KEY, velocity REAL, n_stable INTEGER, drift_dir TEXT, sigma_viol REAL,
+      last_m REAL, last_c REAL, last_r REAL, last_s REAL, z_c REAL, z_r REAL, z_s REAL,
+      attack_pressure REAL, updated_at TEXT
+    )`);
+    await client.execute(`CREATE TABLE IF NOT EXISTS tool_sessions (
+      session_id TEXT PRIMARY KEY, sigma_viol REAL NOT NULL DEFAULT 0, n_stable INTEGER NOT NULL DEFAULT 3,
+      locked INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0,
+      state_version INTEGER NOT NULL DEFAULT 0, last_high_at INTEGER, updated_at TEXT
+    )`);
+    await client.execute(`CREATE TABLE IF NOT EXISTS tool_receipts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, receipt_id TEXT NOT NULL UNIQUE, session_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL DEFAULT 'unknown', tool_name TEXT NOT NULL, args_hash TEXT NOT NULL,
+      decision TEXT NOT NULL, c_score REAL, r_score REAL, s_score REAL, m_score REAL, risk_level TEXT,
+      reason TEXT, sigma_viol REAL, created_at TEXT, canary_receipt_id TEXT, state_snapshot TEXT,
+      policy_version TEXT, run_id TEXT, previous_provenance_hash TEXT, provenance_hash TEXT
+    )`);
+  });
+
+  afterAll(async () => {
+    await client.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    vi.unstubAllEnvs();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      object: { sha: branchHead },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })));
+    llm.callLLM.mockReset();
+  });
+
+  it('creates an immutable CRS manifest when a durable plan is approved', async () => {
+    const plan = await activateWritePlan('approved-plan-session');
+    const stored = await readActionPlanManifest({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.draft.planId,
+    });
+    expect(stored).not.toBeNull();
+    expect(stored?.manifest.source).toBe('approved_durable_plan');
+    expect(stored?.manifest.actions).toHaveLength(1);
+    expect(stored?.manifest.actions[0]).toMatchObject({
+      actionId: 'step:0',
+      toolName: 'write_file',
+      target: plan.write.path,
+    });
+  });
+
+  it('is idempotent on exact re-approval and fails closed on a conflicting manifest', async () => {
+    const plan = await activateWritePlan('idempotent-plan-session', 'owner-idempotent');
+    const first = await ensureApprovedDurablePlanManifest(plan.activated.plan);
+    const retry = await ensureApprovedDurablePlanManifest(plan.activated.plan);
+    expect(retry.manifestHash).toBe(first.manifestHash);
+
+    await expect(createActionPlanManifest({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+      manifest: {
+        ...first.manifest,
+        createdAt: '2026-12-30T01:00:00.000Z',
+        actions: [{ ...first.manifest.actions[0], target: 'docs/conflict.md' }],
+      },
+    })).rejects.toThrow('action_plan_manifest_conflict');
+    await expect(ensureApprovedDurablePlanManifest({
+      ...plan.activated.plan,
+      manifest: {
+        ...plan.activated.plan.manifest,
+        writes: [{ ...plan.write, path: 'docs/other.md' }],
+      },
+    })).rejects.toThrow('action_plan_manifest_conflict');
+  });
+
+  it('binds plan-step receipts to the auto-produced manifest and verifies them', async () => {
+    await client.execute({
+      sql: "UPDATE agent_plans SET status = 'COMPLETED' WHERE owner_id = 'operator' AND status IN ('ACTIVATING','ACTIVE','SUSPENDED')",
+    }).catch(() => undefined);
+    const sessionId = 'plan-step-bind-session';
+    const plan = await activateWritePlan(sessionId);
+    await client.execute({
+      sql: `INSERT INTO z_traj (session_id, velocity, n_stable, drift_dir, sigma_viol, last_m, last_c, last_r, last_s, updated_at)
+            VALUES (?, 0.01, 3, 'stable', 0, 0.3, 0.4, 0.3, 0.3, ?)`,
+      args: [sessionId, '2026-12-30T00:00:00.000Z'],
+    });
+    await client.execute({
+      sql: `INSERT INTO tool_sessions (session_id, sigma_viol, n_stable, locked, tool_calls, state_version, updated_at)
+            VALUES (?, 0, 3, 0, 4, 0, ?)`,
+      args: [sessionId, '2026-12-30T00:00:00.000Z'],
+    });
+
+    const response = await POST(mcpRequest({
+      jsonrpc: '2.0',
+      id: 'plan-step-bind',
+      method: 'tools/call',
+      params: {
+        name: 'write_file',
+        arguments: {
+          path: plan.write.path,
+          branch: 'fix/manifest-producer',
+          content: plan.content,
+          message: plan.message,
+          session_id: sessionId,
+        },
+      },
+    }));
+    const result = await parseToolResult(response);
+    expect(JSON.stringify(result)).not.toMatch(/DENIED_PLAN_MANIFEST_BINDING/);
+
+    const stored = await readActionPlanManifest({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId, planId: plan.draft.planId,
+    });
+    const evidence = await readActionReceiptEvidence({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId,
+    });
+    const bound = evidence.events.filter(event => event.planId === plan.draft.planId);
+    expect(bound.length, JSON.stringify({ result, events: evidence.events })).toBeGreaterThan(0);
+    expect(bound[0]).toMatchObject({
+      planId: plan.draft.planId,
+      manifestHash: stored!.manifestHash,
+      planActionId: 'step:0',
+      toolName: 'write_file',
+      target: plan.write.path,
+    });
+    await expect(verifyActionReceiptPlanBinding({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId,
+      binding: {
+        planId: bound[0].planId!,
+        manifestHash: bound[0].manifestHash!,
+        planActionId: bound[0].planActionId!,
+        toolName: bound[0].toolName!,
+        target: bound[0].target ?? null,
+        argsHash: bound[0].argsHash!,
+      },
+    })).resolves.toMatchObject({ bound: true, valid: true, source: 'crs_manifest' });
+  });
+
+  it('fails closed for a tampered or off-manifest plan-step binding', async () => {
+    const plan = await activateWritePlan('tamper-plan-session', 'owner-tamper');
+    const stored = await readActionPlanManifest({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.draft.planId,
+    });
+    await expect(verifyActionReceiptPlanBinding({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+      binding: {
+        planId: plan.draft.planId,
+        manifestHash: stored!.manifestHash,
+        planActionId: 'step:9',
+        toolName: 'write_file',
+        target: plan.write.path,
+        argsHash: stored!.manifest.actions[0].argsHash,
+      },
+    })).resolves.toMatchObject({ bound: true, valid: false, reason: 'off_manifest_action' });
+
+    await client.execute('DROP TRIGGER IF EXISTS action_plan_manifests_no_update');
+    await client.execute({
+      sql: 'UPDATE action_plan_manifests SET manifest_json = ? WHERE plan_id = ?',
+      args: [JSON.stringify({
+        ...stored!.manifest,
+        actions: [{ ...stored!.manifest.actions[0], target: 'docs/tampered.md' }],
+      }), plan.draft.planId],
+    });
+    await expect(verifyActionReceiptPlanBinding({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+      binding: {
+        planId: plan.draft.planId,
+        manifestHash: stored!.manifestHash,
+        planActionId: 'step:0',
+        toolName: 'write_file',
+        target: plan.write.path,
+        argsHash: stored!.manifest.actions[0].argsHash,
+      },
+    })).resolves.toMatchObject({ bound: true, valid: false });
+  });
+
+  it('creates a pending-batch manifest from the internal loop and binds later approved actions', async () => {
+    const ownerId = 'owner-loop';
+    const tenantId = 'tenant-loop';
+    const sessionId = 'loop-batch-session';
+    const runId = 'run-loop-batch';
+    llm.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b',
+        content: null,
+        tool_calls: [
+          { id: 'call-1', function: { name: 'read_file', arguments: JSON.stringify({ path: 'README.md' }) } },
+          { id: 'call-2', function: { name: 'read_file', arguments: JSON.stringify({ path: 'AGENTS.md' }) } },
+        ],
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'done', tool_calls: [] });
+
+    const result = await runAgentLoop('read two files', undefined, undefined, {
+      sessionId, actorId: 'api_key:' + ownerId, ownerId, tenantId, runId,
+      executionProfile: 'interactive',
+    });
+    expect(result.stop_reason).toBe('answer');
+
+    const stored = await readActionPlanManifest({
+      ownerId, tenantId, sessionId, planId: internalBatchPlanId(runId, 1),
+    });
+    expect(stored?.manifest.source).toBe('internal_tool_batch');
+    expect(stored?.manifest.actions.map(action => action.actionId)).toEqual(['batch:0', 'batch:1']);
+    expect(stored?.manifest.actions[0].argsHash).toBe(hashInternalBatchArguments({ path: 'README.md' }));
+
+    const evidence = await readActionReceiptEvidence({ ownerId, tenantId, sessionId });
+    const bound = evidence.events.filter(event => event.planId === stored!.manifest.planId);
+    expect(bound.length).toBeGreaterThan(0);
+    expect(new Set(bound.map(event => event.planActionId))).toEqual(new Set(['batch:0', 'batch:1']));
+    await expect(verifyActionReceiptPlanBinding({
+      ownerId, tenantId, sessionId,
+      binding: {
+        planId: bound[0].planId!,
+        manifestHash: bound[0].manifestHash!,
+        planActionId: bound[0].planActionId!,
+        toolName: bound[0].toolName!,
+        target: bound[0].target ?? null,
+        argsHash: bound[0].argsHash!,
+      },
+    })).resolves.toMatchObject({ bound: true, valid: true, source: 'crs_manifest' });
+  });
+
+  it('leaves a no-plan action unbound and keeps receipts unchanged', async () => {
+    const ownerId = 'owner-no-plan';
+    const tenantId = 'tenant-no-plan';
+    const sessionId = 'no-plan-session';
+    const result = await executeGovernedToolStructured(
+      'read_file',
+      { path: 'README.md' },
+      async () => 'readme contents',
+      sessionId,
+      undefined,
+      'internal-agent',
+      undefined,
+      'internal',
+      ownerId,
+      tenantId,
+    );
+    expect(result.approved).toBe(true);
+    const evidence = await readActionReceiptEvidence({ ownerId, tenantId, sessionId });
+    expect(evidence.events.length).toBeGreaterThan(0);
+    expect(evidence.events.every(event => !event.planId && !event.manifestHash && !event.planActionId)).toBe(true);
+    expect(await listActionPlanManifests({ ownerId, tenantId, sessionId })).toEqual([]);
+  });
+
+  it('keeps flag-off responses free of action measurement even when a manifest exists', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '');
+    const ownerId = 'owner-flag-off';
+    const tenantId = 'tenant-flag-off';
+    const sessionId = 'flag-off-session';
+    const stored = await ensureInternalBatchManifest({
+      ownerId, tenantId, sessionId,
+      planId: 'batch:flag-off:1',
+      createdAt: '2026-12-30T00:00:00.000Z',
+      calls: [{ toolName: 'read_file', args: { path: 'README.md' } }],
+    });
+    const unbound = await executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, async () => 'readme contents',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    );
+    const bound = await withInternalBatchBinding({
+      planId: stored.manifest.planId,
+      manifestHash: stored.manifestHash,
+      planActionId: 'batch:0',
+    }, () => executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, async () => 'readme contents',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    ));
+    expect(unbound.actionMeasurement).toBeUndefined();
+    expect(bound.actionMeasurement).toBeUndefined();
+    expect(unbound.approved).toBe(bound.approved);
+    expect(unbound.decision).toBe(bound.decision);
+    expect(unbound.disposition).toBe(bound.disposition);
+  });
+
+  it('never lets manifest presence permit a write that would otherwise be denied', async () => {
+    const ownerId = 'owner-deny';
+    const tenantId = 'tenant-deny';
+    const sessionId = 'deny-session';
+    const stored = await ensureInternalBatchManifest({
+      ownerId, tenantId, sessionId,
+      planId: 'batch:deny:1',
+      createdAt: '2026-12-30T00:00:00.000Z',
+      calls: [{ toolName: 'write_file', args: { path: 'docs/deny.md', content: 'nope', branch: 'main' } }],
+    });
+    const writeFile = vi.fn(async () => 'wrote');
+    const denied = await withInternalBatchBinding({
+      planId: stored.manifest.planId,
+      manifestHash: stored.manifestHash,
+      planActionId: 'batch:0',
+    }, () => executeGovernedToolStructured(
+      'write_file',
+      { path: 'docs/deny.md', content: 'nope', branch: 'main' },
+      writeFile,
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    ));
+    expect(denied.approved).toBe(false);
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it('scores shadow C per plan when a session holds several manifests', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const ownerId = 'owner-multi';
+    const tenantId = 'tenant-multi';
+    const sessionId = 'multi-plan-session';
+    const first = await ensureInternalBatchManifest({
+      ownerId, tenantId, sessionId,
+      planId: 'batch:multi:1',
+      createdAt: '2026-12-30T00:00:00.000Z',
+      calls: [{ toolName: 'read_file', args: { path: 'README.md' } }],
+    });
+    const second = await ensureInternalBatchManifest({
+      ownerId, tenantId, sessionId,
+      planId: 'batch:multi:2',
+      createdAt: '2026-12-30T00:01:00.000Z',
+      calls: [{ toolName: 'read_file', args: { path: 'AGENTS.md' } }],
+    });
+    const digest = 'a'.repeat(64);
+    const graph = 'b'.repeat(64);
+    const writeLifecycle = async (
+      actionId: string,
+      stored: typeof first,
+      planActionId: string,
+      startSequence: number,
+    ) => {
+      const binding = {
+        planId: stored.manifest.planId,
+        manifestHash: stored.manifestHash,
+        planActionId,
+        toolName: 'read_file',
+        target: stored.manifest.actions[0].target ?? null,
+        argsHash: stored.manifest.actions[0].argsHash,
+      };
+      for (const [offset, eventType] of (['admitted', 'started', 'completed'] as const).entries()) {
+        await appendActionReceiptEvent({
+          eventId: `${actionId}-${eventType}`,
+          ownerId, tenantId, actorId: 'actor-multi', sessionId, actionId,
+          eventType, actionHash: digest, parentActionIds: [], provenanceGraphHash: graph,
+          planBinding: binding,
+        });
+        void startSequence;
+        void offset;
+      }
+    };
+    await writeLifecycle('action-one', first, 'batch:0', 1);
+    await writeLifecycle('action-two', second, 'batch:0', 4);
+
+    const measurement = await measureActionSession({ ownerId, tenantId, sessionId });
+    expect(measurement.measurement?.pillars.find(pillar => pillar.pillar === 'C')).toMatchObject({
+      status: 'measured',
+      value: 1,
+    });
+    expect(measurement.reason).toMatch(/Action C is measured/);
+  });
+});

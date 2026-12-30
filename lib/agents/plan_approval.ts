@@ -620,6 +620,13 @@ export async function activatePlan(input: {
   }
   const activated = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
   if (!activated || activated.status !== 'ACTIVE') throw new Error('Plan activation committed but status verification failed.');
+  // Measurement/binding record only. Manifest creation never grants write authority.
+  try {
+    const { ensureApprovedDurablePlanManifest } = await import('./action_plan_manifest_producer');
+    await ensureApprovedDurablePlanManifest(activated);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'action_plan_manifest_conflict') throw error;
+  }
   return { plan: activated, trajectoryState };
 }
 

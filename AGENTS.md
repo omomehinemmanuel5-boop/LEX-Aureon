@@ -412,6 +412,8 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-12-30] SYSTEM: Automatic action-plan manifest production (evidence-producer step 7). Approved durable plans write an immutable CRS manifest at activation; the internal agent loop writes a pending-batch manifest before the first sibling dispatch. Plan-step and batch receipts bind to those manifests. Exact retries are idempotent; a conflicting existing manifest fails closed. Manifests are written even when `LEX_ACTION_MEASUREMENT_SHADOW` is off because binding is a security record, and they never grant write authority. Shadow C is scored per plan when a session holds several manifests. No constitutional constants, gate loosening, production data, or deployment.
+
 [2026-12-30] SECURITY: Envelope-created scoped grants now keep the originating envelope id plus tenant/session scope. Generic owner grant lookup ignores those grants, and consumption re-checks the live envelope binding. A grant can no longer authorize another tenant or session of the same owner. Operator-created scoped grants keep their existing owner-scoped contract. No CRS thresholds, recovery predicates, canary rules, or production data changed.
 
 [2026-12-30] SYSTEM: Merged current main into the approval-envelope branch so #351 recovery/canary tightening, the #355 sidecar, and #353 receipt binding plus its fail-closed postcondition follow-up remain intact. Durable-plan receipt binding now recognizes `create_branch` and `patch_file` steps in the same order `reservePlanStep` uses, and still fails closed on tool, target, hash, or off-manifest mismatch. Plan-step reachability still requires #353 receipt binding. No constitutional constants, recovery predicates, canary rules, or production data changed.

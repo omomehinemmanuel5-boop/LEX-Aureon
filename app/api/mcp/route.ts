@@ -1627,6 +1627,18 @@ async function handlePost(req: Request, requestStartedAt: number) {
           if (activationPlan.status === 'ACTIVE'
             && activationPlan.activationRequestId === activationRequestId) {
             const existingTrajectory = await getTrajectoryState(sessionId);
+            try {
+              const { ensureApprovedDurablePlanManifest } = await import('@/lib/agents/action_plan_manifest_producer');
+              await ensureApprovedDurablePlanManifest(activationPlan);
+            } catch (error) {
+              if (error instanceof Error && error.message === 'action_plan_manifest_conflict') {
+                return mcpToolResult(id, {
+                  status: 'denied',
+                  reason: 'A conflicting immutable action-plan manifest already exists for this approved plan.',
+                  execution_granted: false,
+                });
+              }
+            }
             return mcpToolResult(id, {
               status: 'active', plan_id: planId, manifest_hash: manifestHash,
               trajectory_plan_id: existingTrajectory?.plan.planId ?? activationPlan.trajectoryPlanId,

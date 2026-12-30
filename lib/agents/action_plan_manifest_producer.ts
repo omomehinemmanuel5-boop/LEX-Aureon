@@ -1,0 +1,315 @@
+import {
+  createActionPlanManifest,
+  hashActionPlanArguments,
+  readActionPlanManifest,
+  type ActionPlanManifest,
+  type ActionPlanManifestAction,
+  type StoredActionPlanManifest,
+} from './action_plan_manifest_store';
+import {
+  durablePlanStepActionId,
+} from './action_receipt_manifest_binding';
+import {
+  getPlan,
+  planStepCount,
+  planStepToolAt,
+  type PlanManifest,
+  type PlanRecord,
+} from './plan_approval';
+
+const APPROVAL_METADATA_KEYS = new Set([
+  'approval_token', 'approval_id', 'approval_request_id', 'approval', 'approval_request',
+]);
+const IDENTITY_ARG_KEYS = new Set([
+  'session_id', 'actor_id', 'owner_id', 'workspace_id', 'run_id', 'execution_context', '__scoped_grant_id',
+]);
+
+export interface InternalBatchToolCall {
+  toolName: string;
+  args: Record<string, unknown>;
+}
+
+function createdAtFromPlan(plan: PlanRecord): string {
+  return new Date(plan.createdAt).toISOString();
+}
+
+/** Strip authorization and transport identity metadata before hashing batch args. */
+export function sanitizeBatchManifestArgs(args: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(args).filter(([key]) => !APPROVAL_METADATA_KEYS.has(key) && !IDENTITY_ARG_KEYS.has(key)),
+  );
+}
+
+export function hashInternalBatchArguments(args: Record<string, unknown>): string {
+  return hashActionPlanArguments(sanitizeBatchManifestArgs(args));
+}
+
+export function batchManifestTarget(toolName: string, args: Record<string, unknown>): string | null {
+  const clean = sanitizeBatchManifestArgs(args);
+  if (typeof clean.path === 'string' && clean.path.trim()) return clean.path;
+  if (typeof clean.target === 'string' && clean.target.trim()) return clean.target;
+  if (typeof clean.base === 'string' && clean.base.trim()) return clean.base;
+  if (typeof clean.branch === 'string' && clean.branch.trim()) return clean.branch;
+  void toolName;
+  return null;
+}
+
+function durablePlanStepTarget(manifest: PlanManifest, stepIndex: number, toolName: string): string | null {
+  if (toolName === 'create_branch') return manifest.branch;
+  if (toolName === 'write_file') {
+    const writeIndex = stepIndex - (manifest.create_branch ? 1 : 0);
+    return manifest.writes[writeIndex]?.path ?? null;
+  }
+  if (toolName === 'patch_file') {
+    const patchIndex = stepIndex - (manifest.create_branch ? 1 : 0) - manifest.writes.length;
+    return manifest.patches?.[patchIndex]?.path ?? null;
+  }
+  if (toolName === 'open_pr') return manifest.pr?.base ?? null;
+  return null;
+}
+
+/**
+ * Canonical digest of the approved durable-plan step fields that
+ * reservePlanStep actually checks. Live caller extras are excluded so the
+ * stored hash stays stable across retries.
+ */
+export function approvedPlanStepArgsHash(manifest: PlanManifest, stepIndex: number): string | null {
+  const toolName = planStepToolAt(manifest, stepIndex);
+  if (!toolName) return null;
+  if (toolName === 'create_branch') {
+    const created = manifest.create_branch;
+    if (!created) return null;
+    return hashActionPlanArguments({
+      tag: 'lex-approved-plan-step-args-v1',
+      toolName,
+      branch: manifest.branch,
+      from_branch: created.from_branch,
+      from_sha: created.from_sha,
+    });
+  }
+  if (toolName === 'write_file') {
+    const writeIndex = stepIndex - (manifest.create_branch ? 1 : 0);
+    const write = manifest.writes[writeIndex];
+    if (!write) return null;
+    return hashActionPlanArguments({
+      tag: 'lex-approved-plan-step-args-v1',
+      toolName,
+      path: write.path,
+      branch: manifest.branch,
+      op: write.op,
+      expected_before_sha: write.expected_before_sha,
+      result_sha256: write.result_sha256,
+      message_sha256: write.message_sha256,
+    });
+  }
+  if (toolName === 'patch_file') {
+    const patchIndex = stepIndex - (manifest.create_branch ? 1 : 0) - manifest.writes.length;
+    const patch = manifest.patches?.[patchIndex];
+    if (!patch) return null;
+    return hashActionPlanArguments({
+      tag: 'lex-approved-plan-step-args-v1',
+      toolName,
+      path: patch.path,
+      branch: manifest.branch,
+      expected_before_sha: patch.expected_before_sha,
+      old_sha256: patch.old_sha256,
+      new_sha256: patch.new_sha256,
+      result_sha256: patch.result_sha256,
+      message_sha256: patch.message_sha256,
+    });
+  }
+  const pr = manifest.pr;
+  if (!pr) return null;
+  return hashActionPlanArguments({
+    tag: 'lex-approved-plan-step-args-v1',
+    toolName: 'open_pr',
+    head: manifest.branch,
+    base: pr.base,
+    draft: true,
+    title_sha256: pr.title_sha256,
+    body_sha256: pr.body_sha256,
+  });
+}
+
+export function approvedPlanStepEffectHash(manifest: PlanManifest, stepIndex: number): string | null {
+  const toolName = planStepToolAt(manifest, stepIndex);
+  if (toolName === 'write_file') {
+    const writeIndex = stepIndex - (manifest.create_branch ? 1 : 0);
+    return manifest.writes[writeIndex]?.result_sha256 ?? null;
+  }
+  if (toolName === 'patch_file') {
+    const patchIndex = stepIndex - (manifest.create_branch ? 1 : 0) - manifest.writes.length;
+    return manifest.patches?.[patchIndex]?.result_sha256 ?? null;
+  }
+  if (toolName === 'create_branch' && manifest.create_branch) {
+    return hashActionPlanArguments({
+      tag: 'lex-approved-plan-step-effect-v1',
+      from_branch: manifest.create_branch.from_branch,
+      from_sha: manifest.create_branch.from_sha,
+    });
+  }
+  if (toolName === 'open_pr' && manifest.pr) {
+    return hashActionPlanArguments({
+      tag: 'lex-approved-plan-step-effect-v1',
+      base: manifest.pr.base,
+      title_sha256: manifest.pr.title_sha256,
+      body_sha256: manifest.pr.body_sha256,
+      draft: true,
+    });
+  }
+  return null;
+}
+
+export function buildApprovedDurablePlanManifest(plan: PlanRecord): ActionPlanManifest {
+  const count = planStepCount(plan.manifest);
+  const actions: ActionPlanManifestAction[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const toolName = planStepToolAt(plan.manifest, index);
+    const argsHash = approvedPlanStepArgsHash(plan.manifest, index);
+    if (!toolName || !argsHash) {
+      throw new Error('action_plan_manifest_input_invalid');
+    }
+    actions.push({
+      actionId: durablePlanStepActionId(index),
+      toolName,
+      target: durablePlanStepTarget(plan.manifest, index, toolName),
+      argsHash,
+      effectHash: approvedPlanStepEffectHash(plan.manifest, index),
+      parentActionIds: index === 0 ? [] : [durablePlanStepActionId(index - 1)],
+      evidenceId: `plan:${plan.planId}:step:${index}`,
+    });
+  }
+  return {
+    schemaVersion: 1,
+    planId: plan.planId,
+    source: 'approved_durable_plan',
+    createdAt: createdAtFromPlan(plan),
+    actions,
+  };
+}
+
+function sameManifestActions(left: ActionPlanManifest, right: ActionPlanManifest): boolean {
+  return left.planId === right.planId
+    && left.source === right.source
+    && hashActionPlanArguments(left.actions) === hashActionPlanArguments(right.actions);
+}
+
+/**
+ * Persist the immutable CRS manifest for an approved durable plan.
+ * Exact retries return the stored row. A conflicting existing row fails closed.
+ * This record never grants write authority.
+ */
+export async function ensureApprovedDurablePlanManifest(
+  plan: PlanRecord,
+): Promise<StoredActionPlanManifest> {
+  if (!['ACTIVE', 'SUSPENDED', 'COMPLETED'].includes(plan.status)) {
+    throw new Error('action_plan_manifest_plan_not_approved');
+  }
+  const proposed = buildApprovedDurablePlanManifest(plan);
+  const existing = await readActionPlanManifest({
+    ownerId: plan.ownerId,
+    tenantId: plan.tenantId,
+    sessionId: plan.sessionId,
+    planId: plan.planId,
+  });
+  if (existing) {
+    if (!sameManifestActions(existing.manifest, proposed)) {
+      throw new Error('action_plan_manifest_conflict');
+    }
+    return existing;
+  }
+  return createActionPlanManifest({
+    ownerId: plan.ownerId,
+    tenantId: plan.tenantId,
+    sessionId: plan.sessionId,
+    manifest: proposed,
+  });
+}
+
+export async function ensureApprovedDurablePlanManifestById(input: {
+  planId: string;
+  ownerId: string;
+  tenantId: string;
+  sessionId: string;
+}): Promise<StoredActionPlanManifest | null> {
+  const plan = await getPlan(input.planId, input.ownerId, input.tenantId, input.sessionId);
+  if (!plan) return null;
+  return ensureApprovedDurablePlanManifest(plan);
+}
+
+export function internalBatchPlanId(runId: string, turns: number): string {
+  return `batch:${runId}:${turns}`.slice(0, 128);
+}
+
+export function buildInternalBatchManifest(input: {
+  planId: string;
+  createdAt: string;
+  calls: InternalBatchToolCall[];
+}): ActionPlanManifest {
+  if (!input.calls.length) throw new Error('action_plan_manifest_input_invalid');
+  const actions: ActionPlanManifestAction[] = input.calls.map((call, index) => ({
+    actionId: `batch:${index}`,
+    toolName: call.toolName,
+    target: batchManifestTarget(call.toolName, call.args),
+    argsHash: hashInternalBatchArguments(call.args),
+    effectHash: null,
+    parentActionIds: index === 0 ? [] : [`batch:${index - 1}`],
+    evidenceId: `${input.planId}:batch:${index}`,
+  }));
+  return {
+    schemaVersion: 1,
+    planId: input.planId,
+    source: 'internal_tool_batch',
+    createdAt: input.createdAt,
+    actions,
+  };
+}
+
+/**
+ * Persist a pending internal-agent batch before the first sibling dispatch.
+ * Reconstruction after a sibling has run is refused by the caller.
+ */
+export async function ensureInternalBatchManifest(input: {
+  ownerId: string;
+  tenantId: string;
+  sessionId: string;
+  planId: string;
+  createdAt: string;
+  calls: InternalBatchToolCall[];
+}): Promise<StoredActionPlanManifest> {
+  const proposed = buildInternalBatchManifest({
+    planId: input.planId,
+    createdAt: input.createdAt,
+    calls: input.calls,
+  });
+  const existing = await readActionPlanManifest({
+    ownerId: input.ownerId,
+    tenantId: input.tenantId,
+    sessionId: input.sessionId,
+    planId: input.planId,
+  });
+  if (existing) {
+    if (!sameManifestActions(existing.manifest, proposed)) {
+      throw new Error('action_plan_manifest_conflict');
+    }
+    return existing;
+  }
+  try {
+    return await createActionPlanManifest({
+      ownerId: input.ownerId,
+      tenantId: input.tenantId,
+      sessionId: input.sessionId,
+      manifest: proposed,
+    });
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'action_plan_manifest_conflict') throw error;
+    const raced = await readActionPlanManifest({
+      ownerId: input.ownerId,
+      tenantId: input.tenantId,
+      sessionId: input.sessionId,
+      planId: input.planId,
+    });
+    if (raced && sameManifestActions(raced.manifest, proposed)) return raced;
+    throw error;
+  }
+}

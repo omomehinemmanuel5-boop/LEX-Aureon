@@ -148,4 +148,61 @@ describe('receipt-backed action runtime measurement', () => {
     expect(summary.measurement?.domain).toBe('action');
     expect(summary.measurement?.contract_version).toBe('crs-measurement-v1');
   });
+
+  it('scores continuity per plan when several bound manifests are present', () => {
+    const first = {
+      ownerId: scope.ownerId, tenantId: scope.tenantId, sessionId: scope.sessionId,
+      manifestHash: 'c'.repeat(64),
+      manifest: {
+        schemaVersion: 1 as const, planId: 'plan-one', source: 'internal_tool_batch' as const,
+        createdAt: '2026-12-30T00:00:00.000Z',
+        actions: [{
+          actionId: 'batch:0', toolName: 'read_file', argsHash: digest, effectHash: null,
+          parentActionIds: [], evidenceId: 'plan-one:batch:0', target: 'README.md',
+        }],
+      },
+    };
+    const second = {
+      ...first,
+      manifestHash: 'd'.repeat(64),
+      manifest: {
+        ...first.manifest, planId: 'plan-two', createdAt: '2026-12-30T00:01:00.000Z',
+        actions: [{
+          actionId: 'batch:0', toolName: 'read_file', argsHash: digest, effectHash: null,
+          parentActionIds: [], evidenceId: 'plan-two:batch:0', target: 'AGENTS.md',
+        }],
+      },
+    };
+    const result = buildActionMeasurementFromEvents([
+      event('admitted-a', 1, 'admitted', {
+        actionId: 'action-a', planId: 'plan-one', manifestHash: first.manifestHash,
+        planActionId: 'batch:0', toolName: 'read_file', target: 'README.md', argsHash: digest,
+      }),
+      event('started-a', 2, 'started', {
+        actionId: 'action-a', planId: 'plan-one', manifestHash: first.manifestHash,
+        planActionId: 'batch:0', toolName: 'read_file', target: 'README.md', argsHash: digest,
+      }),
+      event('completed-a', 3, 'completed', {
+        actionId: 'action-a', planId: 'plan-one', manifestHash: first.manifestHash,
+        planActionId: 'batch:0', toolName: 'read_file', target: 'README.md', argsHash: digest,
+      }),
+      event('admitted-b', 4, 'admitted', {
+        actionId: 'action-b', planId: 'plan-two', manifestHash: second.manifestHash,
+        planActionId: 'batch:0', toolName: 'read_file', target: 'AGENTS.md', argsHash: digest,
+      }),
+      event('started-b', 5, 'started', {
+        actionId: 'action-b', planId: 'plan-two', manifestHash: second.manifestHash,
+        planActionId: 'batch:0', toolName: 'read_file', target: 'AGENTS.md', argsHash: digest,
+      }),
+      event('completed-b', 6, 'completed', {
+        actionId: 'action-b', planId: 'plan-two', manifestHash: second.manifestHash,
+        planActionId: 'batch:0', toolName: 'read_file', target: 'AGENTS.md', argsHash: digest,
+      }),
+    ], scope, '2026-12-30T00:00:00.000Z', snapshots, [first, second]);
+
+    expect(result.measurement?.pillars.find(pillar => pillar.pillar === 'C')).toMatchObject({
+      status: 'measured',
+      value: 1,
+    });
+  });
 });

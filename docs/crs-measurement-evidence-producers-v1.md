@@ -17,15 +17,15 @@ Shadow measurement remains descriptive. It must not change canonical CRS, `z_tra
 | Per-call vs canonical CRS labels | PR #349, unmerged at the time of this update. `lib/agents/constitutional_tool_executor.ts` | Every tool receipt prints `call_crs` / `call_health_band`. Legacy `crs` / `health_band` remain aliases. Receipts state that canonical state gates execution. |
 | Canonical tool-observation smoothing | PR #349. `lib/canonical_trajectory.ts` | Mutating observations update a `rho=0.85` EMA. Gate `last_*` is the conservative combination of smoothed and observation samples. Gate M never exceeds the latest observation M. Reads still do not write `z_traj`. |
 | Stable ALERT recovery pulse | PR #349 | Bounded L2 `0.015` balance step only with canary, `n_stable`, zero sigma, stable velocity, zero attack pressure, and no recent denial. The pulse never grants writes. |
-| Opt-in action measurement sidecar | This follow-up to PR #344. `lib/crs/action_runtime_measurement.ts` | Disabled unless `LEX_ACTION_MEASUREMENT_SHADOW=1`. Reads the scoped receipt stream, reports action-domain availability, and records `call_crs` separately from the canonical snapshot. Does not emit numeric action C/R/S scores. |
+| Opt-in action measurement sidecar | This follow-up to PR #344. `lib/crs/action_runtime_measurement.ts` | Disabled unless `LEX_ACTION_MEASUREMENT_SHADOW=1`. Reads the scoped receipt stream, records `call_crs` separately from the canonical snapshot, and may score action C from bound manifests. R and S stay unavailable without effect-intent and authorization-trace evidence. |
+| Automatic action-plan manifest production | Step 7 follow-up. `lib/agents/action_plan_manifest_producer.ts` | Approved durable plans and internal-agent pending batches write immutable scoped manifests. Receipts bind to those manifests. Manifest presence never grants write authority. |
 
 ## What remains unimplemented
 
-- Internal-agent pending-batch manifest production. The immutable store and receipt binding exist; manifests are not yet created automatically from a live tool-call batch.
 - A separately authenticated planned-versus-executed effect-intent hash pair for action R. GitHub postcondition verification exists, but it is not yet an input to the action evaluator.
 - A named, durable eight-gate authorization trace for action S.
 - A validated text-judgment producer and labelled calibration corpus.
-- Numeric action-domain C/R/S scores.
+- Numeric action-domain R and S scores. Shadow C can be measured from bound manifests; R and S remain unavailable.
 - Any proposal to feed shadow measurements into canonical CRS or state transitions.
 
 ## Canonical CRS, per-call CRS, and action-domain measurement
@@ -77,7 +77,7 @@ The action evaluator adds deterministic aggregation of separately supplied evide
 
 These evaluators are aggregators, not semantic judges or authorization engines. An evaluator ID and evidence ID establish provenance, not evaluator correctness. The upstream evidence producers and their calibration remain necessary.
 
-The current sidecar calls the action evaluator with an empty trajectory and null effect/authorization inputs, then records the resulting unavailable pillars. That is availability reporting, not a score.
+The current sidecar calls the action evaluator with a bound-manifest trajectory when one exists, and with null effect/authorization inputs. R and S therefore remain unavailable. C is measured only from authenticated bound manifests.
 
 ## 3. Evidence producer A — action plan manifest
 
@@ -115,7 +115,7 @@ Use the durable start/terminal event sequence as appropriate to the documented e
 
 If the manifest is missing, mismatched, incomplete, or does not cover the plan, C is unavailable. If lineage is invalid, the measurement is invalid. Do not score a partial manifest as complete.
 
-The immutable store and receipt binding are implemented. The sidecar scores action C only when `LEX_ACTION_MEASUREMENT_SHADOW=1` and a complete bound manifest covers the session. If the manifest is missing, mismatched, or incomplete, C stays unavailable.
+The immutable store and receipt binding are implemented. Approved durable plans create a CRS manifest at activation, and the internal agent loop creates a batch manifest from the complete server-observed pending tool-call batch before the first sibling dispatch. Manifest writes happen even when the shadow flag is off, because receipt binding is a security record; gating is unchanged. The sidecar scores action C only when `LEX_ACTION_MEASUREMENT_SHADOW=1` and bound manifests cover the claimed receipts. If a session holds several manifests, C is scored per plan and aggregated as matched planned actions over planned plus unplanned executed actions. If the manifest is missing, mismatched, or incomplete, C stays unavailable.
 
 ## 4. Evidence producer B — action effect/intent binding
 
@@ -198,7 +198,7 @@ Current tests cover contract validation, unavailable action pillars without fabr
 4. Finish the opt-in action availability sidecar on top of #349; keep it off by default.
 5. Implement immutable action plan manifests and receipt binding in a separate feature PR.
 6. Add independently verified effect bindings and named authorization-gate evidence in a separate feature PR. Reuse #341's GitHub postcondition verifier as one resource-specific input, not as a general R score.
-7. Implement the internal-agent pending-batch manifest producer and approved-plan adapter.
+7. Internal-agent pending-batch manifest producer and approved-plan adapter: implemented. Manifests are measurement/binding records and never authorize writes.
 8. Build the text evaluator evidence producer and independently labelled calibration corpus.
 9. Run shadow evaluations and publish a complete evidence/coverage report.
 10. Only then propose a separate PR for any canonical CRS/state-transition integration.

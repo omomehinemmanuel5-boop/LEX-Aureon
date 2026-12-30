@@ -79,7 +79,6 @@ import {
   type PlanWrite,
 } from '../lib/agents/plan_approval';
 import { claimTrajectoryState, getTrajectoryState } from '../lib/agents/trajectory_session_store';
-import { createActionPlanManifest, hashActionPlanArguments } from '../lib/agents/action_plan_manifest_store';
 import { initializeActionReceiptSchema } from '../lib/action_receipt_schema';
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -307,23 +306,19 @@ describe('durable plan-step reachability over MCP', () => {
       message,
       session_id: sessionId,
     };
-    await createActionPlanManifest({
-      ownerId, tenantId, sessionId,
-      manifest: {
-        schemaVersion: 1,
-        planId: draft.planId,
-        source: 'approved_durable_plan',
-        createdAt: '2026-12-30T00:00:00.000Z',
-        actions: [{
-          actionId: 'step:0',
-          toolName: 'write_file',
-          target: 'docs/other.md',
-          argsHash: hashActionPlanArguments(args),
-          effectHash: null,
-          parentActionIds: [],
-          evidenceId: 'evidence-step-0',
-        }],
-      },
+    const stored = await client.execute({
+      sql: 'SELECT manifest_json FROM action_plan_manifests WHERE plan_id = ?',
+      args: [draft.planId],
+    });
+    expect(stored.rows.length).toBe(1);
+    const manifest = JSON.parse(String(stored.rows[0].manifest_json)) as {
+      actions: Array<{ target?: string | null }>;
+    };
+    manifest.actions[0].target = 'docs/other.md';
+    await client.execute('DROP TRIGGER action_plan_manifests_no_update');
+    await client.execute({
+      sql: 'UPDATE action_plan_manifests SET manifest_json = ? WHERE plan_id = ?',
+      args: [JSON.stringify(manifest), draft.planId],
     });
 
     const response = await POST(request({

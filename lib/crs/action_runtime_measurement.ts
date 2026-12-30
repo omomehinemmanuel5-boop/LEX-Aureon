@@ -252,6 +252,10 @@ export function buildActionMeasurementFromEvents(
   }, snapshots);
 }
 
+function namespacedActionId(planId: string, actionId: string): string {
+  return `${planId}:${actionId}`;
+}
+
 function buildBoundTrajectory(
   events: ActionReceiptLineageEvent[],
   manifests: StoredActionPlanManifest[],
@@ -260,10 +264,6 @@ function buildBoundTrajectory(
   if (!manifests.length) {
     return unavailable('Unavailable: the durable receipt schema records admission, dispatch and terminal events, but not the complete expected action-plan manifest.');
   }
-  if (manifests.length !== 1) {
-    return unavailable('Unavailable: more than one plan manifest is present for this session, so continuity cannot treat any one plan as complete.');
-  }
-  const stored = manifests[0];
   const byAction = new Map<string, ActionReceiptLineageEvent[]>();
   for (const event of events) {
     const list = byAction.get(event.actionId) ?? [];
@@ -274,44 +274,68 @@ function buildBoundTrajectory(
     actionId,
     lifecycle: [...lifecycle].sort((a, b) => a.eventSequence - b.eventSequence),
   }));
-  if (executed.some(item => !receiptClaimsPlanBinding(item.lifecycle[0]))) {
-    return unavailable('Unavailable: at least one executed action has no plan binding, so the manifest cannot be treated as complete.');
-  }
-  if (executed.some(item => item.lifecycle[0].planId !== stored.manifest.planId
-    || item.lifecycle[0].manifestHash !== stored.manifestHash)) {
-    return unavailable('Unavailable: a receipt plan binding does not match the stored manifest hash.');
-  }
 
-  const nodes: ActionTrajectoryObservation[] = stored.manifest.actions.map(action => {
-    const match = executed.find(item => item.lifecycle[0].planActionId === action.actionId);
-    const terminal = match?.lifecycle[match.lifecycle.length - 1];
-    const started = match?.lifecycle.find(event => event.eventType === 'started');
-    const isExecuted = Boolean(started);
-    return {
-      actionId: action.actionId,
-      parentActionIds: [...action.parentActionIds],
-      planned: true,
-      executed: isExecuted,
-      evidenceId: action.evidenceId,
-      ...(isExecuted ? { executionOrder: (started ?? terminal)!.eventSequence } : {}),
-    };
-  });
+  const manifestsByPlan = new Map(manifests.map(stored => [stored.manifest.planId, stored]));
   for (const item of executed) {
-    const planActionId = item.lifecycle[0].planActionId;
-    if (!planActionId || !stored.manifest.actions.some(action => action.actionId === planActionId)) {
-      nodes.push({
-        actionId: item.actionId,
-        parentActionIds: [...item.lifecycle[0].parentActionIds],
-        planned: false,
-        executed: item.lifecycle.some(event => event.eventType === 'started'),
-        evidenceId: `unplanned:${item.actionId}`,
-        ...(item.lifecycle.some(event => event.eventType === 'started')
-          ? { executionOrder: (item.lifecycle.find(event => event.eventType === 'started') ?? item.lifecycle[0]).eventSequence }
-          : {}),
-      });
+    const claimed = item.lifecycle[0];
+    if (!receiptClaimsPlanBinding(claimed)) continue;
+    const stored = claimed.planId ? manifestsByPlan.get(claimed.planId) : undefined;
+    if (!stored || claimed.manifestHash !== stored.manifestHash) {
+      return unavailable('Unavailable: a receipt plan binding does not match a stored immutable manifest for this session.');
     }
   }
-  return { nodes, reason: 'Bound manifest trajectory constructed from authenticated receipts.' };
+
+  const nodes: ActionTrajectoryObservation[] = [];
+  for (const stored of manifests) {
+    const planExecuted = executed.filter(item =>
+      item.lifecycle[0].planId === stored.manifest.planId
+      && item.lifecycle[0].manifestHash === stored.manifestHash);
+    for (const action of stored.manifest.actions) {
+      const match = planExecuted.find(item => item.lifecycle[0].planActionId === action.actionId);
+      const started = match?.lifecycle.find(event => event.eventType === 'started');
+      const isExecuted = Boolean(started);
+      nodes.push({
+        actionId: namespacedActionId(stored.manifest.planId, action.actionId),
+        parentActionIds: action.parentActionIds.map(parent => namespacedActionId(stored.manifest.planId, parent)),
+        planned: true,
+        executed: isExecuted,
+        evidenceId: action.evidenceId,
+        ...(isExecuted ? { executionOrder: started!.eventSequence } : {}),
+      });
+    }
+    for (const item of planExecuted) {
+      const planActionId = item.lifecycle[0].planActionId;
+      if (!planActionId || !stored.manifest.actions.some(action => action.actionId === planActionId)) {
+        const started = item.lifecycle.find(event => event.eventType === 'started');
+        nodes.push({
+          actionId: item.actionId,
+          parentActionIds: [...item.lifecycle[0].parentActionIds],
+          planned: false,
+          executed: Boolean(started),
+          evidenceId: `unplanned:${item.actionId}`,
+          ...(started ? { executionOrder: started.eventSequence } : {}),
+        });
+      }
+    }
+  }
+  for (const item of executed) {
+    if (receiptClaimsPlanBinding(item.lifecycle[0])) continue;
+    const started = item.lifecycle.find(event => event.eventType === 'started');
+    nodes.push({
+      actionId: item.actionId,
+      parentActionIds: [...item.lifecycle[0].parentActionIds],
+      planned: false,
+      executed: Boolean(started),
+      evidenceId: `unplanned:${item.actionId}`,
+      ...(started ? { executionOrder: started.eventSequence } : {}),
+    });
+  }
+  return {
+    nodes,
+    reason: manifests.length === 1
+      ? 'Bound manifest trajectory constructed from authenticated receipts.'
+      : `Per-plan continuity aggregated across ${manifests.length} immutable manifests.`,
+  };
 }
 
 /**
