@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import crypto from 'crypto';
 import { getClient } from '../db';
 import { initializeActionPlanManifestSchema } from '../action_plan_manifest_schema';
@@ -52,15 +53,33 @@ interface SqlClient extends SqlExecutor {
 const SHA256 = /^[a-f0-9]{64}$/;
 const schemaPromises = new WeakMap<object, Promise<void>>();
 const writeChains = new WeakMap<object, Promise<void>>();
+const writeLockHolders = new AsyncLocalStorage<object>();
+const MANIFEST_WRITE_LOCK_TIMEOUT_MS = 5_000;
 
 async function withClientWriteLock<T>(client: object, fn: () => Promise<T>): Promise<T> {
+  if (writeLockHolders.getStore() === client) {
+    throw new Error('manifest_store_unavailable');
+  }
   const previous = writeChains.get(client) ?? Promise.resolve();
   let release: () => void = () => undefined;
   const current = new Promise<void>(resolve => { release = resolve; });
   writeChains.set(client, previous.then(() => current, () => current));
-  await previous.catch(() => undefined);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await fn();
+    await Promise.race([
+      previous.catch(() => undefined),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('manifest_store_unavailable')), MANIFEST_WRITE_LOCK_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (error) {
+    release();
+    throw error;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+  try {
+    return await writeLockHolders.run(client, fn);
   } finally {
     release();
   }

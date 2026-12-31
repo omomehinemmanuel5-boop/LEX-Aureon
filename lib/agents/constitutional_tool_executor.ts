@@ -538,12 +538,24 @@ async function executeGovernedToolStructuredInternal(
     };
   }
   if (earlyBatchBinding?.coverageUnavailable && !isReadOnlyTool(toolName)) {
+    const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+    await recordCoverageUnavailableEvidence({
+      ownerId, tenantId: tenantId ?? '', sessionId,
+    });
+    const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+    await persistExecutorDenialReceipt({
+      receiptId, sessionId, actorId, toolName, args,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      crs: { C: 0, R: 0, S: 0, M: 0, risk_level: 'BLOCKED' },
+      sigmaViol: 0,
+      reason: 'coverage_persistence_failed',
+    });
     return {
       result: 'DENIED_COVERAGE_UNAVAILABLE',
       approved: false,
       decision: 'DENIED_COVERAGE_UNAVAILABLE',
       denial_reason: 'coverage_persistence_failed',
-      receiptId: null,
+      receiptId,
       risk: 'write',
     };
   }
@@ -1806,12 +1818,24 @@ async function executeGovernedToolStructuredInternal(
     };
   }
   if (batchBinding?.coverageUnavailable && !isReadOnlyTool(toolName)) {
+    const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+    await recordCoverageUnavailableEvidence({
+      ownerId, tenantId: tenantId ?? '', sessionId,
+    });
+    const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+    await persistExecutorDenialReceipt({
+      receiptId, sessionId, actorId, toolName, args,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      crs: decision.crs,
+      sigmaViol: canonicalRead.state.sigmaViol,
+      reason: 'coverage_persistence_failed',
+    });
     return {
       result: 'DENIED_COVERAGE_UNAVAILABLE',
       approved: false,
       decision: 'DENIED_COVERAGE_UNAVAILABLE',
       denial_reason: 'coverage_persistence_failed',
-      receiptId: null,
+      receiptId,
       risk: capability.capability,
     };
   }
@@ -1978,11 +2002,30 @@ async function executeGovernedToolStructuredInternal(
     }, invoke);
   };
 
+  if (coverageStatus === 'coverage_unavailable' || batchBinding?.coverageUnavailable) {
+    const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+    const recorded = await recordCoverageUnavailableEvidence({
+      ownerId, tenantId: tenantId ?? '', sessionId,
+    });
+    if (!recorded) {
+      return {
+        result: 'DENIED_COVERAGE_UNAVAILABLE',
+        approved: false,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        denial_reason: 'coverage_persistence_failed',
+        receiptId: null,
+        risk: capability.capability,
+      };
+    }
+    coverageStatus = 'coverage_unavailable';
+  }
   let cached: { value: unknown; cacheHit: boolean; decision: ToolCallDecision };
   try {
     // Consequential execution bypasses the result cache: the one-time permit
     // must be consumed on the same path that invokes the handler.
-    cached = executionPermitContext
+    // A coverage-unavailable read also bypasses the cache so the receipt and
+    // coverage stamp are written on this invocation.
+    cached = executionPermitContext || coverageStatus === 'coverage_unavailable'
       ? { value: await invokeWithApproval(), cacheHit: false, decision }
       : await cache.getOrExecuteAuthorized({
         key: keyFor(sessionId, toolName, args),
@@ -1992,6 +2035,10 @@ async function executeGovernedToolStructuredInternal(
       });
   } catch (error) {
     if (error instanceof Error && error.message === 'coverage_persistence_failed') {
+      const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+      await recordCoverageUnavailableEvidence({
+        ownerId, tenantId: tenantId ?? '', sessionId,
+      });
       return {
         result: 'DENIED_COVERAGE_UNAVAILABLE',
         approved: false,

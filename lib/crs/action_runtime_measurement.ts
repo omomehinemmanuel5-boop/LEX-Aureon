@@ -13,7 +13,7 @@ import {
   verifyActionReceiptPlanBinding,
   verifyDurablePlanReceiptBinding,
 } from '../agents/action_receipt_manifest_binding';
-import { readManifestCoverageLoss } from '../agents/action_plan_manifest_producer';
+import { hasCoverageUnavailableEvidence, readManifestCoverageLoss } from '../agents/action_plan_manifest_producer';
 import { evaluateActionEvidence, type ActionTrajectoryObservation } from './action_evaluator';
 import { buildActionCRSMeasurement } from './action_adapter';
 import {
@@ -438,6 +438,27 @@ export async function measureActionSession(
       }, snapshots);
     }
   }
+  try {
+    if (await hasCoverageUnavailableEvidence(scope)) {
+      return withSnapshots({
+        status: 'invalid',
+        measurement: null,
+        reason: 'coverage_loss_unavailable',
+        sourceEventCount: receiptRead.events.length,
+        completedActionCount: 0,
+        legacy_receipt_count: legacyActionIds.size,
+      }, snapshots);
+    }
+  } catch {
+    return withSnapshots({
+      status: 'invalid',
+      measurement: null,
+      reason: 'coverage_loss_unavailable',
+      sourceEventCount: receiptRead.events.length,
+      completedActionCount: 0,
+      legacy_receipt_count: legacyActionIds.size,
+    }, snapshots);
+  }
   if (receiptRead.events.some(event => event.coverageStatus === 'coverage_unavailable')) {
     return withSnapshots({
       status: 'invalid',
@@ -467,7 +488,7 @@ export async function measureActionSession(
   if (coverage?.coverage_tracking_incomplete) {
     return withSnapshots({
       status: 'invalid',
-      measurement: measured.measurement,
+      measurement: null,
       reason: 'coverage_loss_unavailable',
       sourceEventCount: receiptRead.events.length,
       completedActionCount: measured.completedActionCount,

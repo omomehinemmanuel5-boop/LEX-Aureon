@@ -160,6 +160,41 @@ export async function recordManifestCoverageLossBestEffort(
 }
 
 
+export async function recordCoverageUnavailableEvidence(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+  reason = 'coverage_persistence_failed',
+): Promise<boolean> {
+  try {
+    if (!scope.ownerId?.trim() || !scope.tenantId?.trim() || !scope.sessionId?.trim()) return false;
+    await ensureCoverageSchema();
+    await getClient().execute({
+      sql: `INSERT INTO action_coverage_unavailable_evidence
+        (event_id, owner_id, tenant_id, session_id, reason, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+      args: [crypto.randomUUID(), scope.ownerId, scope.tenantId, scope.sessionId, reason, new Date().toISOString()],
+    });
+    return true;
+  } catch (error) {
+    logManifestProducerFailure({ ...scope }, 'coverage_unavailable_evidence_persist_failed', error);
+    return false;
+  }
+}
+
+export async function hasCoverageUnavailableEvidence(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+): Promise<boolean> {
+  if (!scope.ownerId?.trim() || !scope.tenantId?.trim() || !scope.sessionId?.trim()) {
+    throw new Error('coverage_loss_scope_invalid');
+  }
+  await ensureCoverageSchema();
+  const result = await getClient().execute({
+    sql: `SELECT 1 AS present FROM action_coverage_unavailable_evidence
+      WHERE owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1`,
+    args: [scope.ownerId, scope.tenantId, scope.sessionId],
+  });
+  return result.rows.length > 0;
+}
+
 export function logManifestProducerFailure(
   scope: { ownerId: string; tenantId: string; sessionId: string; planId?: string },
   reason: string,

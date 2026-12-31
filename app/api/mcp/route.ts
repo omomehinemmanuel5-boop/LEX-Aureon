@@ -2182,10 +2182,13 @@ async function handlePost(req: Request, requestStartedAt: number) {
               error.message === 'manifest_store_unavailable'
               || /SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(error.message)
             )) {
-              const { logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+              const { logManifestProducerFailure, recordCoverageUnavailableEvidence } = await import('@/lib/agents/action_plan_manifest_producer');
               logManifestProducerFailure({
                 ownerId, tenantId: tenantId ?? '', sessionId, planId: sessionPlan.planId,
               }, 'manifest_store_unavailable', error);
+              await recordCoverageUnavailableEvidence({
+                ownerId, tenantId: tenantId ?? '', sessionId,
+              }, 'manifest_store_unavailable');
               if (planAuthorization?.kind === 'plan_step' || hasStaleReservation) {
                 await suspendPlan({
                   planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,

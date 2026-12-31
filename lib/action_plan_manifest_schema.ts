@@ -66,4 +66,23 @@ export async function initializeActionPlanManifestSchema(
   await client.execute(
     'CREATE INDEX IF NOT EXISTS idx_action_plan_manifest_coverage_incomplete_scope ON action_plan_manifest_coverage_incomplete(owner_id, tenant_id, session_id, created_at)',
   );
+  await client.execute(`CREATE TABLE IF NOT EXISTS action_coverage_unavailable_evidence (
+    event_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
+  await client.execute(`CREATE TRIGGER IF NOT EXISTS action_coverage_unavailable_evidence_no_update
+    BEFORE UPDATE ON action_coverage_unavailable_evidence BEGIN
+      SELECT RAISE(ABORT, 'action_coverage_unavailable_evidence_immutable');
+    END`);
+  await client.execute(`CREATE TRIGGER IF NOT EXISTS action_coverage_unavailable_evidence_no_delete
+    BEFORE DELETE ON action_coverage_unavailable_evidence BEGIN
+      SELECT RAISE(ABORT, 'action_coverage_unavailable_evidence_immutable');
+    END`);
+  await client.execute(
+    'CREATE INDEX IF NOT EXISTS idx_action_coverage_unavailable_evidence_scope ON action_coverage_unavailable_evidence(owner_id, tenant_id, session_id, created_at)',
+  );
 }

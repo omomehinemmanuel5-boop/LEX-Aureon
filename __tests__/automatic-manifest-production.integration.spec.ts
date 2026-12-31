@@ -1322,7 +1322,8 @@ describe('automatic action-plan manifest production', () => {
     clients.current = {
       execute: async (statement: { sql: string; args?: unknown[] } | string) => {
         const sql = typeof statement === 'string' ? statement : statement.sql;
-        if (sql.includes('action_plan_manifest_coverage_loss') || sql.includes('action_plan_manifest_coverage_incomplete')) {
+        if (sql.includes('INSERT INTO action_plan_manifest_coverage_loss')
+          || sql.includes('INSERT INTO action_plan_manifest_coverage_incomplete')) {
           throw new Error('SQLITE_BUSY: database is locked');
         }
         return original.execute(statement as never);
@@ -1588,5 +1589,229 @@ describe('automatic action-plan manifest production', () => {
       ownerId: invalid.ownerId, tenantId: invalid.tenantId, sessionId: invalid.sessionId,
     });
     expect(invalidMeasurement.status).toBe('invalid');
+    expect(invalidMeasurement.measurement).toBeNull();
+  });
+
+  function failCoverageInserts(original: Client, alsoReceipts = false): Client {
+    return {
+      execute: async (statement: { sql: string; args?: unknown[] } | string) => {
+        const sql = typeof statement === 'string' ? statement : statement.sql;
+        if (sql.includes('INSERT OR IGNORE INTO action_plan_manifests')
+          || sql.includes('INSERT INTO action_plan_manifest_coverage_loss')
+          || sql.includes('INSERT INTO action_plan_manifest_coverage_incomplete')
+          || (alsoReceipts && sql.includes('INSERT INTO action_receipt_events'))) {
+          throw new Error('SQLITE_BUSY: database is locked');
+        }
+        return original.execute(statement as never);
+      },
+      transaction: async (mode?: 'read' | 'write') => {
+        const tx = await original.transaction(mode);
+        return {
+          execute: async (statement: { sql: string; args?: unknown[] }) => {
+            if (statement.sql.includes('INSERT OR IGNORE INTO action_plan_manifests')
+              || statement.sql.includes('INSERT INTO action_plan_manifest_coverage_loss')
+              || statement.sql.includes('INSERT INTO action_plan_manifest_coverage_incomplete')
+              || (alsoReceipts && statement.sql.includes('INSERT INTO action_receipt_events'))) {
+              throw new Error('SQLITE_BUSY: database is locked');
+            }
+            return tx.execute(statement as never);
+          },
+          commit: () => tx.commit(),
+          rollback: () => tx.rollback(),
+        };
+      },
+      batch: original.batch.bind(original),
+      close: original.close.bind(original),
+    } as unknown as Client;
+  }
+
+  function expectUnhealthy(measurement: Awaited<ReturnType<typeof measureActionSession>>) {
+    const c = measurement.measurement?.pillars.find(pillar => pillar.pillar === 'C');
+    expect(measurement.status).toBe('invalid');
+    expect(measurement.measurement).toBeNull();
+    expect(c?.status).not.toBe('measured');
+    expect(c?.value ?? null).not.toBe(1);
+    expect(c?.value ?? null).not.toBe(0.5);
+  }
+
+  it('does not return a cached read when coverage cannot be established', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const ownerId = 'owner-cache-coverage';
+    const tenantId = ownerId;
+    const sessionId = 'cache-coverage-session';
+    const first = await executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, async () => 'readme contents',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    );
+    expect(first.approved).toBe(true);
+    llm.callLLM
+      .mockImplementationOnce(async () => {
+        clients.current = failCoverageInserts(client);
+        return {
+          model: 'groq-70b', content: null,
+          tool_calls: [{ id: 'cached-read', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'README.md' }) } }],
+        };
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'cache probe done', tool_calls: [] });
+    await runAgentLoop('repeat the read', undefined, undefined, {
+      sessionId, actorId: 'api_key:' + ownerId, ownerId, tenantId, runId: 'run-cache-coverage',
+      executionProfile: 'interactive',
+    });
+    clients.current = client;
+    expectUnhealthy(await measureActionSession({ ownerId, tenantId, sessionId }));
+  });
+
+  it('fails closed and stays invalid when receipt insert also fails', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const ownerId = 'owner-receipt-fail';
+    const tenantId = ownerId;
+    const sessionId = 'receipt-fail-session';
+    await executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, async () => 'readme contents',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    );
+    clients.current = failCoverageInserts(client, true);
+    const denied = await withInternalBatchBinding({
+      planId: 'batch:receipt-fail:1', manifestHash: '', planActionId: 'batch:0', coverageUnavailable: true,
+    }, () => executeGovernedToolStructured(
+      'read_file', { path: 'docs/other.md' }, async () => 'other contents',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    ));
+    clients.current = client;
+    expect(denied.approved).toBe(false);
+    expect(denied.decision).toBe('DENIED_COVERAGE_UNAVAILABLE');
+    expectUnhealthy(await measureActionSession({ ownerId, tenantId, sessionId }));
+  });
+
+  it('keeps a write-only coverage denial visible to measurement after recovery', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const ownerId = 'owner-write-only';
+    const tenantId = ownerId;
+    const sessionId = 'write-only-session';
+    await executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, async () => 'readme contents',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    );
+    writeFile.mockClear();
+    llm.callLLM
+      .mockImplementationOnce(async () => {
+        clients.current = failCoverageInserts(client);
+        return {
+          model: 'groq-70b', content: null,
+          tool_calls: [{ id: 'write-only', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'docs/write-only.md', content: 'nope', branch: 'fix/x' }) } }],
+        };
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'write denied', tool_calls: [] });
+    const result = await runAgentLoop('write only', undefined, undefined, {
+      sessionId, actorId: 'api_key:' + ownerId, ownerId, tenantId, runId: 'run-write-only',
+      executionProfile: 'interactive',
+    });
+    clients.current = client;
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(result.governance?.[0]).toMatchObject({
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      denial_reason: 'coverage_persistence_failed',
+    });
+    expectUnhealthy(await measureActionSession({ ownerId, tenantId, sessionId }));
+  });
+
+  it('keeps a durable plan-step coverage failure invalid after recovery', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    await client.execute({
+      sql: "UPDATE agent_plans SET status = 'COMPLETED' WHERE owner_id = 'operator' AND status IN ('ACTIVATING','ACTIVE','SUSPENDED')",
+    }).catch(() => undefined);
+    const sessionId = 'plan-step-coverage-session';
+    const plan = await activateWritePlan(sessionId);
+    await client.execute({
+      sql: `INSERT INTO z_traj (session_id, velocity, n_stable, drift_dir, sigma_viol, last_m, last_c, last_r, last_s, updated_at)
+        VALUES (?, 0.01, 3, 'stable', 0, 0.3, 0.4, 0.3, 0.3, ?)`,
+      args: [sessionId, '2026-12-30T00:00:00.000Z'],
+    });
+    const original = clients.current;
+    clients.current = {
+      execute: async (statement: { sql: string; args?: unknown[] } | string) => {
+        const sql = typeof statement === 'string' ? statement : statement.sql;
+        if ((sql.includes('FROM action_plan_manifests') || sql.includes('INTO action_plan_manifests'))
+          || sql.includes('INSERT INTO action_plan_manifest_coverage_loss')
+          || sql.includes('INSERT INTO action_plan_manifest_coverage_incomplete')) {
+          throw new Error('SQLITE_BUSY: database is locked');
+        }
+        return original.execute(statement as never);
+      },
+      transaction: async (mode?: 'read' | 'write') => {
+        const tx = await original.transaction(mode);
+        return {
+          execute: async (statement: { sql: string; args?: unknown[] }) => {
+            if (statement.sql.includes('FROM action_plan_manifests') || statement.sql.includes('INTO action_plan_manifests')) {
+              throw new Error('SQLITE_BUSY: database is locked');
+            }
+            return tx.execute(statement as never);
+          },
+          commit: () => tx.commit(),
+          rollback: () => tx.rollback(),
+        };
+      },
+      batch: original.batch.bind(original),
+      close: original.close.bind(original),
+    } as unknown as Client;
+    const response = await POST(mcpRequest({
+      jsonrpc: '2.0', id: 'plan-step-coverage', method: 'tools/call',
+      params: {
+        name: 'write_file',
+        arguments: {
+          path: plan.write.path, branch: 'fix/manifest-producer',
+          content: plan.content, message: plan.message, session_id: sessionId,
+        },
+      },
+    }));
+    const rendered = JSON.stringify(await parseToolResult(response));
+    clients.current = client;
+    expect(rendered).toMatch(/manifest_store_unavailable|coverage_persistence_failed|DENIED/);
+    expect(rendered).not.toMatch(/"execution_granted":true/);
+    expectUnhealthy(await measureActionSession({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId,
+    }));
+  });
+
+  it('fails closed instead of deadlocking a nested manifest write', async () => {
+    const original = clients.current;
+    let nested = false;
+    clients.current = {
+      execute: original.execute.bind(original),
+      transaction: async (mode?: 'read' | 'write') => {
+        if (!nested) {
+          nested = true;
+          await expect(createActionPlanManifest({
+            ownerId: 'owner-nested', tenantId: 'tenant-nested', sessionId: 'nested-session',
+            manifest: {
+              schemaVersion: 1, planId: 'batch:nested:inner', source: 'internal_tool_batch',
+              createdAt: '2026-12-31T00:00:00.000Z',
+              actions: [{
+                actionId: 'batch:0', toolName: 'read_file', target: 'README.md',
+                argsHash: 'a'.repeat(64), effectHash: null, parentActionIds: [], evidenceId: 'nested-inner',
+              }],
+            },
+          })).rejects.toThrow('manifest_store_unavailable');
+        }
+        return original.transaction(mode);
+      },
+      batch: original.batch.bind(original),
+      close: original.close.bind(original),
+    } as unknown as Client;
+    try {
+      await expect(createActionPlanManifest({
+        ownerId: 'owner-nested', tenantId: 'tenant-nested', sessionId: 'nested-session',
+        manifest: {
+          schemaVersion: 1, planId: 'batch:nested:outer', source: 'internal_tool_batch',
+          createdAt: '2026-12-31T00:00:00.000Z',
+          actions: [{
+            actionId: 'batch:0', toolName: 'read_file', target: 'README.md',
+            argsHash: 'b'.repeat(64), effectHash: null, parentActionIds: [], evidenceId: 'nested-outer',
+          }],
+        },
+      })).resolves.toMatchObject({ manifest: { planId: 'batch:nested:outer' } });
+    } finally {
+      clients.current = original;
+    }
   });
 });
