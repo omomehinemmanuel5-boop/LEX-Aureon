@@ -412,6 +412,8 @@ npm run build          verify TypeScript
 
 ## CHANGELOG — WHAT HAS BEEN BUILT
 
+[2026-12-31] SYSTEM: Shadow action R/S evidence producers (evidence-producer step 6). When `LEX_ACTION_MEASUREMENT_SHADOW=1`, executed actions persist planned-versus-executed effect-intent hashes and every governed decision, including denials, persists a named eight-gate authorization trace. Session R/S scores report coverage. Unverifiable effects stay unknown. Evidence write failures never change authorization and make R/S unavailable for that scope. Flag off writes nothing new. No constitutional constants, gate loosening, production data, or deployment.
+
 [2026-12-30] SYSTEM: Automatic action-plan manifest production (evidence-producer step 7). Approved durable plans write an immutable CRS manifest at activation; the internal agent loop writes a pending-batch manifest before the first sibling dispatch. Plan-step and batch receipts bind to those manifests. Exact retries are idempotent; a conflicting existing manifest fails closed. Manifests are written even when `LEX_ACTION_MEASUREMENT_SHADOW` is off because binding is a security record, and they never grant write authority. Shadow C is scored per plan when a session holds several manifests. No constitutional constants, gate loosening, production data, or deployment.
 
 [2026-12-31] FIX: A total evidence outage is queued in bounded same-instance memory and flushed append-only when that owner/tenant/session can write again. The queue does not survive a cold start. Read-side coverage denials persist COV-DENY receipts. MCP returns coverage_persistence_failed only when coverage evidence itself cannot be persisted. No constitutional constants, gate loosening, production data, or deployment.

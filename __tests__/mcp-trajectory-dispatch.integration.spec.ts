@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 process.env.MCP_OPERATOR_SECRET = 'trajectory-test-operator';
 
-const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, dbTransaction, actionReceiptEvents, actionReceiptSequences, getPlanForSession, reservePlanStep, verifyPlanPostcondition, finalizePlanStep, writeFileWithEvidence, canonicalExecutionAllowed } = vi.hoisted(() => ({
+const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTrajectoryAction, readCanonicalGovernanceState, createCanonicalGovernanceStateReader, dbExecute, dbTransaction, actionReceiptEvents, actionReceiptSequences, getPlanForSession, reservePlanStep, verifyPlanPostcondition, verifyPlanPostconditionWithObservation, finalizePlanStep, writeFileWithEvidence, canonicalExecutionAllowed } = vi.hoisted(() => ({
   executeGovernedTool: vi.fn(),
   executeGovernedToolStructured: vi.fn(),
   executeGovernedTrajectoryAction: vi.fn(),
@@ -20,6 +20,7 @@ const { executeGovernedTool, executeGovernedToolStructured, executeGovernedTraje
   getPlanForSession: vi.fn(async () => undefined),
   reservePlanStep: vi.fn(),
   verifyPlanPostcondition: vi.fn(async (_context: unknown, _evidence: Record<string, unknown>) => true),
+  verifyPlanPostconditionWithObservation: vi.fn(async (_context: unknown, _evidence: Record<string, unknown>) => ({ verified: true, observation: null })),
   finalizePlanStep: vi.fn(async (..._args: unknown[]) => true),
   writeFileWithEvidence: vi.fn(),
   canonicalExecutionAllowed: vi.fn(() => ({ allowed: true })),
@@ -42,6 +43,7 @@ vi.mock('@/lib/agents/plan_approval', () => ({
   suspendPlanForManifestMismatch: vi.fn(async () => {}),
   expirePlanActivation: vi.fn(async () => {}),
   verifyPlanPostcondition,
+  verifyPlanPostconditionWithObservation,
   reconcilePlan: vi.fn(async () => ({ status: 'not_found' })),
 }));
 
@@ -294,6 +296,10 @@ describe('trajectory-aware MCP dispatch', () => {
     getPlanForSession.mockReset().mockResolvedValue(undefined);
     reservePlanStep.mockReset();
     verifyPlanPostcondition.mockReset().mockResolvedValue(true);
+    verifyPlanPostconditionWithObservation.mockReset().mockImplementation(async (context: unknown, evidence: Record<string, unknown>) => ({
+      verified: await verifyPlanPostcondition(context, evidence),
+      observation: null,
+    }));
     finalizePlanStep.mockReset().mockResolvedValue(true);
     writeFileWithEvidence.mockReset();
     executeGovernedTool.mockResolvedValue('approved:    true\ncache_hit:   false\nBARE_RESULT');
@@ -427,8 +433,8 @@ describe('trajectory-aware MCP dispatch', () => {
       throw new Error('Plan route did not invoke the evidence handler: ' + JSON.stringify(response.body));
     }
     expect(writeFileWithEvidence).toHaveBeenCalledOnce();
-    expect(verifyPlanPostcondition).toHaveBeenCalledOnce();
-    expect(verifyPlanPostcondition).toHaveBeenCalledWith(planContext, {
+    expect(verifyPlanPostconditionWithObservation).toHaveBeenCalledOnce();
+    expect(verifyPlanPostconditionWithObservation).toHaveBeenCalledWith(planContext, {
       commit_sha: 'a'.repeat(40), blob_sha: 'b'.repeat(40), result_sha256: 'c'.repeat(64),
     });
     expect(finalizePlanStep).toHaveBeenCalledOnce();
@@ -549,7 +555,7 @@ describe('trajectory-aware MCP dispatch', () => {
     expect(executeGovernedTrajectoryAction).toHaveBeenCalledOnce();
     expect(executeGovernedToolStructured).toHaveBeenCalledOnce();
     expect(writeFileWithEvidence).toHaveBeenCalledOnce();
-    expect(verifyPlanPostcondition).toHaveBeenCalledOnce();
+    expect(verifyPlanPostconditionWithObservation).toHaveBeenCalledOnce();
     expect(finalizePlanStep).toHaveBeenCalledOnce();
     expect(finalizePlanStep.mock.calls[0]?.[0]).toMatchObject({ outcome: 'completed' });
     expect(actionReceiptEvents.map(event => event.event_type)).toEqual(['admitted', 'started', 'completed']);

@@ -8,6 +8,7 @@
   import { SOVEREIGN_LAWS } from './sovereign_laws';
   import { initializeActionReceiptSchema } from './action_receipt_schema';
   import { initializeActionPlanManifestSchema } from './action_plan_manifest_schema';
+  import { initializeActionEvidenceSchema } from './action_evidence_schema';
 
   let _client: Client | null = null;
 
@@ -630,6 +631,7 @@
     )`);
     await initializeActionReceiptSchema(c);
     await initializeActionPlanManifestSchema(c);
+    await initializeActionEvidenceSchema(c);
     await safeExec('ALTER TABLE tool_receipts ADD COLUMN canary_receipt_id TEXT');
     await safeExec('ALTER TABLE tool_receipts ADD COLUMN state_snapshot TEXT');
     await safeExec(`ALTER TABLE tool_receipts ADD COLUMN actor_id TEXT NOT NULL DEFAULT 'unknown'`);

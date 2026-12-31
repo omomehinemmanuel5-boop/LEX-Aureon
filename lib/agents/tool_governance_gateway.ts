@@ -27,6 +27,21 @@ export interface GovernancePolicyDecision {
 export interface PostActionVerification {
   status: VerificationStatus;
   summary: string;
+  /** Server-observed resource hashes from the postcondition verifier. Never authorization. */
+  observation?: {
+    kind: 'github.write_file' | 'github.open_pr' | 'github.patch_file' | 'github.create_branch';
+    repository: string;
+    branch: string;
+    path: string | null;
+    content_sha256: string | null;
+    message_sha256: string | null;
+    pr: { base: string; title_sha256: string; body_sha256: string; draft: true } | null;
+    create_branch: { from_branch: string; from_sha: string } | null;
+    commit_sha: string | null;
+    blob_sha: string | null;
+    pr_number: number | null;
+  } | null;
+  rejected?: boolean;
 }
 
 const POLICY_VERSION = 'tool-gateway-2026-09-29.1';

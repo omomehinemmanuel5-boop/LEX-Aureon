@@ -37,7 +37,7 @@ import { resolveAccessToken } from '@/lib/mcp_oauth';
 import { toolAnnotations } from '@/lib/mcp_tool_annotations';
 import { createApprovalRequest, consumeApprovalRequest, getApprovalRequestStatus, listPendingApprovalRequestsForSession } from '@/lib/approval_requests';
 import { activateApprovalEnvelope, requestApprovalEnvelope } from '@/lib/approval_envelopes';
-import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostcondition, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
+import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostconditionWithObservation, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { findMatchingApprovalEnvelope } from '@/lib/approval_envelopes';
 import { classifyReversibility } from '@/lib/reversibility';
@@ -2273,7 +2273,7 @@ async function handlePost(req: Request, requestStartedAt: number) {
             } | undefined;
             if (rawEvidence?.status === 'rejected') {
               planPostconditionVerified = false;
-              return { status: 'failed' as const, summary: 'The GitHub adapter rejected the action before committing the requested resource change.' };
+              return { status: 'failed' as const, rejected: true, observation: null, summary: 'The GitHub adapter rejected the action before committing the requested resource change.' };
             }
             const evidenceConfirmed = planStepContext.toolName === 'write_file'
               ? rawEvidence?.status === 'committed'
@@ -2299,7 +2299,9 @@ async function handlePost(req: Request, requestStartedAt: number) {
                 pr_head_sha: rawEvidence?.headSha,
                 pr_draft: rawEvidence?.draft,
               };
-            const verified = await verifyPlanPostcondition(planStepContext, postconditionEvidence).catch(() => false);
+            const observed = await verifyPlanPostconditionWithObservation(planStepContext, postconditionEvidence)
+              .catch(() => ({ verified: false, observation: null }));
+            const verified = observed.verified;
             let bindingVerified = verified;
             if (verified) {
               const { readActionPlanManifest } = await import('@/lib/agents/action_plan_manifest_store');
@@ -2336,8 +2338,8 @@ async function handlePost(req: Request, requestStartedAt: number) {
             }
             planPostconditionVerified = verified && bindingVerified;
             return planPostconditionVerified
-              ? { status: 'verified' as const, summary: 'Live GitHub resource state matches the exact approved plan postcondition.' }
-              : { status: 'unknown' as const, summary: verified
+              ? { status: 'verified' as const, observation: observed.observation, summary: 'Live GitHub resource state matches the exact approved plan postcondition.' }
+              : { status: 'unknown' as const, observation: observed.observation, summary: verified
                 ? 'GitHub write evidence was returned, but the plan-bound receipt did not match the immutable manifest.'
                 : 'GitHub write evidence was returned, but the live resource postcondition could not be independently verified.' };
           }

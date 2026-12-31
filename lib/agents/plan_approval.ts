@@ -733,12 +733,28 @@ async function assertPlanBranchHead(plan: PlanRecord, stepIndex: number): Promis
   return expected;
 }
 
-export async function verifyPlanPostcondition(
+export interface PlanPostconditionObservation {
+  kind: 'github.write_file' | 'github.open_pr';
+  repository: string;
+  branch: string;
+  path: string | null;
+  content_sha256: string | null;
+  message_sha256: string | null;
+  pr: { base: string; title_sha256: string; body_sha256: string; draft: true } | null;
+  create_branch: null;
+  commit_sha: string | null;
+  blob_sha: string | null;
+  pr_number: number | null;
+}
+
+export async function verifyPlanPostconditionWithObservation(
   context: PlanExecutionContext,
   evidence: Record<string, unknown>,
-): Promise<boolean> {
+): Promise<{ verified: boolean; observation: PlanPostconditionObservation | null }> {
   const plan = await getPlan(context.planId, context.ownerId, context.tenantId, context.sessionId);
-  if (!plan || plan.status !== 'ACTIVE' || plan.manifestHash !== context.manifestHash) return false;
+  if (!plan || plan.status !== 'ACTIVE' || plan.manifestHash !== context.manifestHash) {
+    return { verified: false, observation: null };
+  }
   try {
     if (context.toolName === 'write_file') {
       const write = plan.manifest.writes[context.stepIndex];
@@ -747,7 +763,9 @@ export async function verifyPlanPostcondition(
       const blobSha = evidence.blob_sha;
       if (!write || typeof commitSha !== 'string' || !isSha1(commitSha)
         || typeof blobSha !== 'string' || !isSha1(blobSha)
-        || evidence.result_sha256 !== context.resultSha256) return false;
+        || evidence.result_sha256 !== context.resultSha256) {
+        return { verified: false, observation: null };
+      }
       const headers = {
         Authorization: 'Bearer ' + env.GITHUB_TOKEN,
         Accept: 'application/vnd.github+json',
@@ -761,32 +779,53 @@ export async function verifyPlanPostcondition(
         fetch(contentUrl, { headers }),
         fetch('https://api.github.com/repos/' + PLAN_REPOSITORY + '/commits/' + evidence.commit_sha, { headers }),
       ]);
-      if (currentHead !== commitSha.toLowerCase() || !contentResponse.ok || !commitResponse.ok) return false;
+      if (!contentResponse.ok || !commitResponse.ok) return { verified: false, observation: null };
       const file = await contentResponse.json() as { sha?: string; content?: string; encoding?: string };
-      if (!isSha1(file.sha) || file.sha.toLowerCase() !== blobSha.toLowerCase()
-        || typeof file.content !== 'string' || file.encoding !== 'base64') return false;
-      const currentContent = Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8');
-      if (hash(currentContent) !== context.resultSha256) return false;
       const commit = await commitResponse.json() as {
         parents?: Array<{ sha?: string }>;
         commit?: { message?: string };
         files?: Array<{ filename?: string; sha?: string }>;
       };
+      const currentContent = typeof file.content === 'string' && file.encoding === 'base64'
+        ? Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8')
+        : null;
+      const observation: PlanPostconditionObservation | null = currentContent === null ? null : {
+        kind: 'github.write_file',
+        repository: PLAN_REPOSITORY,
+        branch: plan.manifest.branch,
+        path: write.path,
+        content_sha256: hash(currentContent),
+        message_sha256: hash(commit.commit?.message ?? ''),
+        pr: null,
+        create_branch: null,
+        commit_sha: commitSha.toLowerCase(),
+        blob_sha: isSha1(file.sha) ? file.sha.toLowerCase() : blobSha.toLowerCase(),
+        pr_number: null,
+      };
+      if (currentHead !== commitSha.toLowerCase() || !isSha1(file.sha) || file.sha.toLowerCase() !== blobSha.toLowerCase()
+        || typeof file.content !== 'string' || file.encoding !== 'base64') {
+        return { verified: false, observation };
+      }
+      if (hash(currentContent ?? '') !== context.resultSha256) return { verified: false, observation };
       const finalHead = await readGitHubBranchHead(plan.manifest.branch);
-      return finalHead === commitSha.toLowerCase()
+      const verified = finalHead === commitSha.toLowerCase()
         && commit.parents?.[0]?.sha?.toLowerCase() === expectedParentSha.toLowerCase()
         && hash(commit.commit?.message ?? '') === write.message_sha256
         && Array.isArray(commit.files) && commit.files.length === 1
       && commit.files[0].filename === write.path
       && commit.files[0].sha?.toLowerCase() === blobSha.toLowerCase();
+      return { verified, observation };
     }
+    if (context.toolName !== 'open_pr') return { verified: false, observation: null };
     const prManifest = plan.manifest.pr;
     const expectedHead = await expectedBranchHeadForStep(plan, context.stepIndex);
     const prNumber = evidence.pr_number;
     if (!prManifest || evidence.pr_draft !== true || !isSha1(evidence.pr_head_sha)
       || evidence.pr_head_sha.toLowerCase() !== expectedHead
       || typeof prNumber !== 'number' || !Number.isSafeInteger(prNumber) || prNumber < 1
-      || typeof evidence.pr_url !== 'string') return false;
+      || typeof evidence.pr_url !== 'string') {
+      return { verified: false, observation: null };
+    }
     const headers = {
       Authorization: 'Bearer ' + env.GITHUB_TOKEN,
       Accept: 'application/vnd.github+json',
@@ -797,16 +836,34 @@ export async function verifyPlanPostcondition(
       readGitHubBranchHead(prManifest.base),
       fetch('https://api.github.com/repos/' + PLAN_REPOSITORY + '/pulls/' + prNumber, { headers }),
     ]);
-    if (!prResponse.ok) return false;
+    if (!prResponse.ok) return { verified: false, observation: null };
     const pr = await prResponse.json() as {
       number?: number; html_url?: string; title?: string; body?: string; draft?: boolean; state?: string;
       head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
       base?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
     };
+    const observation: PlanPostconditionObservation = {
+      kind: 'github.open_pr',
+      repository: PLAN_REPOSITORY,
+      branch: plan.manifest.branch,
+      path: null,
+      content_sha256: null,
+      message_sha256: null,
+      pr: {
+        base: typeof pr.base?.ref === 'string' ? pr.base.ref : prManifest.base,
+        title_sha256: hash(typeof pr.title === 'string' ? pr.title : ''),
+        body_sha256: hash(typeof pr.body === 'string' ? pr.body : ''),
+        draft: true,
+      },
+      create_branch: null,
+      commit_sha: typeof pr.head?.sha === 'string' ? pr.head.sha.toLowerCase() : null,
+      blob_sha: null,
+      pr_number: typeof pr.number === 'number' ? pr.number : prNumber,
+    };
     const [finalHead, finalBase] = await Promise.all([
       readGitHubBranchHead(plan.manifest.branch), readGitHubBranchHead(prManifest.base),
     ]);
-    return currentHead === expectedHead && finalHead === expectedHead
+    const verified = currentHead === expectedHead && finalHead === expectedHead
       && isSha1(plan.manifest.pr_base_head_sha)
       && currentBase === plan.manifest.pr_base_head_sha.toLowerCase()
       && finalBase === plan.manifest.pr_base_head_sha.toLowerCase()
@@ -817,9 +874,17 @@ export async function verifyPlanPostcondition(
       && pr.base.repo?.full_name === PLAN_REPOSITORY
       && typeof pr.title === 'string' && hash(pr.title) === prManifest.title_sha256
       && hash(typeof pr.body === 'string' ? pr.body : '') === prManifest.body_sha256;
+    return { verified, observation };
   } catch {
-    return false;
+    return { verified: false, observation: null };
   }
+}
+
+export async function verifyPlanPostcondition(
+  context: PlanExecutionContext,
+  evidence: Record<string, unknown>,
+): Promise<boolean> {
+  return (await verifyPlanPostconditionWithObservation(context, evidence)).verified;
 }
 
 export async function reservePlanStep(input: {

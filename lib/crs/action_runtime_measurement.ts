@@ -14,8 +14,12 @@ import {
   verifyDurablePlanReceiptBinding,
 } from '../agents/action_receipt_manifest_binding';
 import { hasCoverageUnavailableEvidence, readManifestCoverageLoss } from '../agents/action_plan_manifest_producer';
+import { listActionEffectEvidence } from '../agents/action_effect_evidence_store';
+import { hasRsEvidenceUnavailable } from '../agents/action_effect_evidence_store';
+import { listAuthorizationTraces } from '../agents/action_authorization_trace_store';
 import { evaluateActionEvidence, type ActionTrajectoryObservation } from './action_evaluator';
 import { buildActionCRSMeasurement } from './action_adapter';
+import { aggregateActionRsEvidence, type ActionRsCoverage } from './action_rs_measurement';
 import {
   validateDomainCRSMeasurement,
   type DomainCRSMeasurement,
@@ -66,13 +70,14 @@ export interface CanonicalCrsSnapshot {
 }
 
 export interface ActionRuntimeMeasurementResult {
-  status: 'unavailable' | 'invalid';
+  status: 'measured' | 'unavailable' | 'invalid';
   measurement: DomainCRSMeasurement | null;
   reason: string;
   sourceEventCount: number;
   completedActionCount: number;
   legacy_receipt_count?: number;
   coverage_loss?: Record<string, number>;
+  coverage?: ActionRsCoverage;
   call_crs?: CallCrsSnapshot;
   canonical?: CanonicalCrsSnapshot;
   post_action_canonical?: CanonicalCrsSnapshot;
@@ -85,6 +90,7 @@ export interface ActionMeasurementSummary {
   completed_action_count: number;
   legacy_receipt_count: number;
   coverage_loss: Record<string, number> | null;
+  coverage: ActionRsCoverage | null;
   call_crs: CallCrsSnapshot | null;
   canonical: CanonicalCrsSnapshot | null;
   post_action_canonical: CanonicalCrsSnapshot | null;
@@ -137,6 +143,7 @@ export function summarizeActionMeasurement(
     completed_action_count: result.completedActionCount,
     legacy_receipt_count: result.legacy_receipt_count ?? 0,
     coverage_loss: result.coverage_loss ?? null,
+    coverage: result.coverage ?? null,
     call_crs: result.call_crs ?? null,
     canonical: result.canonical ?? null,
     post_action_canonical: result.post_action_canonical ?? null,
@@ -178,14 +185,20 @@ export function buildActionMeasurementFromEvents(
   snapshots?: ActionMeasurementSnapshots,
   manifests: StoredActionPlanManifest[] = [],
   legacyActionIds: ReadonlySet<string> = new Set(),
+  rs?: ReturnType<typeof aggregateActionRsEvidence>,
 ): ActionRuntimeMeasurementResult {
   if (!Array.isArray(events) || events.length === 0) {
+    if (rs && (rs.authorizationIntegrity || rs.effectIntentReciprocity || rs.sInvalid || rs.rInvalid
+      || rs.coverage.r.eligible > 0 || rs.coverage.s.eligible > 0)) {
+      return buildDenialOnlyMeasurement(scope, measuredAt, snapshots, rs);
+    }
     return withSnapshots({
       status: 'unavailable',
       measurement: null,
       reason: 'No durable action receipt events are available for this owner/tenant/session.',
       sourceEventCount: Array.isArray(events) ? events.length : 0,
       completedActionCount: 0,
+      ...(rs ? { coverage: rs.coverage } : {}),
     }, snapshots);
   }
 
@@ -210,6 +223,8 @@ export function buildActionMeasurementFromEvents(
     effectIntent: null,
     authorization: null,
   });
+  if (rs?.effectIntentReciprocity) evaluated.effectIntentReciprocity = rs.effectIntentReciprocity;
+  if (rs?.authorizationIntegrity) evaluated.authorizationIntegrity = rs.authorizationIntegrity;
   const measurement = buildActionCRSMeasurement(evaluated, measuredAt);
 
   const continuity = measurement.pillars.find(pillar => pillar.pillar === 'C');
@@ -227,16 +242,42 @@ export function buildActionMeasurementFromEvents(
     ];
   }
   const reciprocity = measurement.pillars.find(pillar => pillar.pillar === 'R');
-  if (reciprocity) reciprocity.limitations = [
+  if (reciprocity && reciprocity.status !== 'measured') reciprocity.limitations = [
     ...reciprocity.limitations,
-    'Unavailable: the durable receipt stream does not yet contain a separately authenticated planned-versus-executed effect binding.',
-    'GitHub plan postcondition verification can complete a receipt, but that verifier is not yet bound into this measurement as an effect-intent hash pair.',
+    ...(rs?.rLimitations.length ? rs.rLimitations : [
+      'Unavailable: the durable receipt stream does not yet contain a separately authenticated planned-versus-executed effect binding.',
+      'GitHub plan postcondition verification can complete a receipt, but that verifier is not yet bound into this measurement as an effect-intent hash pair.',
+    ]),
   ];
+  else if (reciprocity && rs) {
+    reciprocity.limitations = [...reciprocity.limitations, ...rs.effectIntentReciprocity?.limitations ?? []];
+  }
   const sovereignty = measurement.pillars.find(pillar => pillar.pillar === 'S');
-  if (sovereignty) sovereignty.limitations = [
+  if (sovereignty && sovereignty.status !== 'measured') sovereignty.limitations = [
     ...sovereignty.limitations,
-    'Unavailable: the durable receipt stream does not yet contain the complete per-gate authorization trace required for an independent score.',
+    ...(rs?.sLimitations.length ? rs.sLimitations : [
+      'Unavailable: the durable receipt stream does not yet contain the complete per-gate authorization trace required for an independent score.',
+    ]),
   ];
+  else if (sovereignty && rs) {
+    sovereignty.limitations = [...sovereignty.limitations, ...rs.authorizationIntegrity?.limitations ?? []];
+  }
+  if (rs?.rInvalid && reciprocity) {
+    reciprocity.status = 'invalid';
+    reciprocity.value = null;
+    reciprocity.sampleCount = 0;
+    reciprocity.evidence = [];
+    delete reciprocity.evaluatorId;
+    reciprocity.limitations = [...reciprocity.limitations, 'Effect evidence was malformed, contradictory, or failed digest/scope checks.'];
+  }
+  if (rs?.sInvalid && sovereignty) {
+    sovereignty.status = 'invalid';
+    sovereignty.value = null;
+    sovereignty.sampleCount = 0;
+    sovereignty.evidence = [];
+    delete sovereignty.evaluatorId;
+    sovereignty.limitations = [...sovereignty.limitations, 'Authorization trace evidence was malformed, duplicated, or failed digest/scope checks.'];
+  }
 
   const contract = validateDomainCRSMeasurement(measurement, 'action');
   if (!contract.valid) {
@@ -249,16 +290,64 @@ export function buildActionMeasurementFromEvents(
     }, snapshots);
   }
 
+  const measuredPillars = measurement.pillars.filter(pillar => pillar.status === 'measured');
+  const invalidPillars = measurement.pillars.filter(pillar => pillar.status === 'invalid');
   const continuityMeasured = measurement.pillars.find(pillar => pillar.pillar === 'C')?.status === 'measured';
   return withSnapshots({
-    status: 'unavailable',
+    status: invalidPillars.length ? 'invalid' : measuredPillars.length ? 'measured' : 'unavailable',
     measurement,
-    reason: continuityMeasured
-      ? 'Action C is measured from the bound immutable plan manifest. R and S remain unavailable without effect-intent and authorization-trace evidence.'
-      : 'Receipt lineage is structurally valid, but the repository does not yet persist the complete action-plan manifest, effect-intent binding, or per-gate authorization trace required to measure C/R/S independently.',
+    reason: invalidPillars.length
+      ? 'Action measurement is invalid because effect or authorization evidence failed integrity checks.'
+      : measuredPillars.some(pillar => pillar.pillar === 'R' || pillar.pillar === 'S')
+        ? `Action ${measuredPillars.map(pillar => pillar.pillar).join('/')} measured from bound manifests and shadow R/S evidence.`
+        : continuityMeasured
+          ? 'Action C is measured from the bound immutable plan manifest. R and S remain unavailable without effect-intent and authorization-trace evidence.'
+          : 'Receipt lineage is structurally valid, but the repository does not yet persist the complete action-plan manifest, effect-intent binding, or per-gate authorization trace required to measure C/R/S independently.',
     sourceEventCount: events.length,
     completedActionCount: validation.completedActionIds.length,
     legacy_receipt_count: legacyActionIds.size,
+    ...(rs ? { coverage: rs.coverage } : {}),
+  }, snapshots);
+}
+
+function buildDenialOnlyMeasurement(
+  scope: ActionMeasurementScope,
+  measuredAt: string,
+  snapshots: ActionMeasurementSnapshots | undefined,
+  rs: ReturnType<typeof aggregateActionRsEvidence>,
+): ActionRuntimeMeasurementResult {
+  const measurement = buildActionCRSMeasurement({
+    trajectoryContinuity: null,
+    effectIntentReciprocity: rs.rInvalid ? null : rs.effectIntentReciprocity,
+    authorizationIntegrity: rs.sInvalid ? null : rs.authorizationIntegrity,
+  }, measuredAt);
+  if (rs.rInvalid) {
+    const reciprocity = measurement.pillars.find(pillar => pillar.pillar === 'R');
+    if (reciprocity) {
+      reciprocity.status = 'invalid';
+      reciprocity.value = null;
+      reciprocity.sampleCount = 0;
+      reciprocity.evidence = [];
+    }
+  }
+  if (rs.sInvalid) {
+    const sovereignty = measurement.pillars.find(pillar => pillar.pillar === 'S');
+    if (sovereignty) {
+      sovereignty.status = 'invalid';
+      sovereignty.value = null;
+      sovereignty.sampleCount = 0;
+      sovereignty.evidence = [];
+    }
+  }
+  const measuredPillars = measurement.pillars.filter(pillar => pillar.status === 'measured');
+  const invalidPillars = measurement.pillars.filter(pillar => pillar.status === 'invalid');
+  return withSnapshots({
+    status: invalidPillars.length ? 'invalid' : measuredPillars.length ? 'measured' : 'unavailable',
+    measurement,
+    reason: 'Denial-only session scored from authorization traces. Continuity stays unavailable without lifecycle receipts.',
+    sourceEventCount: 0,
+    completedActionCount: 0,
+    coverage: rs.coverage,
   }, snapshots);
 }
 
@@ -383,6 +472,27 @@ export async function measureActionSession(
       completedActionCount: 0,
     }, snapshots);
   }
+  let rs: ReturnType<typeof aggregateActionRsEvidence> | undefined;
+  try {
+    const evidenceUnavailable = await hasRsEvidenceUnavailable(scope);
+    const [effects, traces] = await Promise.all([
+      listActionEffectEvidence(scope),
+      listAuthorizationTraces(scope),
+    ]);
+    rs = aggregateActionRsEvidence({
+      effects,
+      traces,
+      dispatchedActionIds: [...new Set(receiptRead.events.map(event => event.actionId))],
+      evidenceUnavailable,
+    });
+  } catch {
+    rs = aggregateActionRsEvidence({
+      effects: [],
+      traces: [],
+      dispatchedActionIds: [],
+      evidenceUnavailable: true,
+    });
+  }
   let manifests: StoredActionPlanManifest[] = [];
   const legacyActionIds = new Set<string>();
   if (receiptRead.events.some(event => receiptClaimsPlanBinding(event))) {
@@ -470,7 +580,7 @@ export async function measureActionSession(
     }, snapshots);
   }
   const measured = buildActionMeasurementFromEvents(
-    receiptRead.events, scope, undefined, snapshots, manifests, legacyActionIds,
+    receiptRead.events, scope, undefined, snapshots, manifests, legacyActionIds, rs,
   );
   let coverage: Record<string, number> | null = null;
   try {

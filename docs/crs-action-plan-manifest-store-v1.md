@@ -33,7 +33,7 @@ Each governed action receipt produced under a plan records `plan_id`, `manifest_
 
 `verifyActionReceiptPlanBinding()` fails closed when a receipt claims a binding and the manifest is missing, the stored hash no longer matches, the action is off-manifest, or tool/target/arguments digest disagree with the claimed step. The #341 GitHub postcondition path still verifies live resource state; when a CRS manifest exists for that plan it also requires this binding check before treating the write as verified.
 
-The opt-in sidecar (`LEX_ACTION_MEASUREMENT_SHADOW=1`) may score action C from a complete bound manifest under the #343 contract. R and S stay unavailable without effect-intent and eight-gate evidence. Numeric scores are never written into canonical CRS or `z_traj`.
+The opt-in sidecar (`LEX_ACTION_MEASUREMENT_SHADOW=1`) may score action C from a complete bound manifest under the #343 contract. When R/S evidence rows exist, it may also score shadow R and S with coverage. Numeric scores are never written into canonical CRS or `z_traj`.
 
 ## Automatic producers
 

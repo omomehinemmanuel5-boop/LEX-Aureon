@@ -17,15 +17,15 @@ Shadow measurement remains descriptive. It must not change canonical CRS, `z_tra
 | Per-call vs canonical CRS labels | PR #349, unmerged at the time of this update. `lib/agents/constitutional_tool_executor.ts` | Every tool receipt prints `call_crs` / `call_health_band`. Legacy `crs` / `health_band` remain aliases. Receipts state that canonical state gates execution. |
 | Canonical tool-observation smoothing | PR #349. `lib/canonical_trajectory.ts` | Mutating observations update a `rho=0.85` EMA. Gate `last_*` is the conservative combination of smoothed and observation samples. Gate M never exceeds the latest observation M. Reads still do not write `z_traj`. |
 | Stable ALERT recovery pulse | PR #349 | Bounded L2 `0.015` balance step only with canary, `n_stable`, zero sigma, stable velocity, zero attack pressure, and no recent denial. The pulse never grants writes. |
-| Opt-in action measurement sidecar | This follow-up to PR #344. `lib/crs/action_runtime_measurement.ts` | Disabled unless `LEX_ACTION_MEASUREMENT_SHADOW=1`. Reads the scoped receipt stream, records `call_crs` separately from the canonical snapshot, and may score action C from bound manifests. R and S stay unavailable without effect-intent and authorization-trace evidence. |
+| Opt-in action measurement sidecar | This follow-up to PR #344. `lib/crs/action_runtime_measurement.ts` | Disabled unless `LEX_ACTION_MEASUREMENT_SHADOW=1`. Reads the scoped receipt stream, records `call_crs` separately from the canonical snapshot, scores action C from bound manifests, and scores R/S when effect-intent and authorization-trace evidence exist. |
 | Automatic action-plan manifest production | Step 7 follow-up. `lib/agents/action_plan_manifest_producer.ts` | Approved durable plans and internal-agent pending batches write immutable scoped manifests. Receipts bind to those manifests. Manifest presence never grants write authority. |
+| Action R/S evidence producers | Step 6 follow-up. `lib/crs/effect_intent.ts`, `lib/agents/action_effect_evidence_store.ts`, `lib/agents/action_authorization_trace_store.ts` | When `LEX_ACTION_MEASUREMENT_SHADOW=1`, executed actions persist planned-versus-executed effect hashes and every governed decision, including denials, persists a named eight-gate authorization trace. Shadow R/S scores report coverage. Evidence never grants authority. |
 
 ## What remains unimplemented
 
-- A separately authenticated planned-versus-executed effect-intent hash pair for action R. GitHub postcondition verification exists, but it is not yet an input to the action evaluator.
-- A named, durable eight-gate authorization trace for action S.
+- Resource verifiers for `patch_file` and `create_branch` plan steps. Those actions remain R-unknown.
 - A validated text-judgment producer and labelled calibration corpus.
-- Numeric action-domain R and S scores. Shadow C can be measured from bound manifests; R and S remain unavailable.
+- Shadow evaluations and a complete evidence/coverage report (step 9).
 - Any proposal to feed shadow measurements into canonical CRS or state transitions.
 
 ## Canonical CRS, per-call CRS, and action-domain measurement
@@ -77,7 +77,7 @@ The action evaluator adds deterministic aggregation of separately supplied evide
 
 These evaluators are aggregators, not semantic judges or authorization engines. An evaluator ID and evidence ID establish provenance, not evaluator correctness. The upstream evidence producers and their calibration remain necessary.
 
-The current sidecar calls the action evaluator with a bound-manifest trajectory when one exists, and with null effect/authorization inputs. R and S therefore remain unavailable. C is measured only from authenticated bound manifests.
+The current sidecar scores C from authenticated bound manifests. When the shadow flag is on and R/S evidence rows exist, it also scores session R from verified effect-intent hash pairs and session S from named eight-gate traces, including denials. Missing or unverifiable evidence stays unavailable and is reported as coverage.
 
 ## 3. Evidence producer A — action plan manifest
 
@@ -129,7 +129,7 @@ Persist:
 - the observed external-effect hash when the resource supports deterministic canonicalization;
 - verifier identity/version and verification status.
 
-For GitHub plan writes, PR #341 already verifies live resource postconditions before a receipt is marked completed. That verifier is an execution/recovery gate. It is not yet persisted as the planned-versus-executed hash pair required by the action evaluator. Until that binding exists, action R remains unavailable. For generic external actions without a trustworthy resource-specific verifier, R also remains unavailable.
+For GitHub plan writes, PR #341 already verifies live resource postconditions before a receipt is marked completed. The shadow producer now persists the planned-versus-executed `lex-action-effect-intent-v1` hash pair for `write_file` and `open_pr` using that verifier's observation. `patch_file`, `create_branch`, reads, and generic writes without a resource verifier remain R-unknown.
 
 Do not equate argument-hash equality with proof that an external side effect succeeded. Do not equate a handler returning successfully with a verified postcondition. A failed, ambiguous, or timed-out verifier must remain failed/unverified/unknown according to the receipt lifecycle and must never be promoted to success.
 
@@ -150,7 +150,7 @@ Each gate must have a named outcome and its own stable evidence reference. Do no
 
 Never persist approval tokens, API keys, bearer credentials, raw secrets, or unnecessary user content in this trace. A failed gate remains authoritative in the executor; the descriptive S score cannot override it.
 
-This named trace is not persisted today. Action S therefore remains unavailable.
+When the shadow flag is on, this named trace is persisted for allowed and denied governed decisions. Action S is scored from those traces and reported with coverage.
 
 ## 6. Evidence producer D — text judgments
 
@@ -197,7 +197,7 @@ Current tests cover contract validation, unavailable action pillars without fabr
 3. PR #349's canonical/per-call CRS split should merge before this sidecar follow-up. This document assumes that split.
 4. Finish the opt-in action availability sidecar on top of #349; keep it off by default.
 5. Implement immutable action plan manifests and receipt binding in a separate feature PR.
-6. Add independently verified effect bindings and named authorization-gate evidence in a separate feature PR. Reuse #341's GitHub postcondition verifier as one resource-specific input, not as a general R score.
+6. Independently verified effect bindings and named authorization-gate evidence: implemented in shadow only. #341's GitHub postcondition verifier is one resource-specific input for `write_file` and `open_pr`, not a general R score.
 7. Internal-agent pending-batch manifest producer and approved-plan adapter: implemented. Manifests are measurement/binding records and never authorize writes.
 8. Build the text evaluator evidence producer and independently labelled calibration corpus.
 9. Run shadow evaluations and publish a complete evidence/coverage report.

@@ -81,6 +81,7 @@ vi.mock('@/lib/agents/plan_approval', () => ({
   suspendPlanForManifestMismatch: vi.fn(async () => {}),
   expirePlanActivation: vi.fn(async () => {}),
   verifyPlanPostcondition: vi.fn(async () => false),
+  verifyPlanPostconditionWithObservation: vi.fn(async () => ({ verified: false, observation: null })),
   reconcilePlan: vi.fn(async () => ({ status: 'not_found' })),
 }));
 
