@@ -9,6 +9,7 @@ export interface InternalBatchBindingContext {
   manifestHash: string;
   planActionId: string;
   conflict?: boolean;
+  coverageUnavailable?: boolean;
   producerFailure?: string;
 }
 

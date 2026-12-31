@@ -438,6 +438,16 @@ export async function measureActionSession(
       }, snapshots);
     }
   }
+  if (receiptRead.events.some(event => event.coverageStatus === 'coverage_unavailable')) {
+    return withSnapshots({
+      status: 'invalid',
+      measurement: null,
+      reason: 'coverage_loss_unavailable',
+      sourceEventCount: receiptRead.events.length,
+      completedActionCount: 0,
+      legacy_receipt_count: legacyActionIds.size,
+    }, snapshots);
+  }
   const measured = buildActionMeasurementFromEvents(
     receiptRead.events, scope, undefined, snapshots, manifests, legacyActionIds,
   );

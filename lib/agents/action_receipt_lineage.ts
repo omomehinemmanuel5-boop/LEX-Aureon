@@ -29,6 +29,7 @@ export interface ActionReceiptLineageEvent {
   toolName?: string | null;
   target?: string | null;
   argsHash?: string | null;
+  coverageStatus?: string | null;
 }
 
 export interface ActionReceiptLineageValidation {

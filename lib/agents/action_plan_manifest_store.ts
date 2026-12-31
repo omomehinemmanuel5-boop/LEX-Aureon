@@ -51,6 +51,20 @@ interface SqlClient extends SqlExecutor {
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const schemaPromises = new WeakMap<object, Promise<void>>();
+const writeChains = new WeakMap<object, Promise<void>>();
+
+async function withClientWriteLock<T>(client: object, fn: () => Promise<T>): Promise<T> {
+  const previous = writeChains.get(client) ?? Promise.resolve();
+  let release: () => void = () => undefined;
+  const current = new Promise<void>(resolve => { release = resolve; });
+  writeChains.set(client, previous.then(() => current, () => current));
+  await previous.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
 
 function nonEmpty(value: unknown, max = 256): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= max;
@@ -233,8 +247,18 @@ export async function createActionPlanManifest(
   await ensureSchema(client);
   const json = canonicalActionPlanJson(input.manifest);
   const manifestHash = scopedManifestHash(input);
-  const tx = await client.transaction('write');
+  return withClientWriteLock(client, () => createActionPlanManifestLocked(client, input, json, manifestHash));
+}
+
+async function createActionPlanManifestLocked(
+  client: SqlClient,
+  input: CreateActionPlanManifestInput,
+  json: string,
+  manifestHash: string,
+): Promise<StoredActionPlanManifest> {
+  let tx: SqlTransaction | undefined;
   try {
+    tx = await client.transaction('write');
     await tx.execute({
       sql: `INSERT OR IGNORE INTO action_plan_manifests
         (owner_id, tenant_id, session_id, plan_id, source, manifest_hash, manifest_json, created_at)
@@ -261,7 +285,7 @@ export async function createActionPlanManifest(
     await tx.commit();
     return stored;
   } catch (error) {
-    await tx.rollback().catch(() => undefined);
+    await tx?.rollback().catch(() => undefined);
     throw error;
   }
 }

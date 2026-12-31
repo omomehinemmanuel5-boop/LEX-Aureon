@@ -225,6 +225,7 @@ function installFakeActionReceiptStore() {
             event_id, owner_id, tenant_id, actor_id, session_id, action_id,
             event_sequence, event_type, action_hash, parent_action_ids,
             provenance_graph_hash, decision_receipt_id,
+            coverage_status: args[18] ?? null,
           });
           return { rowsAffected: 1, rows: [] };
         }

@@ -537,6 +537,16 @@ async function executeGovernedToolStructuredInternal(
       risk: 'write',
     };
   }
+  if (earlyBatchBinding?.coverageUnavailable && !isReadOnlyTool(toolName)) {
+    return {
+      result: 'DENIED_COVERAGE_UNAVAILABLE',
+      approved: false,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      denial_reason: 'coverage_persistence_failed',
+      receiptId: null,
+      risk: 'write',
+    };
+  }
 
   // Reference-monitor admission: capability must be explicitly registered.
   // Never infer authority from an unknown tool name or caller-supplied label.
@@ -1795,6 +1805,18 @@ async function executeGovernedToolStructuredInternal(
       risk: capability.capability,
     };
   }
+  if (batchBinding?.coverageUnavailable && !isReadOnlyTool(toolName)) {
+    return {
+      result: 'DENIED_COVERAGE_UNAVAILABLE',
+      approved: false,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      denial_reason: 'coverage_persistence_failed',
+      receiptId: null,
+      risk: capability.capability,
+    };
+  }
+  let coverageStatus: 'bound' | 'unbound' | 'coverage_unavailable' | null =
+    batchBinding?.coverageUnavailable ? 'coverage_unavailable' : null;
   let planBinding = await resolveGovernedPlanBinding({
     ownerId,
     tenantId: tenantId ?? '',
@@ -1820,9 +1842,13 @@ async function executeGovernedToolStructuredInternal(
           ownerId, tenantId: tenantId ?? '', sessionId,
         }, 'read_binding_bypassed');
         // Reads still complete. If coverage could not be persisted, keep the
-        // failed binding so later measurement fails closed after DB recovery.
+        // failed binding and stamp the receipt so measurement stays invalid
+        // after DB recovery.
         if (recorded) {
           planBinding = null;
+          coverageStatus = 'unbound';
+        } else {
+          coverageStatus = 'coverage_unavailable';
         }
       } else {
         const conflict = bindingCheck.reason === 'manifest_conflict' || bindingCheck.reason === 'action_plan_manifest_conflict';
@@ -1853,6 +1879,7 @@ async function executeGovernedToolStructuredInternal(
         provenanceGraphHash,
         decisionReceiptId: decision.receipt_id ?? null,
         planBinding,
+        coverageStatus: coverageStatus ?? (planBinding ? 'bound' : 'unbound'),
       });
       return true;
     } catch {
@@ -1912,6 +1939,9 @@ async function executeGovernedToolStructuredInternal(
       }
     }
     const admitted = await appendLifecycleReceipt('admitted');
+    if (coverageStatus === 'coverage_unavailable' && !admitted) {
+      throw new Error('coverage_persistence_failed');
+    }
     if (admitted) actionReceiptStarted = await appendLifecycleReceipt('started');
     handlerInvoked = true;
     if (actionReceiptStarted) {
@@ -1961,6 +1991,16 @@ async function executeGovernedToolStructuredInternal(
         execute: invokeWithApproval,
       });
   } catch (error) {
+    if (error instanceof Error && error.message === 'coverage_persistence_failed') {
+      return {
+        result: 'DENIED_COVERAGE_UNAVAILABLE',
+        approved: false,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        denial_reason: 'coverage_persistence_failed',
+        receiptId: null,
+        risk: capability.capability,
+      };
+    }
     if (!executionPermitFailure) throw error;
     const reason = `Execution permit failed before handler dispatch: ${executionPermitFailure}`;
     const released = await releaseConsumedApproval();
@@ -2238,7 +2278,7 @@ async function resolveGovernedPlanBinding(input: {
   }
 
   const batch = currentInternalBatchBinding();
-  if (!batch || batch.conflict || !tenantId) return null;
+  if (!batch || batch.conflict || batch.coverageUnavailable || !tenantId) return null;
   const argsHash = hashInternalBatchArguments(input.args);
   return {
     planId: batch.planId,
@@ -2276,7 +2316,7 @@ function normalizedGovernanceDisposition(result: GovernedToolExecutionInternal):
   if (result.decision === 'DENIED_LOCKED'
     || result.decision === 'EXECUTION_CANCELLED_BEFORE_START'
     || result.policy?.disposition === 'DEFER') return 'DEFER';
-  if (result.decision === 'DENIED_MANIFEST_CONFLICT') return 'DENY';
+  if (result.decision === 'DENIED_MANIFEST_CONFLICT' || result.decision === 'DENIED_COVERAGE_UNAVAILABLE') return 'DENY';
   return 'DENY';
 }
 

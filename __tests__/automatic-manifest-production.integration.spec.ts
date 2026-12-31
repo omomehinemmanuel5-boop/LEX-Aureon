@@ -1157,6 +1157,148 @@ describe('automatic action-plan manifest production', () => {
     expect(JSON.stringify(retryResult)).not.toMatch(/SQLITE_CONSTRAINT|SQLITE_BUSY|database is locked/);
   });
 
+  it('keeps session measurement invalid after a double coverage failure and recovery', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const ownerId = 'owner-double-fail-probe';
+    const tenantId = ownerId;
+    const sessionId = 'double-fail-probe-session';
+    const runId = 'run-double-fail-probe';
+    llm.callLLM
+      .mockResolvedValueOnce({
+        model: 'groq-70b', content: null,
+        tool_calls: [{ id: 'bound-read', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'README.md' }) } }],
+      })
+      .mockImplementationOnce(async () => {
+        const original = clients.current;
+        clients.current = {
+          execute: async (statement: { sql: string; args?: unknown[] } | string) => {
+            const sql = typeof statement === 'string' ? statement : statement.sql;
+            if (sql.includes('INSERT OR IGNORE INTO action_plan_manifests')
+              || sql.includes('INSERT INTO action_plan_manifest_coverage_loss')
+              || sql.includes('INSERT INTO action_plan_manifest_coverage_incomplete')) {
+              throw new Error('SQLITE_BUSY: database is locked');
+            }
+            return original.execute(statement as never);
+          },
+          transaction: async (mode?: 'read' | 'write') => {
+            const tx = await original.transaction(mode);
+            return {
+              execute: async (statement: { sql: string; args?: unknown[] }) => {
+                if (statement.sql.includes('INSERT OR IGNORE INTO action_plan_manifests')
+                  || statement.sql.includes('INSERT INTO action_plan_manifest_coverage_loss')
+                  || statement.sql.includes('INSERT INTO action_plan_manifest_coverage_incomplete')) {
+                  throw new Error('SQLITE_BUSY: database is locked');
+                }
+                return tx.execute(statement as never);
+              },
+              commit: () => tx.commit(),
+              rollback: () => tx.rollback(),
+            };
+          },
+          batch: original.batch.bind(original),
+          close: original.close.bind(original),
+        } as unknown as Client;
+        return {
+          model: 'groq-70b', content: null,
+          tool_calls: [
+            { id: 'unbound-read', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'docs/other.md' }) } },
+            { id: 'denied-write', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'docs/probe.md', content: 'nope', branch: 'fix/x' }) } },
+          ],
+        };
+      })
+      .mockResolvedValueOnce({ model: 'groq-70b', content: 'probe complete', tool_calls: [] });
+    const result = await runAgentLoop('probe coverage gap', undefined, undefined, {
+      sessionId, actorId: 'api_key:' + ownerId, ownerId, tenantId, runId,
+      executionProfile: 'interactive',
+    });
+    clients.current = client;
+    const receipts = await readActionReceiptEvidence({ ownerId, tenantId, sessionId });
+    const measurement = await measureActionSession({ ownerId, tenantId, sessionId });
+    const c = measurement.measurement?.pillars.find(pillar => pillar.pillar === 'C');
+    expect(result.governance?.some(record => record.tool === 'read_file' && record.approved)).toBe(true);
+    expect(result.governance?.find(record => record.tool === 'write_file')).toMatchObject({
+      approved: false,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      denial_reason: 'coverage_persistence_failed',
+    });
+    expect(receipts.events.some(event => event.coverageStatus === 'coverage_unavailable')).toBe(true);
+    expect(measurement.status).toBe('invalid');
+    expect(measurement.reason).toBe('coverage_loss_unavailable');
+    expect(c?.value).not.toBe(0.5);
+    expect(c?.status).not.toBe('measured');
+    expect(measurement.measurement).toBeNull();
+  });
+
+  it('keeps a real manifest conflict classified as manifest_conflict', async () => {
+    const ownerId = 'owner-real-conflict-class';
+    const tenantId = 'tenant-real-conflict-class';
+    const sessionId = 'real-conflict-class-session';
+    const runId = 'run-real-conflict-class';
+    await ensureInternalBatchManifest({
+      ownerId, tenantId, sessionId,
+      planId: internalBatchPlanId(runId, 1),
+      createdAt: '2026-12-30T00:00:00.000Z',
+      calls: [{ toolName: 'write_file', args: { path: 'docs/other.md', content: 'other' } }],
+    });
+    writeFile.mockClear();
+    llm.callLLM.mockResolvedValueOnce({
+      model: 'groq-70b', content: null,
+      tool_calls: [{ id: 'real-conflict-write', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'docs/real-conflict.md', content: 'nope', branch: 'fix/x' }) } }],
+    });
+    const result = await runAgentLoop('conflict write', undefined, undefined, {
+      sessionId, actorId: 'api_key:' + ownerId, ownerId, tenantId, runId,
+      executionProfile: 'interactive',
+    });
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(result.governance?.[0]).toMatchObject({
+      decision: 'DENIED_MANIFEST_CONFLICT',
+      denial_reason: 'manifest_conflict',
+    });
+    expect(result.answer).toMatch(/manifest_conflict/);
+    expect(result.answer).not.toMatch(/coverage_persistence_failed/);
+  });
+
+  it('does not leave local SQLite locked after concurrent conflicting manifest writes', async () => {
+    const scope = {
+      ownerId: 'owner-busy', tenantId: 'tenant-busy', sessionId: 'busy-session',
+    };
+    const first = {
+      ...scope,
+      manifest: {
+        schemaVersion: 1 as const, planId: 'batch:busy:1', source: 'internal_tool_batch' as const,
+        createdAt: '2026-12-31T00:00:00.000Z',
+        actions: [{
+          actionId: 'batch:0', toolName: 'read_file', target: 'README.md',
+          argsHash: 'a'.repeat(64), effectHash: null, parentActionIds: [], evidenceId: 'busy-a',
+        }],
+      },
+    };
+    const second = {
+      ...scope,
+      manifest: {
+        ...first.manifest,
+        actions: [{ ...first.manifest.actions[0], target: 'docs/other.md', evidenceId: 'busy-b' }],
+      },
+    };
+    const outcomes = await Promise.allSettled([
+      createActionPlanManifest(first),
+      createActionPlanManifest(second),
+    ]);
+    expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.some(outcome => outcome.status === 'rejected'
+      && outcome.reason instanceof Error
+      && /action_plan_manifest_conflict/.test(outcome.reason.message))).toBe(true);
+    const retry = await readActionPlanManifest({ ...scope, planId: 'batch:busy:1' });
+    expect(retry).not.toBeNull();
+    await expect(createActionPlanManifest(
+      retry?.manifest.actions[0].target === 'README.md' ? second : first,
+    )).rejects.toThrow('action_plan_manifest_conflict');
+    await expect(createActionPlanManifest({
+      ...scope,
+      manifest: { ...first.manifest, planId: 'batch:busy:2' },
+    })).resolves.toMatchObject({ manifest: { planId: 'batch:busy:2' } });
+  });
+
   it('keeps measurement invalid after both coverage writes fail and the database recovers', async () => {
     vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
     const ownerId = 'owner-coverage-both-fail';

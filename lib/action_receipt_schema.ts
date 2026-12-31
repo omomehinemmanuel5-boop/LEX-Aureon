@@ -34,6 +34,7 @@ export async function initializeActionReceiptSchema(
     tool_name TEXT,
     target TEXT,
     args_hash TEXT,
+    coverage_status TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (owner_id, tenant_id, session_id, event_sequence),
     UNIQUE (owner_id, tenant_id, session_id, action_id, event_type)
@@ -130,6 +131,7 @@ export async function initializeActionReceiptSchema(
     { name: 'tool_name', definition: 'TEXT' },
     { name: 'target', definition: 'TEXT' },
     { name: 'args_hash', definition: 'TEXT' },
+    { name: 'coverage_status', definition: 'TEXT' },
   ];
   for (const column of eventColumns) {
     const info = await client.execute('PRAGMA table_info(action_receipt_events)');
@@ -179,6 +181,7 @@ export async function initializeActionReceiptSchema(
         tool_name TEXT,
         target TEXT,
         args_hash TEXT,
+        coverage_status TEXT,
         created_at TEXT DEFAULT (datetime('now')),
         UNIQUE (owner_id, tenant_id, session_id, event_sequence),
         UNIQUE (owner_id, tenant_id, session_id, action_id, event_type)
@@ -196,6 +199,11 @@ export async function initializeActionReceiptSchema(
       await tx.rollback().catch(() => undefined);
       throw error;
     }
+  }
+
+  const coverageInfo = await client.execute('PRAGMA table_info(action_receipt_events)');
+  if (!coverageInfo.rows.some(row => String(row.name ?? row[1] ?? '') === 'coverage_status')) {
+    await client.execute('ALTER TABLE action_receipt_events ADD COLUMN coverage_status TEXT');
   }
 
   // Enforce the append-only contract at the database boundary, not only
