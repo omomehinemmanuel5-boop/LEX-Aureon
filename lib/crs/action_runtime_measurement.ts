@@ -297,17 +297,6 @@ function buildBoundTrajectory(
   }
 
   const manifestsByPlan = new Map(manifests.map(stored => [stored.manifest.planId, stored]));
-  for (const item of executed) {
-    const claimed = item.lifecycle[0];
-    if (!receiptClaimsPlanBinding(claimed)) continue;
-    const stored = claimed.planId ? manifestsByPlan.get(claimed.planId) : undefined;
-    if (!stored || claimed.manifestHash !== stored.manifestHash) {
-      // Pre-manifest durable-plan receipts are legacy evidence. Exclude them
-      // from C rather than treating the whole session as unbound or invalid.
-      continue;
-    }
-  }
-
   const nodes: ActionTrajectoryObservation[] = [];
   for (const stored of manifests) {
     const planExecuted = executed.filter(item =>
@@ -452,7 +441,30 @@ export async function measureActionSession(
   const measured = buildActionMeasurementFromEvents(
     receiptRead.events, scope, undefined, snapshots, manifests, legacyActionIds,
   );
-  const coverage = readManifestCoverageLoss(scope);
+  let coverage: Record<string, number> | null = null;
+  try {
+    coverage = await readManifestCoverageLoss(scope);
+  } catch {
+    return withSnapshots({
+      status: 'invalid',
+      measurement: null,
+      reason: 'coverage_loss_unavailable',
+      sourceEventCount: receiptRead.events.length,
+      completedActionCount: measured.completedActionCount,
+      legacy_receipt_count: legacyActionIds.size,
+    }, snapshots);
+  }
+  if (coverage?.coverage_tracking_incomplete) {
+    return withSnapshots({
+      status: 'invalid',
+      measurement: measured.measurement,
+      reason: 'coverage_loss_unavailable',
+      sourceEventCount: receiptRead.events.length,
+      completedActionCount: measured.completedActionCount,
+      legacy_receipt_count: legacyActionIds.size,
+      coverage_loss: coverage,
+    }, snapshots);
+  }
   const withCoverage = {
     ...measured,
     legacy_receipt_count: legacyActionIds.size,

@@ -28,4 +28,23 @@ export async function initializeActionPlanManifestSchema(
   await client.execute(
     'CREATE INDEX IF NOT EXISTS idx_action_plan_manifests_scope ON action_plan_manifests(owner_id, tenant_id, session_id, created_at)',
   );
+  await client.execute(`CREATE TABLE IF NOT EXISTS action_plan_manifest_coverage_loss (
+    event_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
+  await client.execute(`CREATE TRIGGER IF NOT EXISTS action_plan_manifest_coverage_loss_no_update
+    BEFORE UPDATE ON action_plan_manifest_coverage_loss BEGIN
+      SELECT RAISE(ABORT, 'action_plan_manifest_coverage_loss_immutable');
+    END`);
+  await client.execute(`CREATE TRIGGER IF NOT EXISTS action_plan_manifest_coverage_loss_no_delete
+    BEFORE DELETE ON action_plan_manifest_coverage_loss BEGIN
+      SELECT RAISE(ABORT, 'action_plan_manifest_coverage_loss_immutable');
+    END`);
+  await client.execute(
+    'CREATE INDEX IF NOT EXISTS idx_action_plan_manifest_coverage_loss_scope ON action_plan_manifest_coverage_loss(owner_id, tenant_id, session_id, created_at)',
+  );
 }

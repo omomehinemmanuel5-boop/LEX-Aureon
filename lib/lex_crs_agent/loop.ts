@@ -28,7 +28,7 @@ import {
   ensureInternalBatchManifest,
   internalBatchPlanId,
   logManifestProducerFailure,
-  recordManifestCoverageLoss,
+  recordManifestCoverageLossBestEffort,
   classifyManifestProducerReason,
 } from '../agents/action_plan_manifest_producer';
 import { withInternalBatchBinding } from '../agents/internal_batch_binding_context';
@@ -499,9 +499,9 @@ async function runAgentLoopBody(
         pendingBatch.current = await readActionPlanManifest(scope);
       } catch (error) {
         logManifestProducerFailure(scope, 'batch_manifest_read_failed', error);
-        recordManifestCoverageLoss(scope, classifyManifestProducerReason(error) === 'manifest_producer_failed'
+        await recordManifestCoverageLossBestEffort(scope, classifyManifestProducerReason(error) === 'manifest_producer_failed'
           ? 'batch_manifest_read_failed'
-          : classifyManifestProducerReason(error));
+          : classifyManifestProducerReason(error), error);
         pendingBatch.current = null;
       }
       return;
@@ -519,7 +519,7 @@ async function runAgentLoopBody(
     } catch (error) {
       const reason = classifyManifestProducerReason(error);
       logManifestProducerFailure(scope, reason, error);
-      recordManifestCoverageLoss(scope, reason);
+      await recordManifestCoverageLossBestEffort(scope, reason, error);
       pendingBatch.current = null;
       pendingBatch.conflict = reason === 'manifest_conflict';
     }
@@ -773,6 +773,12 @@ async function runAgentLoopBody(
                 toolName, argsHash, !approved,
               );
               result = boundedActionResult.text;
+              if (isManifestConflictDenial(latest)) {
+                return stop(
+                  `Action ${toolName} was denied because of manifest_conflict. The pending batch manifest does not match the server-observed actions. This checkpoint does not grant authority.`,
+                  'reconciliation_required',
+                );
+              }
               if (!approved && disposition !== 'DENY') {
                 state.provenance = appendToolOutputProvenance(
                   state.provenance,
@@ -793,12 +799,6 @@ async function runAgentLoopBody(
                   return stop(
                     `Action ${toolName} requires owner approval and was not dispatched. The run is paused with resumable state${state.pendingApproval ? ` and approval request ${state.pendingApproval.requestId}` : ''}. Complete the existing approval flow, then resume this run using its run_id. This checkpoint does not grant authority.`,
                     'approval_pending',
-                  );
-                }
-                if (isManifestConflictDenial(latest)) {
-                  return stop(
-                    `Action ${toolName} was denied because of manifest_conflict. The pending batch manifest does not match the server-observed actions. This checkpoint does not grant authority.`,
-                    'reconciliation_required',
                   );
                 }
                 if (disposition === 'DEFER') {

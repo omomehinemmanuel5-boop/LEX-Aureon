@@ -1815,6 +1815,10 @@ async function executeGovernedToolStructuredInternal(
       // Binding checks must not change read outcomes. Reads stay on the
       // pre-manifest path; writes fail closed.
       if (isReadOnlyTool(toolName)) {
+        const { recordManifestCoverageLossBestEffort } = await import('./action_plan_manifest_producer');
+        await recordManifestCoverageLossBestEffort({
+          ownerId, tenantId: tenantId ?? '', sessionId,
+        }, 'read_binding_bypassed');
         planBinding = null;
       } else {
         const conflict = bindingCheck.reason === 'manifest_conflict' || bindingCheck.reason === 'action_plan_manifest_conflict';

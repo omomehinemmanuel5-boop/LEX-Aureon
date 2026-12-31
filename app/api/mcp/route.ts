@@ -1628,10 +1628,23 @@ async function handlePost(req: Request, requestStartedAt: number) {
             && activationPlan.activationRequestId === activationRequestId) {
             const existingTrajectory = await getTrajectoryState(sessionId);
             try {
-              const { ensureApprovedDurablePlanManifest } = await import('@/lib/agents/action_plan_manifest_producer');
-              await ensureApprovedDurablePlanManifest(activationPlan);
+              const { ensureApprovedDurablePlanManifest, planStepManifestFailureReason, logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+              const verified = await ensureApprovedDurablePlanManifest(activationPlan);
+              if (!verified) {
+                return mcpToolResult(id, {
+                  status: 'denied',
+                  decision: 'DENIED_MANIFEST_STORE',
+                  reason: 'manifest_missing',
+                  execution_granted: false,
+                });
+              }
             } catch (error) {
-              if (error instanceof Error && (error.message === 'action_plan_manifest_conflict' || error.message === 'manifest_conflict')) {
+              const { planStepManifestFailureReason, logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+              const reason = planStepManifestFailureReason(error);
+              logManifestProducerFailure({
+                ownerId, tenantId: tenantId ?? '', sessionId, planId,
+              }, reason ?? 'manifest_store_unavailable', error);
+              if (reason === 'manifest_conflict') {
                 return mcpToolResult(id, {
                   status: 'denied',
                   decision: 'DENIED_MANIFEST_CONFLICT',
@@ -1639,6 +1652,20 @@ async function handlePost(req: Request, requestStartedAt: number) {
                   execution_granted: false,
                 });
               }
+              if (error instanceof Error && error.message === 'action_plan_manifest_plan_not_approved') {
+                return mcpToolResult(id, {
+                  status: 'denied',
+                  decision: 'DENIED_MANIFEST_STORE',
+                  reason: 'manifest_missing',
+                  execution_granted: false,
+                });
+              }
+              return mcpToolResult(id, {
+                status: 'denied',
+                decision: 'DENIED_MANIFEST_STORE',
+                reason: reason === 'manifest_store_unavailable' || !reason ? 'manifest_store_unavailable' : reason,
+                execution_granted: false,
+              });
             }
             return mcpToolResult(id, {
               status: 'active', plan_id: planId, manifest_hash: manifestHash,
@@ -1690,7 +1717,17 @@ async function handlePost(req: Request, requestStartedAt: number) {
                 execution_granted: false,
               });
             }
-            throw error;
+            const { planStepManifestFailureReason, logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+            const reason = planStepManifestFailureReason(error) ?? 'manifest_store_unavailable';
+            logManifestProducerFailure({
+              ownerId, tenantId: tenantId ?? '', sessionId, planId,
+            }, reason, error);
+            return JSON.stringify({
+              status: 'denied',
+              decision: reason === 'manifest_conflict' ? 'DENIED_MANIFEST_CONFLICT' : 'DENIED_MANIFEST_STORE',
+              reason,
+              execution_granted: false,
+            });
           }
         };
       }
@@ -2106,22 +2143,6 @@ async function handlePost(req: Request, requestStartedAt: number) {
                 execution_granted: false,
               });
             }
-            if (error instanceof Error && (
-              error.message === 'manifest_store_unavailable'
-              || /SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(error.message)
-            )) {
-              const { logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
-              logManifestProducerFailure({
-                ownerId, tenantId: tenantId ?? '', sessionId, planId: sessionPlan.planId,
-              }, 'manifest_store_unavailable', error);
-              await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
-              return mcpToolResult(id, {
-                status: 'denied',
-                decision: 'DENIED_MANIFEST_STORE',
-                reason: 'manifest_store_unavailable',
-                execution_granted: false,
-              });
-            }
             const planStatus = await getPlanStatus({
               planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
             }).catch(() => undefined);
@@ -2130,6 +2151,30 @@ async function handlePost(req: Request, requestStartedAt: number) {
               && planStatus.steps.some(step => isRecord(step)
                 && step.index === claimedState.currentStep
                 && (step.status === 'reserved' || step.status === 'unknown'));
+            if (error instanceof Error && (
+              error.message === 'manifest_store_unavailable'
+              || /SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(error.message)
+            )) {
+              const { logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+              logManifestProducerFailure({
+                ownerId, tenantId: tenantId ?? '', sessionId, planId: sessionPlan.planId,
+              }, 'manifest_store_unavailable', error);
+              if (planAuthorization?.kind === 'plan_step' || hasStaleReservation) {
+                await suspendPlan({
+                  planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
+                  reason: 'plan_step_reservation_or_preflight_interrupted',
+                });
+                await lockTrajectoryState(sessionId, 'external_side_effect_outcome_unknown');
+              } else {
+                await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
+              }
+              return mcpToolResult(id, {
+                status: 'denied',
+                decision: 'DENIED_MANIFEST_STORE',
+                reason: 'manifest_store_unavailable',
+                execution_granted: false,
+              });
+            }
             if (planAuthorization?.kind === 'plan_step' || hasStaleReservation) {
               await suspendPlan({
                 planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
@@ -2149,9 +2194,19 @@ async function handlePost(req: Request, requestStartedAt: number) {
             } else {
               await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
             }
+            const rawReason = error instanceof Error ? error.message : 'Plan step did not match its approved manifest.';
+            const structuredReason = /SQLITE_|database is locked|constraint/i.test(rawReason)
+              ? 'manifest_store_unavailable'
+              : rawReason;
+            if (structuredReason === 'manifest_store_unavailable') {
+              const { logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+              logManifestProducerFailure({
+                ownerId, tenantId: tenantId ?? '', sessionId, planId: sessionPlan.planId,
+              }, 'manifest_store_unavailable', error);
+            }
             return mcpToolResult(id, {
               status: 'denied', decision: 'PLAN_STEP_MISMATCH',
-              reason: error instanceof Error ? error.message : 'Plan step did not match its approved manifest.',
+              reason: structuredReason,
               execution_granted: false,
             });
           }

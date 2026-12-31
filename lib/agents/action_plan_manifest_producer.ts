@@ -17,6 +17,9 @@ import {
   type PlanRecord,
 } from './plan_approval';
 import { logger, errorFields } from '../logger';
+import { getClient } from '../db';
+import { initializeActionPlanManifestSchema } from '../action_plan_manifest_schema';
+import crypto from 'crypto';
 
 const APPROVAL_METADATA_KEYS = new Set([
   'approval_token', 'approval_id', 'approval_request_id', 'approval', 'approval_request',
@@ -26,10 +29,11 @@ const IDENTITY_ARG_KEYS = new Set([
   'session_id', 'actor_id', 'owner_id', 'workspace_id', 'run_id', 'execution_context', '__scoped_grant_id',
 ]);
 
-const coverageLoss = new Map<string, Record<string, number>>();
-
-function coverageKey(scope: { ownerId: string; tenantId: string; sessionId: string }): string {
-  return `${scope.ownerId}\0${scope.tenantId}\0${scope.sessionId}`;
+async function ensureCoverageSchema(): Promise<void> {
+  const client = getClient();
+  await initializeActionPlanManifestSchema({
+    execute: (sql) => client.execute(sql),
+  });
 }
 
 export function classifyManifestProducerReason(error: unknown): string {
@@ -59,21 +63,61 @@ export function planStepManifestFailureReason(error: unknown): 'manifest_conflic
   return null;
 }
 
-export function recordManifestCoverageLoss(
+export async function recordManifestCoverageLoss(
   scope: { ownerId: string; tenantId: string; sessionId: string },
   reason: string,
-): void {
-  const key = coverageKey(scope);
-  const current = coverageLoss.get(key) ?? {};
-  current[reason] = (current[reason] ?? 0) + 1;
-  coverageLoss.set(key, current);
+): Promise<void> {
+  if (!scope.ownerId?.trim() || !scope.tenantId?.trim() || !scope.sessionId?.trim() || !reason.trim()) {
+    throw new Error('coverage_loss_scope_invalid');
+  }
+  await ensureCoverageSchema();
+  await getClient().execute({
+    sql: `INSERT INTO action_plan_manifest_coverage_loss
+      (event_id, owner_id, tenant_id, session_id, reason, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`,
+    args: [crypto.randomUUID(), scope.ownerId, scope.tenantId, scope.sessionId, reason, new Date().toISOString()],
+  });
 }
 
-export function readManifestCoverageLoss(
+export async function readManifestCoverageLoss(
   scope: { ownerId: string; tenantId: string; sessionId: string },
-): Record<string, number> | null {
-  const current = coverageLoss.get(coverageKey(scope));
-  return current ? { ...current } : null;
+): Promise<Record<string, number> | null> {
+  if (!scope.ownerId?.trim() || !scope.tenantId?.trim() || !scope.sessionId?.trim()) {
+    throw new Error('coverage_loss_scope_invalid');
+  }
+  await ensureCoverageSchema();
+  const result = await getClient().execute({
+    sql: `SELECT reason, COUNT(*) AS count
+      FROM action_plan_manifest_coverage_loss
+      WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
+      GROUP BY reason`,
+    args: [scope.ownerId, scope.tenantId, scope.sessionId],
+  });
+  if (!result.rows.length) return null;
+  const counts: Record<string, number> = {};
+  for (const row of result.rows) {
+    counts[String(row.reason)] = Number(row.count);
+  }
+  return counts;
+}
+
+export async function recordManifestCoverageLossBestEffort(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+  reason: string,
+  error?: unknown,
+): Promise<boolean> {
+  try {
+    await recordManifestCoverageLoss(scope, reason);
+    return true;
+  } catch (writeError) {
+    logManifestProducerFailure({ ...scope }, 'coverage_loss_persist_failed', writeError ?? error);
+    try {
+      await recordManifestCoverageLoss(scope, 'coverage_tracking_incomplete');
+    } catch (markerError) {
+      logManifestProducerFailure({ ...scope }, 'coverage_tracking_incomplete_persist_failed', markerError);
+    }
+    return false;
+  }
 }
 
 export function logManifestProducerFailure(

@@ -582,18 +582,21 @@ export async function activatePlan(input: {
     const { ensureApprovedDurablePlanManifest } = await import('./action_plan_manifest_producer');
     await ensureApprovedDurablePlanManifest(plan);
   } catch (error) {
-    const { logManifestProducerFailure, classifyManifestProducerReason, recordManifestCoverageLoss } = await import('./action_plan_manifest_producer');
+    const { logManifestProducerFailure, classifyManifestProducerReason } = await import('./action_plan_manifest_producer');
     const reason = classifyManifestProducerReason(error);
     logManifestProducerFailure({
       ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.planId,
     }, reason, error);
-    recordManifestCoverageLoss({
+    const { recordManifestCoverageLossBestEffort } = await import('./action_plan_manifest_producer');
+    await recordManifestCoverageLossBestEffort({
       ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
-    }, reason);
+    }, reason, error);
     if (error instanceof Error && error.message === 'action_plan_manifest_conflict') {
       throw new Error('manifest_conflict');
     }
-    throw error instanceof Error ? error : new Error('manifest_producer_failed');
+    const { planStepManifestFailureReason } = await import('./action_plan_manifest_producer');
+    const failure = planStepManifestFailureReason(error);
+    throw new Error(failure ?? 'manifest_store_unavailable');
   }
 
   const tx = await getClient().transaction('write');
@@ -844,7 +847,7 @@ export async function reservePlanStep(input: {
       }, reason, error);
       throw new Error(reason);
     }
-    throw error instanceof Error ? error : new Error('manifest_store_unavailable');
+    throw new Error('manifest_store_unavailable');
   }
   const index = state.currentStep;
   await assertPlanBranchHead(plan, index);
