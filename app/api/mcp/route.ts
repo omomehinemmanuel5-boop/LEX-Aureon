@@ -2156,6 +2156,15 @@ async function handlePost(req: Request, requestStartedAt: number) {
               return displayText;
             };
           } catch (error) {
+            if (error instanceof Error && error.message === 'coverage_persistence_failed') {
+              await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
+              return mcpToolResult(id, {
+                status: 'denied',
+                decision: 'DENIED_COVERAGE_UNAVAILABLE',
+                reason: 'coverage_persistence_failed',
+                execution_granted: false,
+              });
+            }
             if (error instanceof Error && error.message === 'manifest_conflict') {
               await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
               return mcpToolResult(id, {

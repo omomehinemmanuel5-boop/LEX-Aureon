@@ -845,6 +845,13 @@ export async function reservePlanStep(input: {
       logManifestProducerFailure({
         ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.planId,
       }, reason, error);
+      if (reason !== 'manifest_conflict') {
+        const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+        const recorded = await recordCoverageUnavailableEvidence({
+          ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+        }, reason);
+        if (!recorded) throw new Error('coverage_persistence_failed');
+      }
       throw new Error(reason);
     }
     throw new Error('manifest_store_unavailable');

@@ -811,7 +811,7 @@ describe('automatic action-plan manifest production', () => {
     const busyClient = {
       execute: async (statement: { sql: string; args?: unknown[] } | string) => {
         const sql = typeof statement === 'string' ? statement : statement.sql;
-        if (sql.includes('action_plan_manifests')) {
+        if (sql.includes('FROM action_plan_manifests') || sql.includes('INTO action_plan_manifests')) {
           throw new Error('SQLITE_BUSY: database is locked');
         }
         return original.execute(statement as never);
@@ -820,7 +820,7 @@ describe('automatic action-plan manifest production', () => {
         const tx = await original.transaction(mode);
         return {
           execute: async (statement: { sql: string; args?: unknown[] }) => {
-            if (statement.sql.includes('action_plan_manifests')) {
+            if (statement.sql.includes('FROM action_plan_manifests') || statement.sql.includes('INTO action_plan_manifests')) {
               throw new Error('SQLITE_BUSY: database is locked');
             }
             return tx.execute(statement as never);
@@ -1040,7 +1040,7 @@ describe('automatic action-plan manifest production', () => {
     clients.current = {
       execute: async (statement: { sql: string; args?: unknown[] } | string) => {
         const sql = typeof statement === 'string' ? statement : statement.sql;
-        if (sql.includes('action_plan_manifests')) throw new Error('SQLITE_BUSY: database is locked');
+        if ((sql.includes('FROM action_plan_manifests') || sql.includes('INTO action_plan_manifests'))) throw new Error('SQLITE_BUSY: database is locked');
         return original.execute(statement as never);
       },
       transaction: original.transaction.bind(original),
@@ -1102,14 +1102,14 @@ describe('automatic action-plan manifest production', () => {
     clients.current = {
       execute: async (statement: { sql: string; args?: unknown[] } | string) => {
         const sql = typeof statement === 'string' ? statement : statement.sql;
-        if (sql.includes('action_plan_manifests')) throw new Error('SQLITE_BUSY: database is locked');
+        if ((sql.includes('FROM action_plan_manifests') || sql.includes('INTO action_plan_manifests'))) throw new Error('SQLITE_BUSY: database is locked');
         return original.execute(statement as never);
       },
       transaction: async (mode?: 'read' | 'write') => {
         const tx = await original.transaction(mode);
         return {
           execute: async (statement: { sql: string; args?: unknown[] }) => {
-            if (statement.sql.includes('action_plan_manifests')) throw new Error('SQLITE_BUSY: database is locked');
+            if (statement.sql.includes('FROM action_plan_manifests') || statement.sql.includes('INTO action_plan_manifests')) throw new Error('SQLITE_BUSY: database is locked');
             return tx.execute(statement as never);
           },
           commit: () => tx.commit(),
@@ -1360,7 +1360,7 @@ describe('automatic action-plan manifest production', () => {
     clients.current = {
       execute: async (statement: { sql: string; args?: unknown[] } | string) => {
         const sql = typeof statement === 'string' ? statement : statement.sql;
-        if (sql.includes('action_plan_manifests')) throw new Error('SQLITE_BUSY: database is locked');
+        if ((sql.includes('FROM action_plan_manifests') || sql.includes('INTO action_plan_manifests'))) throw new Error('SQLITE_BUSY: database is locked');
         if (sql.includes('SELECT step_index, tool_name, status, expected_before_sha, result_sha256, evidence_json, created_at, completed_at FROM plan_step_reservations')) {
           throw new Error('reservation status unavailable');
         }
@@ -1370,7 +1370,7 @@ describe('automatic action-plan manifest production', () => {
         const tx = await original.transaction(mode);
         return {
           execute: async (statement: { sql: string; args?: unknown[] }) => {
-            if (statement.sql.includes('action_plan_manifests')) throw new Error('SQLITE_BUSY: database is locked');
+            if (statement.sql.includes('FROM action_plan_manifests') || statement.sql.includes('INTO action_plan_manifests')) throw new Error('SQLITE_BUSY: database is locked');
             return tx.execute(statement as never);
           },
           commit: () => tx.commit(),
@@ -1766,11 +1766,116 @@ describe('automatic action-plan manifest production', () => {
     }));
     const rendered = JSON.stringify(await parseToolResult(response));
     clients.current = client;
-    expect(rendered).toMatch(/manifest_store_unavailable|coverage_persistence_failed|DENIED/);
+    expect(rendered).toMatch(/manifest_store_unavailable/);
+    expect(rendered).not.toMatch(/coverage_persistence_failed/);
     expect(rendered).not.toMatch(/"execution_granted":true/);
     expectUnhealthy(await measureActionSession({
       ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId,
     }));
+  });
+
+  it('makes a total evidence outage visible to measurement after same-instance recovery', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const ownerId = 'owner-total-outage';
+    const tenantId = ownerId;
+    const sessionId = 'total-outage-session';
+    await executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, async () => 'readme contents',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    );
+    const other = await executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, async () => 'readme contents',
+      'other-tenant-session', undefined, 'internal-agent', undefined, 'internal', 'owner-other-tenant', 'tenant-other',
+    );
+    expect(other.approved).toBe(true);
+    const original = clients.current;
+    clients.current = {
+      execute: async (statement: { sql: string; args?: unknown[] } | string) => {
+        const sql = typeof statement === 'string' ? statement : statement.sql;
+        if (sql.includes('INSERT INTO action_receipt_events')
+          || sql.includes('INSERT INTO action_plan_manifest_coverage_loss')
+          || sql.includes('INSERT INTO action_plan_manifest_coverage_incomplete')
+          || sql.includes('INSERT INTO action_coverage_unavailable_evidence')) {
+          throw new Error('SQLITE_BUSY: database is locked');
+        }
+        return original.execute(statement as never);
+      },
+      transaction: async (mode?: 'read' | 'write') => {
+        const tx = await original.transaction(mode);
+        return {
+          execute: async (statement: { sql: string; args?: unknown[] }) => {
+            if (statement.sql.includes('INSERT INTO action_receipt_events')
+              || statement.sql.includes('INSERT INTO action_plan_manifest_coverage_loss')
+              || statement.sql.includes('INSERT INTO action_plan_manifest_coverage_incomplete')
+              || statement.sql.includes('INSERT INTO action_coverage_unavailable_evidence')) {
+              throw new Error('SQLITE_BUSY: database is locked');
+            }
+            return tx.execute(statement as never);
+          },
+          commit: () => tx.commit(),
+          rollback: () => tx.rollback(),
+        };
+      },
+      batch: original.batch.bind(original),
+      close: original.close.bind(original),
+    } as unknown as Client;
+    const denied = await withInternalBatchBinding({
+      planId: 'batch:total-outage:1', manifestHash: '', planActionId: 'batch:0', coverageUnavailable: true,
+    }, () => executeGovernedToolStructured(
+      'read_file', { path: 'docs/outage.md' }, async () => 'should not run',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    ));
+    clients.current = client;
+    expect(denied.approved).toBe(false);
+    expect(denied.decision).toBe('DENIED_COVERAGE_UNAVAILABLE');
+    expect(denied.receiptId).toMatch(/^COV-DENY-/);
+    expectUnhealthy(await measureActionSession({ ownerId, tenantId, sessionId }));
+    const isolated = await measureActionSession({
+      ownerId: 'owner-other-tenant', tenantId: 'tenant-other', sessionId: 'other-tenant-session',
+    });
+    expect(isolated.status).not.toBe('invalid');
+  });
+
+  it('labels a plan-step coverage-evidence persistence failure separately from a manifest-store failure', async () => {
+    await client.execute({
+      sql: "UPDATE agent_plans SET status = 'COMPLETED' WHERE owner_id = 'operator' AND status IN ('ACTIVATING','ACTIVE','SUSPENDED')",
+    }).catch(() => undefined);
+    const sessionId = 'plan-step-coverage-persist-session';
+    const plan = await activateWritePlan(sessionId);
+    await client.execute({
+      sql: `INSERT INTO z_traj (session_id, velocity, n_stable, drift_dir, sigma_viol, last_m, last_c, last_r, last_s, updated_at)
+        VALUES (?, 0.01, 3, 'stable', 0, 0.3, 0.4, 0.3, 0.3, ?)`,
+      args: [sessionId, '2026-12-30T00:00:00.000Z'],
+    });
+    const original = clients.current;
+    clients.current = {
+      execute: async (statement: { sql: string; args?: unknown[] } | string) => {
+        const sql = typeof statement === 'string' ? statement : statement.sql;
+        if (sql.includes('FROM action_plan_manifests') || sql.includes('INTO action_plan_manifests')
+          || sql.includes('INSERT INTO action_coverage_unavailable_evidence')) {
+          throw new Error('SQLITE_BUSY: database is locked');
+        }
+        return original.execute(statement as never);
+      },
+      transaction: original.transaction.bind(original),
+      batch: original.batch.bind(original),
+      close: original.close.bind(original),
+    } as unknown as Client;
+    const response = await POST(mcpRequest({
+      jsonrpc: '2.0', id: 'plan-step-coverage-persist', method: 'tools/call',
+      params: {
+        name: 'write_file',
+        arguments: {
+          path: plan.write.path, branch: 'fix/manifest-producer',
+          content: plan.content, message: plan.message, session_id: sessionId,
+        },
+      },
+    }));
+    const rendered = JSON.stringify(await parseToolResult(response));
+    clients.current = client;
+    expect(rendered).toMatch(/coverage_persistence_failed/);
+    expect(rendered).toMatch(/DENIED_COVERAGE_UNAVAILABLE/);
+    expect(rendered).not.toMatch(/manifest_store_unavailable/);
   });
 
   it('fails closed instead of deadlocking a nested manifest write', async () => {

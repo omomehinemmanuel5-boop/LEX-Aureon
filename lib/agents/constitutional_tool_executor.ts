@@ -2008,12 +2008,20 @@ async function executeGovernedToolStructuredInternal(
       ownerId, tenantId: tenantId ?? '', sessionId,
     });
     if (!recorded) {
+      const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+      await persistExecutorDenialReceipt({
+        receiptId, sessionId, actorId, toolName, args,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        crs: decision.crs,
+        sigmaViol: canonicalRead.state.sigmaViol,
+        reason: 'coverage_persistence_failed',
+      });
       return {
         result: 'DENIED_COVERAGE_UNAVAILABLE',
         approved: false,
         decision: 'DENIED_COVERAGE_UNAVAILABLE',
         denial_reason: 'coverage_persistence_failed',
-        receiptId: null,
+        receiptId,
         risk: capability.capability,
       };
     }
@@ -2039,12 +2047,20 @@ async function executeGovernedToolStructuredInternal(
       await recordCoverageUnavailableEvidence({
         ownerId, tenantId: tenantId ?? '', sessionId,
       });
+      const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+      await persistExecutorDenialReceipt({
+        receiptId, sessionId, actorId, toolName, args,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        crs: decision.crs,
+        sigmaViol: canonicalRead.state.sigmaViol,
+        reason: 'coverage_persistence_failed',
+      });
       return {
         result: 'DENIED_COVERAGE_UNAVAILABLE',
         approved: false,
         decision: 'DENIED_COVERAGE_UNAVAILABLE',
         denial_reason: 'coverage_persistence_failed',
-        receiptId: null,
+        receiptId,
         risk: capability.capability,
       };
     }

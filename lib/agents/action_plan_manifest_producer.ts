@@ -160,22 +160,81 @@ export async function recordManifestCoverageLossBestEffort(
 }
 
 
+const PENDING_COVERAGE_EVIDENCE_LIMIT = 256;
+const pendingCoverageEvidence = new Map<string, {
+  ownerId: string; tenantId: string; sessionId: string; reason: string;
+}>();
+
+function coverageScopeKey(scope: { ownerId: string; tenantId: string; sessionId: string }): string {
+  return `${scope.ownerId}\0${scope.tenantId}\0${scope.sessionId}`;
+}
+
+function enqueuePendingCoverageEvidence(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+  reason: string,
+): void {
+  const key = coverageScopeKey(scope);
+  if (!pendingCoverageEvidence.has(key) && pendingCoverageEvidence.size >= PENDING_COVERAGE_EVIDENCE_LIMIT) {
+    logManifestProducerFailure({ ...scope }, 'coverage_unavailable_evidence_queue_full');
+    return;
+  }
+  pendingCoverageEvidence.set(key, { ...scope, reason });
+}
+
+async function persistCoverageUnavailableEvidenceRow(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+  reason: string,
+): Promise<void> {
+  await ensureCoverageSchema();
+  const existing = await getClient().execute({
+    sql: `SELECT 1 AS present FROM action_coverage_unavailable_evidence
+      WHERE owner_id = ? AND tenant_id = ? AND session_id = ? LIMIT 1`,
+    args: [scope.ownerId, scope.tenantId, scope.sessionId],
+  });
+  if (existing.rows.length > 0) return;
+  await getClient().execute({
+    sql: `INSERT INTO action_coverage_unavailable_evidence
+      (event_id, owner_id, tenant_id, session_id, reason, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`,
+    args: [crypto.randomUUID(), scope.ownerId, scope.tenantId, scope.sessionId, reason, new Date().toISOString()],
+  });
+}
+
+export async function flushPendingCoverageEvidence(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+): Promise<boolean> {
+  const key = coverageScopeKey(scope);
+  const pending = pendingCoverageEvidence.get(key);
+  if (!pending) return true;
+  try {
+    await persistCoverageUnavailableEvidenceRow(pending, pending.reason);
+    pendingCoverageEvidence.delete(key);
+    return true;
+  } catch (error) {
+    logManifestProducerFailure({ ...scope }, 'coverage_unavailable_evidence_flush_failed', error);
+    return false;
+  }
+}
+
+export function hasPendingCoverageEvidence(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+): boolean {
+  return pendingCoverageEvidence.has(coverageScopeKey(scope));
+}
+
 export async function recordCoverageUnavailableEvidence(
   scope: { ownerId: string; tenantId: string; sessionId: string },
   reason = 'coverage_persistence_failed',
 ): Promise<boolean> {
   try {
     if (!scope.ownerId?.trim() || !scope.tenantId?.trim() || !scope.sessionId?.trim()) return false;
-    await ensureCoverageSchema();
-    await getClient().execute({
-      sql: `INSERT INTO action_coverage_unavailable_evidence
-        (event_id, owner_id, tenant_id, session_id, reason, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)`,
-      args: [crypto.randomUUID(), scope.ownerId, scope.tenantId, scope.sessionId, reason, new Date().toISOString()],
-    });
+    await flushPendingCoverageEvidence(scope);
+    await persistCoverageUnavailableEvidenceRow(scope, reason);
+    pendingCoverageEvidence.delete(coverageScopeKey(scope));
     return true;
   } catch (error) {
     logManifestProducerFailure({ ...scope }, 'coverage_unavailable_evidence_persist_failed', error);
+    enqueuePendingCoverageEvidence(scope, reason);
     return false;
   }
 }
@@ -186,6 +245,8 @@ export async function hasCoverageUnavailableEvidence(
   if (!scope.ownerId?.trim() || !scope.tenantId?.trim() || !scope.sessionId?.trim()) {
     throw new Error('coverage_loss_scope_invalid');
   }
+  const flushed = await flushPendingCoverageEvidence(scope);
+  if (!flushed || hasPendingCoverageEvidence(scope)) return true;
   await ensureCoverageSchema();
   const result = await getClient().execute({
     sql: `SELECT 1 AS present FROM action_coverage_unavailable_evidence
