@@ -29,11 +29,24 @@ const IDENTITY_ARG_KEYS = new Set([
   'session_id', 'actor_id', 'owner_id', 'workspace_id', 'run_id', 'execution_context', '__scoped_grant_id',
 ]);
 
+const coverageSchemaPromises = new WeakMap<object, Promise<void>>();
+
 async function ensureCoverageSchema(): Promise<void> {
   const client = getClient();
-  await initializeActionPlanManifestSchema({
-    execute: (sql) => client.execute(sql),
-  });
+  const key = client as object;
+  let pending = coverageSchemaPromises.get(key);
+  if (!pending) {
+    pending = initializeActionPlanManifestSchema({
+      execute: (sql) => client.execute(sql),
+    });
+    coverageSchemaPromises.set(key, pending);
+  }
+  try {
+    await pending;
+  } catch (error) {
+    coverageSchemaPromises.delete(key);
+    throw error;
+  }
 }
 
 export function classifyManifestProducerReason(error: unknown): string {
@@ -93,12 +106,36 @@ export async function readManifestCoverageLoss(
       GROUP BY reason`,
     args: [scope.ownerId, scope.tenantId, scope.sessionId],
   });
-  if (!result.rows.length) return null;
+  const incomplete = await getClient().execute({
+    sql: `SELECT reason, COUNT(*) AS count
+      FROM action_plan_manifest_coverage_incomplete
+      WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
+      GROUP BY reason`,
+    args: [scope.ownerId, scope.tenantId, scope.sessionId],
+  });
+  if (!result.rows.length && !incomplete.rows.length) return null;
   const counts: Record<string, number> = {};
   for (const row of result.rows) {
     counts[String(row.reason)] = Number(row.count);
   }
+  for (const row of incomplete.rows) {
+    const reason = String(row.reason);
+    counts[reason] = (counts[reason] ?? 0) + Number(row.count);
+  }
   return counts;
+}
+
+async function recordCoverageIncompleteMarker(
+  scope: { ownerId: string; tenantId: string; sessionId: string },
+  reason: string,
+): Promise<void> {
+  await ensureCoverageSchema();
+  await getClient().execute({
+    sql: `INSERT INTO action_plan_manifest_coverage_incomplete
+      (event_id, owner_id, tenant_id, session_id, reason, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`,
+    args: [crypto.randomUUID(), scope.ownerId, scope.tenantId, scope.sessionId, reason, new Date().toISOString()],
+  });
 }
 
 export async function recordManifestCoverageLossBestEffort(
@@ -112,13 +149,16 @@ export async function recordManifestCoverageLossBestEffort(
   } catch (writeError) {
     logManifestProducerFailure({ ...scope }, 'coverage_loss_persist_failed', writeError ?? error);
     try {
-      await recordManifestCoverageLoss(scope, 'coverage_tracking_incomplete');
+      // A separate append-only table survives a coverage-loss table outage.
+      await recordCoverageIncompleteMarker(scope, 'coverage_tracking_incomplete');
+      return false;
     } catch (markerError) {
       logManifestProducerFailure({ ...scope }, 'coverage_tracking_incomplete_persist_failed', markerError);
+      return false;
     }
-    return false;
   }
 }
+
 
 export function logManifestProducerFailure(
   scope: { ownerId: string; tenantId: string; sessionId: string; planId?: string },

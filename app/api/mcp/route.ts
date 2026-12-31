@@ -1718,13 +1718,35 @@ async function handlePost(req: Request, requestStartedAt: number) {
               });
             }
             const { planStepManifestFailureReason, logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
-            const reason = planStepManifestFailureReason(error) ?? 'manifest_store_unavailable';
+            const storeReason = planStepManifestFailureReason(error);
+            const message = error instanceof Error ? error.message : '';
+            const activationReason = message === 'Plan is not at the exact approved activation checkpoint.'
+              ? 'plan_activation_checkpoint_mismatch'
+              : message === 'Plan activation state changed before trajectory creation.'
+                ? 'plan_activation_state_changed'
+                : message === 'An existing trajectory is active, locked, or in flight; resolve it before activating a plan.'
+                  ? 'trajectory_busy'
+                  : message === 'Plan could not be activated atomically with its trajectory.'
+                    ? 'plan_activation_not_atomic'
+                    : message === 'Plan activation committed but status verification failed.'
+                      ? 'plan_activation_unverified'
+                      : null;
+            const storeFailure = storeReason === 'manifest_conflict'
+              || (storeReason === 'manifest_store_unavailable'
+                && /SQLITE_|database is locked|SQLITE_LOCKED|manifest_store|manifest_busy|manifest_producer|action_plan_manifest_/i.test(message));
+            const reason = activationReason
+              ?? (storeFailure ? storeReason : null)
+              ?? (/SQLITE_|database is locked|constraint/i.test(message) ? 'manifest_store_unavailable' : 'plan_activation_failed');
             logManifestProducerFailure({
               ownerId, tenantId: tenantId ?? '', sessionId, planId,
             }, reason, error);
             return JSON.stringify({
               status: 'denied',
-              decision: reason === 'manifest_conflict' ? 'DENIED_MANIFEST_CONFLICT' : 'DENIED_MANIFEST_STORE',
+              decision: reason === 'manifest_conflict'
+                ? 'DENIED_MANIFEST_CONFLICT'
+              : reason === 'manifest_store_unavailable'
+                ? 'DENIED_MANIFEST_STORE'
+                : 'DENIED_BLOCKED',
               reason,
               execution_granted: false,
             });
@@ -2143,14 +2165,19 @@ async function handlePost(req: Request, requestStartedAt: number) {
                 execution_granted: false,
               });
             }
+            let reservationCheckFailed = false;
             const planStatus = await getPlanStatus({
               planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
-            }).catch(() => undefined);
-            const hasStaleReservation = isRecord(planStatus)
+            }).catch(() => {
+              reservationCheckFailed = true;
+              return undefined;
+            });
+            const hasStaleReservation = reservationCheckFailed
+              || (isRecord(planStatus)
               && Array.isArray(planStatus.steps)
               && planStatus.steps.some(step => isRecord(step)
                 && step.index === claimedState.currentStep
-                && (step.status === 'reserved' || step.status === 'unknown'));
+                && (step.status === 'reserved' || step.status === 'unknown')));
             if (error instanceof Error && (
               error.message === 'manifest_store_unavailable'
               || /SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(error.message)

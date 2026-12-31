@@ -1157,6 +1157,195 @@ describe('automatic action-plan manifest production', () => {
     expect(JSON.stringify(retryResult)).not.toMatch(/SQLITE_CONSTRAINT|SQLITE_BUSY|database is locked/);
   });
 
+  it('keeps measurement invalid after both coverage writes fail and the database recovers', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const ownerId = 'owner-coverage-both-fail';
+    const tenantId = ownerId;
+    const sessionId = 'coverage-both-fail-session';
+    const stored = await ensureInternalBatchManifest({
+      ownerId, tenantId, sessionId,
+      planId: 'batch:coverage-both-fail:1',
+      createdAt: '2026-12-30T00:00:00.000Z',
+      calls: [{ toolName: 'read_file', args: { path: 'README.md' } }],
+    });
+    await withInternalBatchBinding({
+      planId: stored.manifest.planId,
+      manifestHash: stored.manifestHash,
+      planActionId: 'batch:0',
+    }, () => executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, async () => 'readme contents',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    ));
+    const original = clients.current;
+    clients.current = {
+      execute: async (statement: { sql: string; args?: unknown[] } | string) => {
+        const sql = typeof statement === 'string' ? statement : statement.sql;
+        if (sql.includes('action_plan_manifest_coverage_loss') || sql.includes('action_plan_manifest_coverage_incomplete')) {
+          throw new Error('SQLITE_BUSY: database is locked');
+        }
+        return original.execute(statement as never);
+      },
+      transaction: original.transaction.bind(original),
+      batch: original.batch.bind(original),
+      close: original.close.bind(original),
+    } as unknown as Client;
+    try {
+      const result = await withInternalBatchBinding({
+        planId: stored.manifest.planId,
+        manifestHash: stored.manifestHash,
+        planActionId: 'batch:0',
+      }, () => executeGovernedToolStructured(
+        'read_file', { path: 'docs/other.md' }, async () => 'other contents',
+        sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+      ));
+      expect(result.approved).toBe(true);
+    } finally {
+      clients.current = original;
+    }
+    const measurement = await measureActionSession({ ownerId, tenantId, sessionId });
+    expect(measurement.status).toBe('invalid');
+    expect(measurement.measurement?.pillars.find(pillar => pillar.pillar === 'C')?.status).not.toBe('measured');
+  });
+
+  it('suspends and locks when the unresolved-reservation check itself fails', async () => {
+    await client.execute({
+      sql: "UPDATE agent_plans SET status = 'COMPLETED' WHERE owner_id = 'operator' AND status IN ('ACTIVATING','ACTIVE','SUSPENDED')",
+    }).catch(() => undefined);
+    const sessionId = 'reservation-check-fail-session';
+    const plan = await activateWritePlan(sessionId);
+    const original = clients.current;
+    clients.current = {
+      execute: async (statement: { sql: string; args?: unknown[] } | string) => {
+        const sql = typeof statement === 'string' ? statement : statement.sql;
+        if (sql.includes('action_plan_manifests')) throw new Error('SQLITE_BUSY: database is locked');
+        if (sql.includes('SELECT step_index, tool_name, status, expected_before_sha, result_sha256, evidence_json, created_at, completed_at FROM plan_step_reservations')) {
+          throw new Error('reservation status unavailable');
+        }
+        return original.execute(statement as never);
+      },
+      transaction: async (mode?: 'read' | 'write') => {
+        const tx = await original.transaction(mode);
+        return {
+          execute: async (statement: { sql: string; args?: unknown[] }) => {
+            if (statement.sql.includes('action_plan_manifests')) throw new Error('SQLITE_BUSY: database is locked');
+            return tx.execute(statement as never);
+          },
+          commit: () => tx.commit(),
+          rollback: () => tx.rollback(),
+        };
+      },
+      batch: original.batch.bind(original),
+      close: original.close.bind(original),
+    } as unknown as Client;
+    try {
+      const response = await POST(mcpRequest({
+        jsonrpc: '2.0',
+        id: 'reservation-check-fail',
+        method: 'tools/call',
+        params: {
+          name: 'write_file',
+          arguments: {
+            path: plan.write.path, branch: 'fix/manifest-producer',
+            content: plan.content, message: plan.message, session_id: sessionId,
+          },
+        },
+      }));
+      const result = await parseToolResult(response);
+      expect(result.execution_granted).not.toBe(true);
+    } finally {
+      clients.current = original;
+    }
+    expect((await getPlan(plan.draft.planId, plan.ownerId, plan.tenantId, sessionId))?.status).toBe('SUSPENDED');
+    expect((await getTrajectoryState(sessionId))?.locked).toBe(true);
+  });
+
+  it('labels a non-store activation error accurately', async () => {
+    await client.execute({
+      sql: "UPDATE agent_plans SET status = 'COMPLETED' WHERE owner_id = 'operator' AND status IN ('ACTIVATING','ACTIVE','SUSPENDED')",
+    }).catch(() => undefined);
+    const sessionId = 'activation-label-session';
+    const content = 'approved plan content';
+    const message = 'write approved plan content';
+    const write: PlanWrite = {
+      index: 0,
+      path: 'docs/manifest-producer.md',
+      op: 'create',
+      expected_before_sha: null,
+      result_sha256: sha256(content),
+      message_sha256: sha256('[Lex CRS Agent] ' + message),
+    };
+    const draft = await createPlanDraft({
+      ownerId: 'operator', tenantId: 'operator', sessionId,
+      branch: 'fix/manifest-producer', base: 'main',
+      branchHeadSha: branchHead, baseHeadSha: baseHead, writes: [write],
+    });
+    await markPlanAwaitingApproval({
+      planId: draft.planId, ownerId: 'operator', tenantId: 'operator', sessionId,
+      manifestHash: draft.manifestHash, approvalRequestId: 'approval-' + sessionId,
+    });
+    await beginPlanActivation({
+      planId: draft.planId, ownerId: 'operator', tenantId: 'operator', sessionId,
+      manifestHash: draft.manifestHash, activationRequestId: 'approval-' + sessionId,
+    });
+    await ensureApprovalRequestSchema();
+    const active = await getPlan(draft.planId, 'operator', 'operator', sessionId);
+    const args = {
+      plan_id: draft.planId,
+      manifest_hash: draft.manifestHash,
+      approval_request_id: 'approval-' + sessionId,
+      session_id: sessionId,
+      plan_summary: {
+        plan_id: active!.planId, manifest_hash: active!.manifestHash,
+        repository: active!.manifest.repository, branch: active!.manifest.branch,
+        branch_head_sha: active!.manifest.branch_head_sha, base: active!.manifest.base,
+        base_head_sha: active!.manifest.base_head_sha, pr_base_head_sha: active!.manifest.pr_base_head_sha ?? null,
+        writes: active!.manifest.writes.map(entry => ({ ...entry })),
+        pr: active!.manifest.pr ?? null,
+      },
+    };
+    await client.execute({
+      sql: `INSERT INTO approval_requests
+        (request_id, owner_id, tenant_id, session_id, tool_name, args_hash, args_json, status, created_at, expires_at)
+        VALUES (?, 'operator', 'operator', ?, 'activate_plan', ?, ?, 'approved', ?, ?)`,
+      args: ['approval-' + sessionId, sessionId, approvalArgsHash(args), JSON.stringify(args), Date.now(), Date.now() + 60_000],
+    });
+    await client.execute({
+      sql: `INSERT INTO z_traj (session_id, velocity, n_stable, drift_dir, sigma_viol, last_m, last_c, last_r, last_s, updated_at)
+        VALUES (?, 0.01, 3, 'stable', 0, 0.3, 0.4, 0.3, 0.3, ?)`,
+      args: [sessionId, '2026-12-30T00:00:00.000Z'],
+    });
+    await getTrajectoryState(sessionId);
+    await client.execute({
+      sql: `INSERT INTO trajectory_state (session_id, state_json, version, updated_at)
+        VALUES (?, ?, 0, ?)
+        ON CONFLICT(session_id) DO UPDATE SET state_json = excluded.state_json`,
+      args: [sessionId, JSON.stringify({
+        plan: { planId: 'busy-plan', goal: 'busy', authorizedScope: ['write_file'], riskCeiling: 'write', actions: [{ actionId: 'a', toolName: 'write_file', declaredIntent: 'busy', risk: 'write' }] },
+        currentStep: 0, completed: [], driftScore: 0, locked: false, inFlight: true, version: 0, updatedAt: Date.now(),
+      }), Date.now()],
+    });
+    const response = await POST(mcpRequest({
+      jsonrpc: '2.0',
+      id: 'activation-label',
+      method: 'tools/call',
+      params: {
+        name: 'activate_plan',
+        arguments: {
+          plan_id: draft.planId,
+          manifest_hash: draft.manifestHash,
+          approval_request_id: 'approval-' + sessionId,
+          session_id: sessionId,
+        },
+      },
+    }));
+    const result = await parseToolResult(response);
+    const rendered = JSON.stringify(result);
+    expect(rendered).toMatch(/trajectory_busy/);
+    expect(rendered).not.toMatch(/manifest_store_unavailable/);
+    expect(rendered).not.toMatch(/"status":"active"/);
+    expect(rendered).not.toMatch(/SQLITE_|database is locked/);
+  });
+
   it('scores C from valid, legacy, invalid and mixed receipt scenarios', async () => {
     vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
     const digest = 'a'.repeat(64);

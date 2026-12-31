@@ -499,10 +499,11 @@ async function runAgentLoopBody(
         pendingBatch.current = await readActionPlanManifest(scope);
       } catch (error) {
         logManifestProducerFailure(scope, 'batch_manifest_read_failed', error);
-        await recordManifestCoverageLossBestEffort(scope, classifyManifestProducerReason(error) === 'manifest_producer_failed'
+        const recorded = await recordManifestCoverageLossBestEffort(scope, classifyManifestProducerReason(error) === 'manifest_producer_failed'
           ? 'batch_manifest_read_failed'
           : classifyManifestProducerReason(error), error);
         pendingBatch.current = null;
+        if (!recorded) pendingBatch.conflict = true;
       }
       return;
     }
@@ -519,9 +520,9 @@ async function runAgentLoopBody(
     } catch (error) {
       const reason = classifyManifestProducerReason(error);
       logManifestProducerFailure(scope, reason, error);
-      await recordManifestCoverageLossBestEffort(scope, reason, error);
+      const recorded = await recordManifestCoverageLossBestEffort(scope, reason, error);
       pendingBatch.current = null;
-      pendingBatch.conflict = reason === 'manifest_conflict';
+      pendingBatch.conflict = reason === 'manifest_conflict' || !recorded;
     }
   };
   await persistPendingBatchManifest();

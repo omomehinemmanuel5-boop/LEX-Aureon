@@ -1816,10 +1816,14 @@ async function executeGovernedToolStructuredInternal(
       // pre-manifest path; writes fail closed.
       if (isReadOnlyTool(toolName)) {
         const { recordManifestCoverageLossBestEffort } = await import('./action_plan_manifest_producer');
-        await recordManifestCoverageLossBestEffort({
+        const recorded = await recordManifestCoverageLossBestEffort({
           ownerId, tenantId: tenantId ?? '', sessionId,
         }, 'read_binding_bypassed');
-        planBinding = null;
+        // Reads still complete. If coverage could not be persisted, keep the
+        // failed binding so later measurement fails closed after DB recovery.
+        if (recorded) {
+          planBinding = null;
+        }
       } else {
         const conflict = bindingCheck.reason === 'manifest_conflict' || bindingCheck.reason === 'action_plan_manifest_conflict';
         return {

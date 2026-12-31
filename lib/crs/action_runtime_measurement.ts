@@ -465,6 +465,10 @@ export async function measureActionSession(
       coverage_loss: coverage,
     }, snapshots);
   }
+  // A completed receipt that claims a binding which no longer verifies is
+  // already invalid above. A completed receipt that kept a failed binding
+  // after coverage tracking could not be persisted is the durable gap signal
+  // used when both coverage writes failed and the database later recovered.
   const withCoverage = {
     ...measured,
     legacy_receipt_count: legacyActionIds.size,
