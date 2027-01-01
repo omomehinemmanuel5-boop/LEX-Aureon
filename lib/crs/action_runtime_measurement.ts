@@ -482,7 +482,14 @@ export async function measureActionSession(
     rs = aggregateActionRsEvidence({
       effects,
       traces,
-      dispatchedActionIds: [...new Set(receiptRead.events.map(event => event.actionId))],
+      dispatchedActionIds: [...new Set(receiptRead.events
+        .filter(event => event.eventType === 'started' || event.eventType === 'completed'
+          || event.eventType === 'failed' || event.eventType === 'unverified')
+        .map(event => event.actionId))],
+      authorizationActionIds: [...new Set(receiptRead.events
+        .filter(event => event.eventType === 'admitted' || event.eventType === 'denied'
+          || event.eventType === 'deferred')
+        .map(event => event.actionId))],
       evidenceUnavailable,
     });
   } catch {
@@ -490,6 +497,7 @@ export async function measureActionSession(
       effects: [],
       traces: [],
       dispatchedActionIds: [],
+      authorizationActionIds: [],
       evidenceUnavailable: true,
     });
   }
