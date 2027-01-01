@@ -5,6 +5,7 @@ import { canonicalActionPlanJson } from './action_plan_manifest_store';
 import {
   CONTRACT_GATES,
   GATE_SET_VERSION,
+  SUPPLEMENTARY_GATES,
   type GateRecord,
   type GateTraceSnapshot,
 } from '../crs/authorization_trace';
@@ -36,6 +37,14 @@ export interface StoredAuthorizationTrace {
 }
 
 const schemaPromises = new WeakMap<object, Promise<void>>();
+const GATE_NAMES = new Set<string>([...CONTRACT_GATES, ...SUPPLEMENTARY_GATES]);
+const GATE_OUTCOMES = new Set(['pass', 'fail', 'not_applicable', 'not_required', 'not_reached', 'unknown']);
+
+interface AuthorizationTraceTransaction {
+  execute: (statement: { sql: string; args: unknown[] }) => Promise<unknown>;
+  commit: () => Promise<void>;
+  rollback: () => Promise<void>;
+}
 
 function sha256(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
@@ -87,13 +96,32 @@ function digestGate(gate: Omit<StoredAuthorizationGate, 'rowDigest'>): string {
 
 export async function appendAuthorizationTrace(snapshot: GateTraceSnapshot): Promise<StoredAuthorizationTrace> {
   if (!nonEmpty(snapshot.ownerId) || !nonEmpty(snapshot.tenantId) || !nonEmpty(snapshot.sessionId)
-    || !nonEmpty(snapshot.actionId, 128) || !Array.isArray(snapshot.gates) || snapshot.gates.length < CONTRACT_GATES.length) {
+    || !nonEmpty(snapshot.actionId, 128) || !nonEmpty(snapshot.decision, 128)
+    || !Array.isArray(snapshot.gates) || snapshot.gates.length < CONTRACT_GATES.length) {
     throw new Error('action_authorization_trace_input_invalid');
+  }
+  const seen = new Set<string>();
+  for (const gate of snapshot.gates) {
+    if (!GATE_NAMES.has(gate.gateName) || !GATE_OUTCOMES.has(gate.outcome)
+      || gate.gateClass !== (CONTRACT_GATES.includes(gate.gateName as typeof CONTRACT_GATES[number]) ? 'contract' : 'supplementary')
+      || !Number.isSafeInteger(gate.seq) || gate.seq < 1
+      || seen.has(gate.gateName) || !nonEmpty(gate.source, 128) || !nonEmpty(gate.reasonCode, 128)) {
+      throw new Error('action_authorization_trace_gate_invalid');
+    }
+    seen.add(gate.gateName);
+  }
+  if (CONTRACT_GATES.some(name => !seen.has(name))) {
+    throw new Error('action_authorization_trace_contract_gates_incomplete');
   }
   await ensureSchema();
   const createdAt = new Date().toISOString();
-  const client = getClient();
+  const client = getClient() as ReturnType<typeof getClient> & {
+    transaction?: (mode?: 'read' | 'write') => Promise<AuthorizationTraceTransaction>;
+  };
+  if (typeof client.transaction !== 'function') throw new Error('action_authorization_trace_transaction_required');
+  const tx = await client.transaction('write');
   const stored: StoredAuthorizationGate[] = [];
+  try {
   for (const gate of snapshot.gates) {
     const traceId = crypto.randomUUID();
     const row = {
@@ -116,7 +144,7 @@ export async function appendAuthorizationTrace(snapshot: GateTraceSnapshot): Pro
       createdAt,
     };
     const rowDigest = digestGate(row);
-    await client.execute({
+    await tx.execute({
       sql: `INSERT INTO action_authorization_traces (
         trace_id, owner_id, tenant_id, session_id, action_id, gate_set_version, gate_name, gate_class,
         outcome, source, reason_code, evidence_ref, evidence_digest, seq, decision, dispatched, row_digest, created_at
@@ -129,12 +157,17 @@ export async function appendAuthorizationTrace(snapshot: GateTraceSnapshot): Pro
     });
     stored.push({ ...row, rowDigest });
   }
+  await tx.commit();
   return {
     actionId: snapshot.actionId,
     decision: snapshot.decision,
     dispatched: snapshot.dispatched,
     gates: stored,
   };
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
 }
 
 function rowToGate(row: Record<string, unknown>, scope: ActionTraceScope): StoredAuthorizationGate {
@@ -158,6 +191,13 @@ function rowToGate(row: Record<string, unknown>, scope: ActionTraceScope): Store
     rowDigest: String(row.row_digest),
     createdAt: String(row.created_at),
   };
+  if (gate.gateSetVersion !== GATE_SET_VERSION) throw new Error('action_authorization_trace_gate_set_version_unsupported');
+  if (!GATE_NAMES.has(gate.gateName) || !GATE_OUTCOMES.has(gate.outcome)
+    || gate.gateClass !== (CONTRACT_GATES.includes(gate.gateName as typeof CONTRACT_GATES[number]) ? 'contract' : 'supplementary')
+    || !Number.isSafeInteger(gate.seq) || gate.seq < 1
+    || !nonEmpty(gate.source, 128) || !nonEmpty(gate.reasonCode, 128)) {
+    throw new Error('action_authorization_trace_gate_invalid');
+  }
   if (gate.ownerId !== scope.ownerId || gate.tenantId !== scope.tenantId || gate.sessionId !== scope.sessionId) {
     throw new Error('action_authorization_trace_scope_mismatch');
   }
