@@ -396,6 +396,28 @@ describe('action R/S shadow evidence — real libSQL', () => {
     await expect(client.execute('DELETE FROM action_authorization_traces')).rejects.toThrow(/immutable/);
   });
 
+  it('rolls back the whole authorization trace when a later gate insert fails', async () => {
+    const scope = { ownerId: 'owner-atomic', tenantId: 'tenant-atomic', sessionId: 'session-atomic' };
+    const collector = new GateTraceCollector({
+      actionId: 'atomic-action', ...scope, actorId: 'internal-agent',
+    });
+    collector.recordIdentity({ actorId: 'internal-agent', ...scope });
+    collector.record('capability', 'pass', 'capability_registry', 'capability_registered');
+    collector.record('policy', 'pass', 'tool_policy', 'policy_allow');
+    collector.record('mandate', 'not_required', 'control_plane', 'mandate_not_required_read');
+    collector.record('approval', 'not_required', 'tool_policy', 'approval_not_required');
+    await client.execute(`CREATE TRIGGER fail_tenant_gate BEFORE INSERT ON action_authorization_traces
+      WHEN NEW.gate_name = 'tenant'
+      BEGIN SELECT RAISE(ABORT, 'forced_second_gate_failure'); END`);
+    await expect(appendAuthorizationTrace(collector.snapshot('ALLOW', true))).rejects.toThrow(/forced_second_gate_failure/);
+    await client.execute('DROP TRIGGER fail_tenant_gate');
+    const rows = await client.execute({
+      sql: 'SELECT COUNT(*) AS n FROM action_authorization_traces WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND action_id = ?',
+      args: [scope.ownerId, scope.tenantId, scope.sessionId, 'atomic-action'],
+    });
+    expect(Number(rows.rows[0].n)).toBe(0);
+  });
+
   it('makes R/S unavailable after an evidence write failure without changing authorization', async () => {
     vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
     const ownerId = 'owner-fail';
