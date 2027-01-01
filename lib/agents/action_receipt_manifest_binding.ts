@@ -163,6 +163,26 @@ export async function verifyActionReceiptPlanBinding(input: {
   }
 }
 
+/** Durable-plan fallback used for legacy receipts recorded before a CRS manifest existed. */
+export async function verifyDurablePlanReceiptBinding(input: {
+  ownerId: string;
+  tenantId: string;
+  sessionId: string;
+  binding: ActionReceiptPlanBinding;
+  claimed?: ClaimedPlanAction | null;
+}): Promise<PlanBindingVerification> {
+  const claimed = input.claimed ?? claimedFromBinding(input.binding);
+  try {
+    return await verifyAgainstApprovedPlan(
+      { ownerId: input.ownerId, tenantId: input.tenantId, sessionId: input.sessionId },
+      input.binding,
+      claimed,
+    );
+  } catch {
+    return fail('manifest_missing', 'approved_durable_plan');
+  }
+}
+
 function durablePlanStepTarget(
   manifest: PlanManifest,
   stepIndex: number,

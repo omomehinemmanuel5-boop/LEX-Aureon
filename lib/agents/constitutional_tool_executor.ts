@@ -21,11 +21,26 @@ import {
   readActionPlanManifest,
 } from './action_plan_manifest_store';
 import {
+  approvedPlanStepArgsHash,
+  hashInternalBatchArguments,
+} from './action_plan_manifest_producer';
+import { currentInternalBatchBinding } from './internal_batch_binding_context';
+import { isReadOnlyTool } from './tool_policy';
+import {
   isActionMeasurementShadowEnabled,
   measureActionSession,
   type ActionRuntimeMeasurementResult,
   type CanonicalCrsSnapshot,
 } from '../crs/action_runtime_measurement';
+import {
+  currentGateTrace,
+  GateTraceCollector,
+  withGateTrace,
+} from '../crs/authorization_trace';
+import {
+  persistAuthorizationTraceBestEffort,
+  persistEffectEvidenceBestEffort,
+} from './action_rs_evidence_runtime';
 import { buildExecutionPermitClaims, consumeSignedExecutionPermit, deriveCurrentTaskMandate, evaluatePrincipalMandate, hashEffectEnvelope, registerExecutionPermit, signExecutionPermitClaims, type DelegationRecord, type EffectEnvelope, type FieldProvenance, type PrincipalMandate } from './principal_mandate';
 /**
  * Constitutional tool executor.
@@ -57,7 +72,7 @@ import { findPrincipalDelegation } from './principal_delegation_store';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
 import { UnknownExternalSideEffectError } from './external_side_effect';
 import { isRefusal } from '../refusals';
-import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
+import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, getPlan, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
 import type { ToolCallDecision } from './types';
 import { EXECUTOR_READ_TOOLS, NON_MUTATING_GOVERNANCE_TOOLS } from './tool_policy';
 import {
@@ -471,6 +486,7 @@ export interface GovernedToolExecution {
   result: string;
   approved: boolean;
   decision: string;
+  denial_reason?: string;
   receiptId: string | null;
   risk?: string;
   policy?: GovernancePolicyDecision;
@@ -482,7 +498,16 @@ export interface GovernedToolExecution {
   disposition: GovernanceDisposition;
 }
 
-type GovernedToolExecutionInternal = Omit<GovernedToolExecution, 'disposition'>;
+type GovernedToolExecutionInternal = Omit<GovernedToolExecution, 'disposition'> & {
+  shadowSnapshots?: {
+    callCrs: {
+      C: number; R: number; S: number; M: number; health_band: string;
+      diagnostic_only: true; gates_execution: false;
+    };
+    canonical?: CanonicalCrsSnapshot;
+    postActionCanonical?: CanonicalCrsSnapshot;
+  };
+};
 
 async function executeGovernedToolStructuredInternal(
   toolName: string,
@@ -519,12 +544,54 @@ async function executeGovernedToolStructuredInternal(
     delete args.__lex_provenance;
   }
 
+  const earlyBatchBinding = currentInternalBatchBinding();
+  currentGateTrace()?.recordIdentity({
+    actorId, ownerId, tenantId: tenantId ?? '', sessionId,
+  });
+
+  if (earlyBatchBinding?.conflict && !isReadOnlyTool(toolName)) {
+    currentGateTrace()?.record('policy', 'fail', 'manifest_binding', 'manifest_conflict');
+    return {
+      result: 'DENIED_MANIFEST_CONFLICT',
+      approved: false,
+      decision: 'DENIED_MANIFEST_CONFLICT',
+      denial_reason: 'manifest_conflict',
+      receiptId: null,
+      risk: 'write',
+    };
+  }
+  if (earlyBatchBinding?.coverageUnavailable && !isReadOnlyTool(toolName)) {
+    currentGateTrace()?.record('receipt', 'fail', 'coverage', 'coverage_persistence_failed');
+    const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+    await recordCoverageUnavailableEvidence({
+      ownerId, tenantId: tenantId ?? '', sessionId,
+    });
+    const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+    await persistExecutorDenialReceipt({
+      receiptId, sessionId, actorId, toolName, args,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      crs: { C: 0, R: 0, S: 0, M: 0, risk_level: 'BLOCKED' },
+      sigmaViol: 0,
+      reason: 'coverage_persistence_failed',
+    });
+    return {
+      result: 'DENIED_COVERAGE_UNAVAILABLE',
+      approved: false,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      denial_reason: 'coverage_persistence_failed',
+      receiptId,
+      risk: 'write',
+    };
+  }
+
   // Reference-monitor admission: capability must be explicitly registered.
   // Never infer authority from an unknown tool name or caller-supplied label.
   let capability: ToolCapabilityRecord;
   try {
     capability = resolveToolCapability(toolName, args);
+    currentGateTrace()?.record('capability', 'pass', 'capability_registry', 'capability_registered');
   } catch (error) {
+    currentGateTrace()?.record('capability', 'fail', 'capability_registry', 'capability_unregistered');
     // Environment discovery is advisory intelligence, never execution authority.
     // A discovered capability must be explicitly registered before the
     // reference monitor can authorize the underlying tool function.
@@ -576,6 +643,7 @@ async function executeGovernedToolStructuredInternal(
       && lineage.graph.some(node => node.sourceId === lineage.currentPlanId
         && node.origin === 'model_plan');
     if (!validRoot || !validPlan) {
+      currentGateTrace()?.record('provenance', 'fail', 'agent_loop', 'provenance_missing');
       const reason = 'Agent-loop provenance context is missing or malformed; the tool handler was not invoked.';
       const denied: ToolCallDecision = {
         approved: false,
@@ -611,8 +679,15 @@ async function executeGovernedToolStructuredInternal(
     }
   }
 
+  if (provenanceRequired) {
+    currentGateTrace()?.record('provenance', 'pass', 'agent_loop', 'provenance_admitted');
+  } else {
+    currentGateTrace()?.record('provenance', 'not_applicable', 'direct_request', 'provenance_not_required');
+  }
+
   const pathIntegrity = evaluateGovernancePathIntegrity(toolName, args);
   if (!pathIntegrity.allowed) {
+    currentGateTrace()?.record('policy', 'fail', 'path_integrity', 'path_integrity_denied');
     const reason = pathIntegrity.reason;
     const denied: ToolCallDecision = {
       approved: false,
@@ -665,6 +740,7 @@ async function executeGovernedToolStructuredInternal(
   });
 
   if (!canonicalRead.available) {
+    currentGateTrace()?.record('canonical', 'fail', 'canonical_state', 'canonical_unavailable');
     const unavailableDecision: ToolCallDecision = {
       approved: false,
       decision: 'DENIED_LOCKED',
@@ -710,6 +786,7 @@ async function executeGovernedToolStructuredInternal(
     ? controlPlaneExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true)
     : canonicalExecutionAllowed(canonicalRead.state, capability.bootstrapAllowed === true);
   if (!canonicalGate.allowed) {
+    currentGateTrace()?.record('canonical', 'fail', 'canonical_state', 'canonical_gate_denied');
     // A denied action is never dispatched and never earns a recovery pulse.
     // Record a breach only for a consequential capability, not a read or
     // recovery-control operation omitted from the legacy non-mutating list.
@@ -783,7 +860,17 @@ async function executeGovernedToolStructuredInternal(
     : planAuthorization?.kind === 'plan_activation'
       ? await verifyPlanActivationAuthorization(planAuthorization, { toolName, args, sessionId, ownerId, tenantId })
       : false;
+  if (canonicalRead.available) {
+    currentGateTrace()?.record('canonical', 'pass', 'canonical_state', 'canonical_available');
+  }
+  if (planAuthorizationValid) {
+    currentGateTrace()?.record('approval', 'pass', 'plan_authorization', 'plan_authorization_valid', planAuthorization?.kind === 'plan_step' ? planAuthorization.planId : planAuthorization?.kind === 'plan_activation' ? planAuthorization.planId : null);
+  }
   if (planAuthorization && !planAuthorizationValid) {
+    currentGateTrace()?.record('approval', 'fail', 'plan_authorization', 'plan_authorization_invalid');
+    if (planAuthorization.ownerId !== ownerId) currentGateTrace()?.record('owner', 'fail', 'plan_authorization', 'owner_mismatch');
+    if (planAuthorization.tenantId !== (tenantId ?? '')) currentGateTrace()?.record('tenant', 'fail', 'plan_authorization', 'tenant_mismatch');
+    if (planAuthorization.sessionId !== sessionId) currentGateTrace()?.record('session', 'fail', 'plan_authorization', 'session_mismatch');
     const reason = 'Internal plan authorization is stale, mismatched, or no longer reserved; no handler was dispatched.';
     const receiptId = 'PLAN-DENY-' + crypto.randomUUID();
     await persistExecutorDenialReceipt({
@@ -860,7 +947,7 @@ async function executeGovernedToolStructuredInternal(
   const lineage = currentActionProvenance();
   const planParent = lineage?.currentPlanId ?? lineage?.taskRootId;
   const parentActionReceiptLineage = deriveParentActionReceiptIds(lineage, planParent);
-  const durableActionId = crypto.randomUUID();
+  const durableActionId = currentGateTrace()?.actionId ?? crypto.randomUUID();
   const actionRoot: ActionProvenanceNode = {
     // Stable semantic identity: runtime UUIDs belong in receipt IDs, not the
     // provenance fingerprint. The plan/task parent separates repeated actions.
@@ -1176,6 +1263,7 @@ async function executeGovernedToolStructuredInternal(
   );
 
   if (!decision.approved) {
+    currentGateTrace()?.record('policy', 'fail', 'interceptor', 'interceptor_denied', decision.receipt_id ?? null);
     const verification = verifyToolResult(toolName, undefined, policy.risk);
     return {
       result: report(toolName, decision, undefined, false, policy, verification, canonicalRead.state),
@@ -1189,7 +1277,30 @@ async function executeGovernedToolStructuredInternal(
     };
   }
 
+  if (policy.decision === 'deny' || policy.decision === 'defer') {
+    currentGateTrace()?.record('policy', 'fail', 'tool_policy', policy.decision === 'deny' ? 'policy_deny' : 'policy_defer');
+  } else {
+    currentGateTrace()?.record('policy', 'pass', 'tool_policy', policy.decision === 'approval_required' ? 'policy_approval_required' : 'policy_allow');
+  }
+  if (principalMandateRequired) {
+    if (mandateEvaluation.disposition === 'DENY' || mandateEvaluation.disposition === 'DEFER') {
+      currentGateTrace()?.record('mandate', 'fail', mandateEvaluation.mandateSource ?? 'mandate', mandateEvaluation.reasons.includes('execution_identity_mismatch') ? 'execution_identity_mismatch' : 'mandate_unsatisfied');
+      if (mandateEvaluation.reasons.includes('execution_identity_mismatch')) {
+        currentGateTrace()?.record('principal', 'fail', 'mandate_identity', 'execution_identity_mismatch');
+      }
+    } else if (mandateEvaluation.disposition === 'ALLOW') {
+      currentGateTrace()?.record('mandate', 'pass', mandateEvaluation.mandateSource ?? 'mandate', 'mandate_allow', mandateEvaluation.decisionId);
+    } else {
+      currentGateTrace()?.record('mandate', 'fail', mandateEvaluation.mandateSource ?? 'mandate', 'mandate_unsatisfied');
+    }
+  } else {
+    currentGateTrace()?.record('mandate', 'not_required', 'control_plane', actionCapability === 'read' ? 'mandate_not_required_read' : 'mandate_not_required_control_plane');
+  }
+
   if (policy.decision !== 'allow' && !requestApprovalCanReplaceToken) {
+    if (policy.decision === 'approval_required' || policy.requiresApproval) {
+      currentGateTrace()?.record('approval', 'fail', 'tool_policy', 'approval_missing');
+    }
     const approvalDecision: ToolCallDecision = {
       ...decision,
       approved: false,
@@ -1325,6 +1436,8 @@ async function executeGovernedToolStructuredInternal(
         args,
       });
     if (!consumed.consumed) {
+      currentGateTrace()?.failIdentityFromReason(consumed.reason);
+      currentGateTrace()?.record('approval', 'fail', approvalRequestId ? 'approval_request' : 'approval_token', 'approval_consume_failed');
       await persistExecutorDenialReceipt({
         receiptId: `EXEC-DENY-${crypto.randomUUID()}`,
         sessionId, actorId, toolName, args,
@@ -1351,6 +1464,7 @@ async function executeGovernedToolStructuredInternal(
         verification,
       };
     }
+    currentGateTrace()?.record('approval', 'pass', approvalRequestId ? 'approval_request' : 'approval_token', 'approval_consumed', approvalRequestId ?? consumedApprovalTokenId ?? null);
     if (approvalRequestId) {
       consumedApprovalRequestId = approvalRequestId;
       if (actionCRSRequiresHuman) actionRatificationId = approvalRequestId;
@@ -1434,6 +1548,7 @@ async function executeGovernedToolStructuredInternal(
       executionIdentity: { principalId: actorId, ownerId, tenantId: tenantId ?? '', sessionId },
     });
     if (humanApprovalEvaluation.disposition !== 'ALLOW') {
+      currentGateTrace()?.record('mandate', 'fail', 'human_approval', 'mandate_unsatisfied_after_approval');
       const reason = 'The consumed human approval did not satisfy the exact mandate and constitutional gates: '
         + humanApprovalEvaluation.reasons.join(' ');
       const released = await releaseConsumedApproval();
@@ -1562,6 +1677,7 @@ async function executeGovernedToolStructuredInternal(
         : canonicalExecutionAllowed(dispatchState, capability.bootstrapAllowed === true)
       : { allowed: false, reason: bandBreach };
     if (!dispatchGate.allowed || bandBreach) {
+      currentGateTrace()?.record('canonical', 'fail', 'dispatch_recheck', 'dispatch_canonical_denied');
       let breachRecorded = false;
       if (dispatchState && bandBreach) {
         breachRecorded = await recordRecoveryBandBreach(dispatchState, sessionId, actorId, toolName, args, bandBreach);
@@ -1645,6 +1761,7 @@ async function executeGovernedToolStructuredInternal(
       || finalMandateEvaluation.mandateId !== executionMandateEvaluation.mandateId
       || finalMandateEvaluation.mandateSource !== executionMandateEvaluation.mandateSource
       || !permitMandate) {
+      currentGateTrace()?.record('mandate', 'fail', 'dispatch_revalidation', 'mandate_dispatch_revalidation_failed');
       const reason = 'The exact mandate expired, was revoked, or no longer authorizes this effect at dispatch time.';
       const released = await releaseConsumedApproval();
       await persistExecutorDenialReceipt({
@@ -1668,6 +1785,8 @@ async function executeGovernedToolStructuredInternal(
   }
 
   if (principalMandateRequired && !executionPermitContext) {
+    currentGateTrace()?.record('permit', 'fail', 'execution_permit', 'permit_missing');
+    currentGateTrace()?.record('mandate', 'fail', 'execution_permit', 'permit_missing');
     const reason = 'No cryptographically bound execution permit could be established; handler dispatch is blocked.';
     const released = await releaseConsumedApproval();
     await persistExecutorDenialReceipt({
@@ -1692,6 +1811,7 @@ async function executeGovernedToolStructuredInternal(
   // denial earlier in this function left tool_sessions untouched.
   const committedDecision = await commitDeferredInterceptorDecision(decision);
   if (!committedDecision.approved) {
+    currentGateTrace()?.record('policy', 'fail', 'interceptor_commit', 'interceptor_commit_denied');
     const released = await releaseConsumedApproval();
     const commitReceiptWarning = await persistExecutorDenialReceipt({
       receiptId: `EXEC-DENY-${crypto.randomUUID()}`,
@@ -1721,6 +1841,12 @@ async function executeGovernedToolStructuredInternal(
       policy,
       verification: verifyToolResult(toolName, undefined, policy.risk),
     };
+  }
+
+  if (!policy.requiresApproval && !currentGateTrace()?.hasGate('approval')) {
+    currentGateTrace()?.record('approval', 'not_required', 'tool_policy', 'approval_not_required');
+  } else if (policy.requiresApproval && (consumedApprovalRequestId || consumedApprovalTokenId || planAuthorizationValid || hasScopedGrantMatch || mandateEvaluation.disposition === 'ALLOW')) {
+    currentGateTrace()?.record('approval', 'pass', planAuthorizationValid ? 'plan_step' : hasScopedGrantMatch ? 'scoped_grant' : mandateEvaluation.disposition === 'ALLOW' ? 'mandate' : 'approval', 'approval_satisfied');
   }
 
   if (actionRatificationId) {
@@ -1765,7 +1891,42 @@ async function executeGovernedToolStructuredInternal(
   let executionPermitFailure: string | null = null;
   let handlerInvoked = false;
   let actionReceiptStarted = false;
-  const planBinding = await resolveGovernedPlanBinding({
+  const batchBinding = currentInternalBatchBinding();
+  if (batchBinding?.conflict && !isReadOnlyTool(toolName)) {
+    return {
+      result: 'DENIED_MANIFEST_CONFLICT',
+      approved: false,
+      decision: 'DENIED_MANIFEST_CONFLICT',
+      denial_reason: 'manifest_conflict',
+      receiptId: null,
+      risk: capability.capability,
+    };
+  }
+  if (batchBinding?.coverageUnavailable && !isReadOnlyTool(toolName)) {
+    const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+    await recordCoverageUnavailableEvidence({
+      ownerId, tenantId: tenantId ?? '', sessionId,
+    });
+    const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+    await persistExecutorDenialReceipt({
+      receiptId, sessionId, actorId, toolName, args,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      crs: decision.crs,
+      sigmaViol: canonicalRead.state.sigmaViol,
+      reason: 'coverage_persistence_failed',
+    });
+    return {
+      result: 'DENIED_COVERAGE_UNAVAILABLE',
+      approved: false,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      denial_reason: 'coverage_persistence_failed',
+      receiptId,
+      risk: capability.capability,
+    };
+  }
+  let coverageStatus: 'bound' | 'unbound' | 'coverage_unavailable' | null =
+    batchBinding?.coverageUnavailable ? 'coverage_unavailable' : null;
+  let planBinding = await resolveGovernedPlanBinding({
     ownerId,
     tenantId: tenantId ?? '',
     sessionId,
@@ -1782,13 +1943,34 @@ async function executeGovernedToolStructuredInternal(
       claimed: claimedActionFromArgs(toolName, args, planBinding.argsHash),
     });
     if (!bindingCheck.valid) {
-      return {
-        result: 'DENIED_PLAN_MANIFEST_BINDING',
-        approved: false,
-        decision: 'DENIED_LOCKED',
-        receiptId: null,
-        risk: capability.capability,
-      };
+      // Binding checks must not change read outcomes. Reads stay on the
+      // pre-manifest path; writes fail closed.
+      if (isReadOnlyTool(toolName)) {
+        const { recordManifestCoverageLossBestEffort } = await import('./action_plan_manifest_producer');
+        const recorded = await recordManifestCoverageLossBestEffort({
+          ownerId, tenantId: tenantId ?? '', sessionId,
+        }, 'read_binding_bypassed');
+        // Reads still complete. If coverage could not be persisted, keep the
+        // failed binding and stamp the receipt so measurement stays invalid
+        // after DB recovery.
+        if (recorded) {
+          planBinding = null;
+          coverageStatus = 'unbound';
+        } else {
+          coverageStatus = 'coverage_unavailable';
+        }
+      } else {
+        currentGateTrace()?.record('plan_binding', 'fail', 'crs_manifest', bindingCheck.reason);
+        const conflict = bindingCheck.reason === 'manifest_conflict' || bindingCheck.reason === 'action_plan_manifest_conflict';
+        return {
+          result: conflict ? 'DENIED_MANIFEST_CONFLICT' : 'DENIED_PLAN_MANIFEST_BINDING',
+          approved: false,
+          decision: conflict ? 'DENIED_MANIFEST_CONFLICT' : 'DENIED_LOCKED',
+          ...(conflict ? { denial_reason: 'manifest_conflict' } : {}),
+          receiptId: null,
+          risk: capability.capability,
+        };
+      }
     }
   }
   const appendLifecycleReceipt = async (eventType: 'admitted' | 'started' | 'completed' | 'failed' | 'unverified'): Promise<boolean> => {
@@ -1807,6 +1989,7 @@ async function executeGovernedToolStructuredInternal(
         provenanceGraphHash,
         decisionReceiptId: decision.receipt_id ?? null,
         planBinding,
+        coverageStatus: coverageStatus ?? (planBinding ? 'bound' : 'unbound'),
       });
       return true;
     } catch {
@@ -1866,6 +2049,9 @@ async function executeGovernedToolStructuredInternal(
       }
     }
     const admitted = await appendLifecycleReceipt('admitted');
+    if (coverageStatus === 'coverage_unavailable' && !admitted) {
+      throw new Error('coverage_persistence_failed');
+    }
     if (admitted) actionReceiptStarted = await appendLifecycleReceipt('started');
     handlerInvoked = true;
     if (actionReceiptStarted) {
@@ -1902,11 +2088,38 @@ async function executeGovernedToolStructuredInternal(
     }, invoke);
   };
 
+  if (coverageStatus === 'coverage_unavailable' || batchBinding?.coverageUnavailable) {
+    const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+    const recorded = await recordCoverageUnavailableEvidence({
+      ownerId, tenantId: tenantId ?? '', sessionId,
+    });
+    if (!recorded) {
+      const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+      await persistExecutorDenialReceipt({
+        receiptId, sessionId, actorId, toolName, args,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        crs: decision.crs,
+        sigmaViol: canonicalRead.state.sigmaViol,
+        reason: 'coverage_persistence_failed',
+      });
+      return {
+        result: 'DENIED_COVERAGE_UNAVAILABLE',
+        approved: false,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        denial_reason: 'coverage_persistence_failed',
+        receiptId,
+        risk: capability.capability,
+      };
+    }
+    coverageStatus = 'coverage_unavailable';
+  }
   let cached: { value: unknown; cacheHit: boolean; decision: ToolCallDecision };
   try {
     // Consequential execution bypasses the result cache: the one-time permit
     // must be consumed on the same path that invokes the handler.
-    cached = executionPermitContext
+    // A coverage-unavailable read also bypasses the cache so the receipt and
+    // coverage stamp are written on this invocation.
+    cached = executionPermitContext || coverageStatus === 'coverage_unavailable'
       ? { value: await invokeWithApproval(), cacheHit: false, decision }
       : await cache.getOrExecuteAuthorized({
         key: keyFor(sessionId, toolName, args),
@@ -1915,7 +2128,30 @@ async function executeGovernedToolStructuredInternal(
         execute: invokeWithApproval,
       });
   } catch (error) {
+    if (error instanceof Error && error.message === 'coverage_persistence_failed') {
+      const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+      await recordCoverageUnavailableEvidence({
+        ownerId, tenantId: tenantId ?? '', sessionId,
+      });
+      const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+      await persistExecutorDenialReceipt({
+        receiptId, sessionId, actorId, toolName, args,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        crs: decision.crs,
+        sigmaViol: canonicalRead.state.sigmaViol,
+        reason: 'coverage_persistence_failed',
+      });
+      return {
+        result: 'DENIED_COVERAGE_UNAVAILABLE',
+        approved: false,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        denial_reason: 'coverage_persistence_failed',
+        receiptId,
+        risk: capability.capability,
+      };
+    }
     if (!executionPermitFailure) throw error;
+    currentGateTrace()?.record('permit', 'fail', 'execution_permit', 'permit_consume_failed');
     const reason = `Execution permit failed before handler dispatch: ${executionPermitFailure}`;
     const released = await releaseConsumedApproval();
     const receiptId = `EXEC-DENY-${crypto.randomUUID()}`;
@@ -2000,17 +2236,33 @@ async function executeGovernedToolStructuredInternal(
         };
       }
     }
+    let terminalEvent: 'completed' | 'failed' | 'unverified' = 'unverified';
     if (verification.status === 'verified') {
       const completedReceiptPersisted = await appendLifecycleReceipt('completed');
       actionRoot.receiptStatus = completedReceiptPersisted ? 'completed' : 'incomplete';
+      terminalEvent = 'completed';
     } else if (verification.status === 'failed') {
       await appendLifecycleReceipt('failed');
       actionRoot.receiptStatus = 'incomplete';
+      terminalEvent = 'failed';
     } else {
       // A returned handler is not proof of an external/resource effect.
       await appendLifecycleReceipt('unverified');
       actionRoot.receiptStatus = 'incomplete';
+      terminalEvent = 'unverified';
     }
+    currentGateTrace()?.record('receipt', 'pass', 'lifecycle_receipt', 'terminal_receipt_persisted');
+    await persistEffectEvidenceBestEffort({
+      ownerId,
+      tenantId: tenantId ?? '',
+      sessionId,
+      actionId: durableActionId,
+      toolName,
+      planBinding,
+      dispatchedArgsHash: planBinding?.argsHash ?? null,
+      verification,
+      terminalEvent,
+    });
   }
   // A plan-bound write is not a stability observation until its live resource postcondition is verified.
   const resourceEffectVerified = !postActionVerifier || verification.status === 'verified';
@@ -2091,40 +2343,6 @@ async function executeGovernedToolStructuredInternal(
   const reportedValue = postActionWarning
     ? `${cachedResultText ?? ''}\\n\\nPOST_ACTION_GOVERNANCE: ${postActionWarning.trim()}`
     : cachedResultText;
-  // Measurement is a read-only sidecar over the durable receipt stream. It is
-  // intentionally non-authoritative: failures cannot change the action result,
-  // recovery decision, approval state, or canonical CRS state.
-  let actionMeasurement: ActionRuntimeMeasurementResult | undefined;
-  if (isActionMeasurementShadowEnabled() && handlerInvoked && actionReceiptStarted && tenantId) {
-    let measurementTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      actionMeasurement = await Promise.race([
-        measureActionSession(
-          { ownerId, tenantId, sessionId },
-          {
-            callCrs: {
-              C: cached.decision.crs.C,
-              R: cached.decision.crs.R,
-              S: cached.decision.crs.S,
-              M: cached.decision.crs.M,
-              health_band: displayHealthBand(cached.decision),
-              diagnostic_only: true,
-              gates_execution: false,
-            },
-            canonical: snapshotCanonicalCrs(canonicalRead.state),
-            ...(postActionState ? { postActionCanonical: snapshotCanonicalCrs(postActionState) } : {}),
-          },
-        ),
-        new Promise<undefined>(resolve => {
-          measurementTimer = setTimeout(() => resolve(undefined), 750);
-        }),
-      ]);
-    } catch {
-      actionMeasurement = undefined;
-    } finally {
-      if (measurementTimer) clearTimeout(measurementTimer);
-    }
-  }
   return {
     result: report(toolName, cached.decision, reportedValue, cached.cacheHit, policy, verification, canonicalRead.state, postActionState),
     approved: cached.decision.approved,
@@ -2133,7 +2351,21 @@ async function executeGovernedToolStructuredInternal(
     risk: policy.risk,
     policy,
     verification,
-    ...(actionMeasurement ? { actionMeasurement } : {}),
+    ...(currentGateTrace() ? {
+      shadowSnapshots: {
+        callCrs: {
+          C: cached.decision.crs.C,
+          R: cached.decision.crs.R,
+          S: cached.decision.crs.S,
+          M: cached.decision.crs.M,
+          health_band: displayHealthBand(cached.decision),
+          diagnostic_only: true as const,
+          gates_execution: false as const,
+        },
+        canonical: snapshotCanonicalCrs(canonicalRead.state),
+        ...(postActionState ? { postActionCanonical: snapshotCanonicalCrs(postActionState) } : {}),
+      },
+    } : {}),
   };
 }
 
@@ -2145,43 +2377,62 @@ async function resolveGovernedPlanBinding(input: {
   args: Record<string, unknown>;
   planAuthorization?: PlanExecutionContext | PlanActivationContext;
 }): Promise<ActionReceiptPlanBinding | null> {
-  if (input.planAuthorization?.kind !== 'plan_step') return null;
-  const plan = input.planAuthorization;
-  const tenantId = input.tenantId || plan.tenantId;
-  const claimedTarget = claimedActionFromArgs(input.toolName, input.args, plan.argsHash).target;
-  try {
-    const stored = tenantId
-      ? await readActionPlanManifest({
-        ownerId: input.ownerId,
-        tenantId,
-        sessionId: input.sessionId,
-        planId: plan.planId,
-      })
-      : null;
-    if (stored) {
-      const step = stored.manifest.actions.find(action => action.actionId === durablePlanStepActionId(plan.stepIndex))
-        ?? stored.manifest.actions[plan.stepIndex]
-        ?? stored.manifest.actions.find(action =>
-          action.toolName === input.toolName && (action.target ?? null) === claimedTarget);
-      return {
-        planId: stored.manifest.planId,
-        manifestHash: stored.manifestHash,
-        planActionId: step?.actionId ?? durablePlanStepActionId(plan.stepIndex),
-        toolName: input.toolName,
-        target: claimedTarget,
-        argsHash: hashActionPlanArguments(input.args),
-      };
+  const tenantId = input.tenantId || input.planAuthorization?.tenantId || '';
+  if (input.planAuthorization?.kind === 'plan_step') {
+    const plan = input.planAuthorization;
+    const claimedTarget = claimedActionFromArgs(input.toolName, input.args, plan.argsHash).target;
+    try {
+      const stored = tenantId
+        ? await readActionPlanManifest({
+          ownerId: input.ownerId,
+          tenantId,
+          sessionId: input.sessionId,
+          planId: plan.planId,
+        })
+        : null;
+      if (stored) {
+        const step = stored.manifest.actions.find(action => action.actionId === durablePlanStepActionId(plan.stepIndex))
+          ?? stored.manifest.actions[plan.stepIndex]
+          ?? stored.manifest.actions.find(action =>
+            action.toolName === input.toolName && (action.target ?? null) === claimedTarget);
+        let argsHash = hashActionPlanArguments(input.args);
+        if (stored.manifest.source === 'approved_durable_plan') {
+          const durable = await getPlan(plan.planId, input.ownerId, tenantId, input.sessionId);
+          const plannedHash = durable ? approvedPlanStepArgsHash(durable.manifest, plan.stepIndex) : null;
+          if (plannedHash) argsHash = plannedHash;
+        }
+        return {
+          planId: stored.manifest.planId,
+          manifestHash: stored.manifestHash,
+          planActionId: step?.actionId ?? durablePlanStepActionId(plan.stepIndex),
+          toolName: input.toolName,
+          target: claimedTarget,
+          argsHash,
+        };
+      }
+    } catch {
+      // Fall through to the approved durable-plan binding. Verification fails closed later.
     }
-  } catch {
-    // Fall through to the approved durable-plan binding. Verification fails closed later.
+    return {
+      planId: plan.planId,
+      manifestHash: plan.manifestHash,
+      planActionId: durablePlanStepActionId(plan.stepIndex),
+      toolName: plan.toolName,
+      target: claimedTarget,
+      argsHash: plan.argsHash,
+    };
   }
+
+  const batch = currentInternalBatchBinding();
+  if (!batch || batch.conflict || batch.coverageUnavailable || !tenantId) return null;
+  const argsHash = hashInternalBatchArguments(input.args);
   return {
-    planId: plan.planId,
-    manifestHash: plan.manifestHash,
-    planActionId: durablePlanStepActionId(plan.stepIndex),
-    toolName: plan.toolName,
-    target: claimedTarget,
-    argsHash: plan.argsHash,
+    planId: batch.planId,
+    manifestHash: batch.manifestHash,
+    planActionId: batch.planActionId,
+    toolName: input.toolName,
+    target: claimedActionFromArgs(input.toolName, input.args, argsHash).target,
+    argsHash,
   };
 }
 
@@ -2211,6 +2462,7 @@ function normalizedGovernanceDisposition(result: GovernedToolExecutionInternal):
   if (result.decision === 'DENIED_LOCKED'
     || result.decision === 'EXECUTION_CANCELLED_BEFORE_START'
     || result.policy?.disposition === 'DEFER') return 'DEFER';
+  if (result.decision === 'DENIED_MANIFEST_CONFLICT' || result.decision === 'DENIED_COVERAGE_UNAVAILABLE') return 'DENY';
   return 'DENY';
 }
 
@@ -2230,11 +2482,114 @@ export async function executeGovernedToolStructured(
   provenanceRequired = false,
   postActionVerifier?: (result: string) => Promise<PostActionVerification> | PostActionVerification,
 ): Promise<GovernedToolExecution> {
-  const result = await executeGovernedToolStructuredInternal(
+  const run = async () => executeGovernedToolStructuredInternal(
     toolName, args, toolFn, sessionId, taskContext, actorId, signal,
     environmentId, ownerId, tenantId, planAuthorization, provenanceRequired, postActionVerifier,
   );
-  return { ...result, disposition: normalizedGovernanceDisposition(result) };
+  if (!isActionMeasurementShadowEnabled() || !tenantId) {
+    const result = await run();
+    const { shadowSnapshots: _shadowSnapshots, ...publicResult } = result;
+    return { ...publicResult, disposition: normalizedGovernanceDisposition(result) };
+  }
+  const collector = new GateTraceCollector({
+    actionId: crypto.randomUUID(),
+    ownerId,
+    tenantId,
+    sessionId,
+    actorId,
+  });
+  return withGateTrace(collector, async () => {
+    let result: GovernedToolExecutionInternal;
+    try {
+      result = await run();
+    } catch (error) {
+      await persistAuthorizationTraceBestEffort(collector, 'EXECUTION_ERROR', false);
+      throw error;
+    }
+    if (!result.approved) {
+      // Denied/deferred decisions do not enter the dispatched lifecycle in the
+      // executor. Persist a separate terminal decision receipt so S's expected
+      // population includes them even when no handler was invoked.
+      const actionHash = hashGovernedAction(toolName, args);
+      const lineage = currentActionProvenance();
+      const planParent = lineage?.currentPlanId ?? lineage?.taskRootId;
+      const parentLineage = deriveParentActionReceiptIds(lineage, planParent);
+      const actionRoot: ActionProvenanceNode = {
+        sourceId: `executor-root:${planParent ?? 'direct-request'}:${lineage?.graph.length ?? 0}:${actionHash}`,
+        origin: 'user_channel',
+        trust: 'user_channel',
+        parents: planParent ? [planParent] : [],
+        hasToolTaint: false,
+        actionHash,
+        receiptStatus: 'not_dispatched',
+      };
+      const actionProvenance = lineage ? [...lineage.graph] : [];
+      const currentAction = lineage?.graph.find(node => node.sourceId === lineage.currentActionId);
+      if (!currentAction || currentAction.actionHash !== actionHash || currentAction.origin !== 'user_channel') {
+        actionProvenance.push(actionRoot);
+      }
+      const provenance = propagateActionTaint(actionProvenance.length ? actionProvenance : [actionRoot]);
+      const graphIndex = new Map(provenance.map((node, index) => [node.sourceId, index]));
+      const provenanceGraphHash = crypto.createHash('sha256')
+        .update(JSON.stringify(provenance.map(node => ({
+          index: graphIndex.get(node.sourceId),
+          origin: node.origin,
+          trust: node.trust,
+          parents: node.parents.map(parent => graphIndex.get(parent) ?? 'missing')
+            .sort((a, b) => String(a).localeCompare(String(b))),
+          hasToolTaint: node.hasToolTaint,
+          hasUntrustedData: node.hasUntrustedData === true,
+          ratifiedBy: node.ratifiedBy ?? null,
+          actionHash: node.actionHash ?? null,
+        }))))
+        .digest('hex');
+      if (parentLineage.complete) {
+        try {
+          const disposition = normalizedGovernanceDisposition(result);
+          await appendActionReceiptEvent({
+            eventId: crypto.randomUUID(),
+            ownerId,
+            tenantId,
+            actorId,
+            sessionId,
+            actionId: collector.actionId,
+            eventType: disposition === 'DEFER' || disposition === 'NEEDS_HUMAN' ? 'deferred' : 'denied',
+            actionHash,
+            parentActionIds: parentLineage.actionIds,
+            provenanceGraphHash,
+            decisionReceiptId: result.receiptId,
+          });
+        } catch {
+          // The independently persisted authorization trace will become an
+          // orphan and invalidate S rather than silently disappearing.
+        }
+      }
+    }
+    await persistAuthorizationTraceBestEffort(collector, result.decision, result.approved);
+    let actionMeasurement: ActionRuntimeMeasurementResult | undefined;
+    let measurementTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      actionMeasurement = await Promise.race([
+        measureActionSession(
+          { ownerId, tenantId, sessionId },
+          result.shadowSnapshots,
+        ),
+        new Promise<undefined>(resolve => {
+          measurementTimer = setTimeout(() => resolve(undefined), 750);
+        }),
+      ]);
+    } catch {
+      actionMeasurement = undefined;
+    } finally {
+      if (measurementTimer) clearTimeout(measurementTimer);
+    }
+    const { shadowSnapshots: _shadowSnapshots, ...publicResult } = result;
+    return {
+      ...publicResult,
+      disposition: normalizedGovernanceDisposition(result),
+      ...(actionMeasurement ? { actionMeasurement } : {}),
+    };
+  });
 }
 
 /** Backward-compatible string API for existing callers. */

@@ -37,7 +37,7 @@ import { resolveAccessToken } from '@/lib/mcp_oauth';
 import { toolAnnotations } from '@/lib/mcp_tool_annotations';
 import { createApprovalRequest, consumeApprovalRequest, getApprovalRequestStatus, listPendingApprovalRequestsForSession } from '@/lib/approval_requests';
 import { activateApprovalEnvelope, requestApprovalEnvelope } from '@/lib/approval_envelopes';
-import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostcondition, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
+import { createPlanDraft, verifyGitHubPlanPreconditions, getPlan, markPlanAwaitingApproval, beginPlanActivation, createPlanActivationContext, activatePlan, getPlanStatus, getPlanForSession, reservePlanStep, finalizePlanStep, suspendPlan, suspendPlanForManifestMismatch, expirePlanActivation, verifyPlanPostconditionWithObservation, type PlanExecutionContext, type PlanActivationContext, reconcilePlan } from '@/lib/agents/plan_approval';
 import { findMatchingScopedGrant } from '@/lib/scoped_grants';
 import { findMatchingApprovalEnvelope } from '@/lib/approval_envelopes';
 import { classifyReversibility } from '@/lib/reversibility';
@@ -1627,6 +1627,46 @@ async function handlePost(req: Request, requestStartedAt: number) {
           if (activationPlan.status === 'ACTIVE'
             && activationPlan.activationRequestId === activationRequestId) {
             const existingTrajectory = await getTrajectoryState(sessionId);
+            try {
+              const { ensureApprovedDurablePlanManifest, planStepManifestFailureReason, logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+              const verified = await ensureApprovedDurablePlanManifest(activationPlan);
+              if (!verified) {
+                return mcpToolResult(id, {
+                  status: 'denied',
+                  decision: 'DENIED_MANIFEST_STORE',
+                  reason: 'manifest_missing',
+                  execution_granted: false,
+                });
+              }
+            } catch (error) {
+              const { planStepManifestFailureReason, logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+              const reason = planStepManifestFailureReason(error);
+              logManifestProducerFailure({
+                ownerId, tenantId: tenantId ?? '', sessionId, planId,
+              }, reason ?? 'manifest_store_unavailable', error);
+              if (reason === 'manifest_conflict') {
+                return mcpToolResult(id, {
+                  status: 'denied',
+                  decision: 'DENIED_MANIFEST_CONFLICT',
+                  reason: 'manifest_conflict',
+                  execution_granted: false,
+                });
+              }
+              if (error instanceof Error && error.message === 'action_plan_manifest_plan_not_approved') {
+                return mcpToolResult(id, {
+                  status: 'denied',
+                  decision: 'DENIED_MANIFEST_STORE',
+                  reason: 'manifest_missing',
+                  execution_granted: false,
+                });
+              }
+              return mcpToolResult(id, {
+                status: 'denied',
+                decision: 'DENIED_MANIFEST_STORE',
+                reason: reason === 'manifest_store_unavailable' || !reason ? 'manifest_store_unavailable' : reason,
+                execution_granted: false,
+              });
+            }
             return mcpToolResult(id, {
               status: 'active', plan_id: planId, manifest_hash: manifestHash,
               trajectory_plan_id: existingTrajectory?.plan.planId ?? activationPlan.trajectoryPlanId,
@@ -1658,15 +1698,59 @@ async function handlePost(req: Request, requestStartedAt: number) {
           planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
         });
         toolFn = async () => {
-          const activated = await activatePlan({
-            planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
-          });
-          return JSON.stringify({
-            status: 'active', plan_id: planId, manifest_hash: manifestHash,
-            trajectory_plan_id: activated.trajectoryState.plan.planId,
-            expires_at: new Date(activated.trajectoryState.expiresAt ?? Date.now()).toISOString(),
-            next_step: 'Submit the exact next write_file action from the approved manifest. Each step is checked against the manifest and live GitHub state.',
-          });
+          try {
+            const activated = await activatePlan({
+              planId, ownerId, tenantId: tenantId ?? '', sessionId, manifestHash, activationRequestId,
+            });
+            return JSON.stringify({
+              status: 'active', plan_id: planId, manifest_hash: manifestHash,
+              trajectory_plan_id: activated.trajectoryState.plan.planId,
+              expires_at: new Date(activated.trajectoryState.expiresAt ?? Date.now()).toISOString(),
+              next_step: 'Submit the exact next write_file action from the approved manifest. Each step is checked against the manifest and live GitHub state.',
+            });
+          } catch (error) {
+            if (error instanceof Error && error.message === 'manifest_conflict') {
+              return JSON.stringify({
+                status: 'denied',
+                decision: 'DENIED_MANIFEST_CONFLICT',
+                reason: 'manifest_conflict',
+                execution_granted: false,
+              });
+            }
+            const { planStepManifestFailureReason, logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+            const storeReason = planStepManifestFailureReason(error);
+            const message = error instanceof Error ? error.message : '';
+            const activationReason = message === 'Plan is not at the exact approved activation checkpoint.'
+              ? 'plan_activation_checkpoint_mismatch'
+              : message === 'Plan activation state changed before trajectory creation.'
+                ? 'plan_activation_state_changed'
+                : message === 'An existing trajectory is active, locked, or in flight; resolve it before activating a plan.'
+                  ? 'trajectory_busy'
+                  : message === 'Plan could not be activated atomically with its trajectory.'
+                    ? 'plan_activation_not_atomic'
+                    : message === 'Plan activation committed but status verification failed.'
+                      ? 'plan_activation_unverified'
+                      : null;
+            const storeFailure = storeReason === 'manifest_conflict'
+              || (storeReason === 'manifest_store_unavailable'
+                && /SQLITE_|database is locked|SQLITE_LOCKED|manifest_store|manifest_busy|manifest_producer|action_plan_manifest_/i.test(message));
+            const reason = activationReason
+              ?? (storeFailure ? storeReason : null)
+              ?? (/SQLITE_|database is locked|constraint/i.test(message) ? 'manifest_store_unavailable' : 'plan_activation_failed');
+            logManifestProducerFailure({
+              ownerId, tenantId: tenantId ?? '', sessionId, planId,
+            }, reason, error);
+            return JSON.stringify({
+              status: 'denied',
+              decision: reason === 'manifest_conflict'
+                ? 'DENIED_MANIFEST_CONFLICT'
+              : reason === 'manifest_store_unavailable'
+                ? 'DENIED_MANIFEST_STORE'
+                : 'DENIED_BLOCKED',
+              reason,
+              execution_granted: false,
+            });
+          }
         };
       }
 
@@ -2072,14 +2156,64 @@ async function handlePost(req: Request, requestStartedAt: number) {
               return displayText;
             };
           } catch (error) {
+            if (error instanceof Error && error.message === 'coverage_persistence_failed') {
+              await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
+              return mcpToolResult(id, {
+                status: 'denied',
+                decision: 'DENIED_COVERAGE_UNAVAILABLE',
+                reason: 'coverage_persistence_failed',
+                execution_granted: false,
+              });
+            }
+            if (error instanceof Error && error.message === 'manifest_conflict') {
+              await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
+              return mcpToolResult(id, {
+                status: 'denied',
+                decision: 'DENIED_MANIFEST_CONFLICT',
+                reason: 'manifest_conflict',
+                execution_granted: false,
+              });
+            }
+            let reservationCheckFailed = false;
             const planStatus = await getPlanStatus({
               planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
-            }).catch(() => undefined);
-            const hasStaleReservation = isRecord(planStatus)
+            }).catch(() => {
+              reservationCheckFailed = true;
+              return undefined;
+            });
+            const hasStaleReservation = reservationCheckFailed
+              || (isRecord(planStatus)
               && Array.isArray(planStatus.steps)
               && planStatus.steps.some(step => isRecord(step)
                 && step.index === claimedState.currentStep
-                && (step.status === 'reserved' || step.status === 'unknown'));
+                && (step.status === 'reserved' || step.status === 'unknown')));
+            if (error instanceof Error && (
+              error.message === 'manifest_store_unavailable'
+              || /SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(error.message)
+            )) {
+              const { logManifestProducerFailure, recordCoverageUnavailableEvidence } = await import('@/lib/agents/action_plan_manifest_producer');
+              logManifestProducerFailure({
+                ownerId, tenantId: tenantId ?? '', sessionId, planId: sessionPlan.planId,
+              }, 'manifest_store_unavailable', error);
+              await recordCoverageUnavailableEvidence({
+                ownerId, tenantId: tenantId ?? '', sessionId,
+              }, 'manifest_store_unavailable');
+              if (planAuthorization?.kind === 'plan_step' || hasStaleReservation) {
+                await suspendPlan({
+                  planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
+                  reason: 'plan_step_reservation_or_preflight_interrupted',
+                });
+                await lockTrajectoryState(sessionId, 'external_side_effect_outcome_unknown');
+              } else {
+                await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
+              }
+              return mcpToolResult(id, {
+                status: 'denied',
+                decision: 'DENIED_MANIFEST_STORE',
+                reason: 'manifest_store_unavailable',
+                execution_granted: false,
+              });
+            }
             if (planAuthorization?.kind === 'plan_step' || hasStaleReservation) {
               await suspendPlan({
                 planId: sessionPlan.planId, ownerId, tenantId: tenantId ?? '', sessionId,
@@ -2099,9 +2233,19 @@ async function handlePost(req: Request, requestStartedAt: number) {
             } else {
               await compareAndSetTrajectoryState(sessionId, { ...claimedState, inFlight: false }, claimedVersion);
             }
+            const rawReason = error instanceof Error ? error.message : 'Plan step did not match its approved manifest.';
+            const structuredReason = /SQLITE_|database is locked|constraint/i.test(rawReason)
+              ? 'manifest_store_unavailable'
+              : rawReason;
+            if (structuredReason === 'manifest_store_unavailable') {
+              const { logManifestProducerFailure } = await import('@/lib/agents/action_plan_manifest_producer');
+              logManifestProducerFailure({
+                ownerId, tenantId: tenantId ?? '', sessionId, planId: sessionPlan.planId,
+              }, 'manifest_store_unavailable', error);
+            }
             return mcpToolResult(id, {
               status: 'denied', decision: 'PLAN_STEP_MISMATCH',
-              reason: error instanceof Error ? error.message : 'Plan step did not match its approved manifest.',
+              reason: structuredReason,
               execution_granted: false,
             });
           }
@@ -2129,7 +2273,7 @@ async function handlePost(req: Request, requestStartedAt: number) {
             } | undefined;
             if (rawEvidence?.status === 'rejected') {
               planPostconditionVerified = false;
-              return { status: 'failed' as const, summary: 'The GitHub adapter rejected the action before committing the requested resource change.' };
+              return { status: 'failed' as const, rejected: true, observation: null, summary: 'The GitHub adapter rejected the action before committing the requested resource change.' };
             }
             const evidenceConfirmed = planStepContext.toolName === 'write_file'
               ? rawEvidence?.status === 'committed'
@@ -2155,7 +2299,9 @@ async function handlePost(req: Request, requestStartedAt: number) {
                 pr_head_sha: rawEvidence?.headSha,
                 pr_draft: rawEvidence?.draft,
               };
-            const verified = await verifyPlanPostcondition(planStepContext, postconditionEvidence).catch(() => false);
+            const observed = await verifyPlanPostconditionWithObservation(planStepContext, postconditionEvidence)
+              .catch(() => ({ verified: false, observation: null }));
+            const verified = observed.verified;
             let bindingVerified = verified;
             if (verified) {
               const { readActionPlanManifest } = await import('@/lib/agents/action_plan_manifest_store');
@@ -2192,8 +2338,8 @@ async function handlePost(req: Request, requestStartedAt: number) {
             }
             planPostconditionVerified = verified && bindingVerified;
             return planPostconditionVerified
-              ? { status: 'verified' as const, summary: 'Live GitHub resource state matches the exact approved plan postcondition.' }
-              : { status: 'unknown' as const, summary: verified
+              ? { status: 'verified' as const, observation: observed.observation, summary: 'Live GitHub resource state matches the exact approved plan postcondition.' }
+              : { status: 'unknown' as const, observation: observed.observation, summary: verified
                 ? 'GitHub write evidence was returned, but the plan-bound receipt did not match the immutable manifest.'
                 : 'GitHub write evidence was returned, but the live resource postcondition could not be independently verified.' };
           }
