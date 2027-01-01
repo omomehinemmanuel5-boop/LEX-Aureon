@@ -85,9 +85,29 @@ import {
   verifyPlanPostconditionWithObservation,
   type PlanWrite,
 } from '../lib/agents/plan_approval';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { appendActionReceiptEvent } from '../lib/agents/action_receipt_store';
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+
+async function seedDispatchedReceipt(scope: { ownerId: string; tenantId: string; sessionId: string }, actionId: string) {
+  const actionHash = sha256(actionId);
+  const provenanceGraphHash = sha256(`graph:${actionId}`);
+  for (const eventType of ['admitted', 'started', 'completed'] as const) {
+    await appendActionReceiptEvent({
+      eventId: randomUUID(),
+      ownerId: scope.ownerId,
+      tenantId: scope.tenantId,
+      actorId: 'internal-agent',
+      sessionId: scope.sessionId,
+      actionId,
+      eventType,
+      actionHash,
+      parentActionIds: [],
+      provenanceGraphHash,
+    });
+  }
+}
 
 async function seedSession(sessionId: string) {
   await clients.current.execute({
@@ -208,6 +228,7 @@ describe('action R/S shadow evidence — real libSQL', () => {
       base: 'main', base_head_sha: 'b'.repeat(40), created_at: 1, execution_ttl_ms: 1, max_writes: 20, max_files: 10,
       writes: [{ index: 0, path: 'docs/a.md', op: 'create', expected_before_sha: null, result_sha256: 'c'.repeat(64), message_sha256: 'd'.repeat(64) }],
     }, 0)!);
+    await seedDispatchedReceipt(scope, 'matched');
     await appendActionEffectEvidence({
       ...scope, actionId: 'matched', plannedSource: 'approved_durable_plan',
       plannedEffectHash: planned, executedEffectHash: planned,
@@ -221,6 +242,7 @@ describe('action R/S shadow evidence — real libSQL', () => {
     });
 
     const mismatchScope = { ownerId: 'owner-r2', tenantId: 'tenant-r2', sessionId: 'session-r2' };
+    await seedDispatchedReceipt(mismatchScope, 'mismatched');
     await appendActionEffectEvidence({
       ...mismatchScope, actionId: 'mismatched', plannedSource: 'approved_durable_plan',
       plannedEffectHash: planned, executedEffectHash: 'e'.repeat(64),
@@ -236,6 +258,7 @@ describe('action R/S shadow evidence — real libSQL', () => {
 
   it('treats unverifiable effects as unknown and reports R coverage', async () => {
     const scope = { ownerId: 'owner-ru', tenantId: 'tenant-ru', sessionId: 'session-ru' };
+    await seedDispatchedReceipt(scope, 'read-1');
     await appendActionEffectEvidence({
       ...scope, actionId: 'read-1', plannedSource: 'none',
       plannedEffectHash: null, executedEffectHash: null,
