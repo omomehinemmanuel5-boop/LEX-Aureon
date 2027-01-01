@@ -86,7 +86,7 @@ import {
   type PlanWrite,
 } from '../lib/agents/plan_approval';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendActionReceiptEvent } from '../lib/agents/action_receipt_store';
+import { appendActionReceiptEvent, readActionReceiptEvidence } from '../lib/agents/action_receipt_store';
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 
@@ -304,6 +304,12 @@ describe('action R/S shadow evidence — real libSQL', () => {
     expect(missingApproval.decision).toMatch(/DENIED/);
 
     const traces = await listAuthorizationTraces({ ownerId, tenantId, sessionId });
+    const receipts = await readActionReceiptEvidence({ ownerId, tenantId, sessionId });
+    expect(receipts.validation.valid).toBe(true);
+    const decisionActionIds = [...new Set(receipts.events
+      .filter(event => event.eventType === 'admitted' || event.eventType === 'denied' || event.eventType === 'deferred')
+      .map(event => event.actionId))].sort();
+    expect(traces.map(trace => trace.actionId).sort()).toEqual(decisionActionIds);
     expect(traces.length).toBeGreaterThanOrEqual(4);
     expect(traces.some(trace => trace.dispatched && gate([trace], trace.actionId, 'capability')?.outcome === 'pass')).toBe(true);
     expect(traces.some(trace => gate([trace], trace.actionId, 'capability')?.outcome === 'fail'
