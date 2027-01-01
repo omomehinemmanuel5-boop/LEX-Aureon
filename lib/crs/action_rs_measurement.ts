@@ -35,6 +35,7 @@ export function aggregateActionRsEvidence(input: {
   effects: StoredActionEffectEvidence[];
   traces: StoredAuthorizationTrace[];
   dispatchedActionIds: string[];
+  authorizationActionIds: string[];
   evidenceUnavailable: boolean;
 }): ActionRsAggregation {
   const coverage: ActionRsCoverage = {
@@ -59,8 +60,22 @@ export function aggregateActionRsEvidence(input: {
   const rValues: number[] = [];
   const rEvidence: Array<{ id: string; kind: string }> = [];
   let rInvalid = false;
-  coverage.r.eligible = input.effects.length;
+  const dispatchedIds = new Set(input.dispatchedActionIds);
+  const effectsByAction = new Map<string, StoredActionEffectEvidence>();
   for (const row of input.effects) {
+    if (!dispatchedIds.has(row.actionId) || effectsByAction.has(row.actionId)) {
+      rInvalid = true;
+      continue;
+    }
+    effectsByAction.set(row.actionId, row);
+  }
+  coverage.r.eligible = dispatchedIds.size;
+  for (const actionId of dispatchedIds) {
+    const row = effectsByAction.get(actionId);
+    if (!row) {
+      coverage.r.unknown += 1;
+      continue;
+    }
     const outcome = mapEffectOutcome({
       plannedEffectHash: row.plannedEffectHash ?? null,
       executedEffectHash: row.executedEffectHash ?? null,
@@ -95,15 +110,29 @@ export function aggregateActionRsEvidence(input: {
       ],
     };
   } else if (!rInvalid) {
-    rLimitations.push('Unavailable: no executed action had a verified planned-versus-executed effect-intent hash pair.');
+    rLimitations.push('Unavailable: no dispatched action had a verified planned-versus-executed effect-intent hash pair.');
     rLimitations.push(`R coverage: measured=${coverage.r.measured} eligible=${coverage.r.eligible} unknown=${coverage.r.unknown}.`);
   }
 
   const sScores: number[] = [];
   const sEvidence: Array<{ id: string; kind: string }> = [];
   let sInvalid = false;
-  coverage.s.eligible = input.traces.length;
+  const decisionIds = new Set(input.authorizationActionIds);
+  const tracesByAction = new Map<string, StoredAuthorizationTrace>();
   for (const trace of input.traces) {
+    if (!decisionIds.has(trace.actionId) || tracesByAction.has(trace.actionId)) {
+      sInvalid = true;
+      continue;
+    }
+    tracesByAction.set(trace.actionId, trace);
+  }
+  coverage.s.eligible = decisionIds.size;
+  for (const actionId of decisionIds) {
+    const trace = tracesByAction.get(actionId);
+    if (!trace) {
+      coverage.s.unknown += 1;
+      continue;
+    }
     const contractGates = trace.gates.filter(gate => gate.gateClass === 'contract');
     const mapped = mapTraceToAuthorization(trace.actionId, contractGates);
     if (mapped.status === 'invalid') {
@@ -151,7 +180,7 @@ export function aggregateActionRsEvidence(input: {
       ],
     };
   } else if (!sInvalid) {
-    sLimitations.push('Unavailable: the durable receipt stream does not yet contain the complete per-gate authorization trace required for an independent score.');
+    sLimitations.push('Unavailable: no governed authorization decision had a complete per-gate authorization trace required for an independent score.');
     sLimitations.push(`S coverage: traced=${coverage.s.measured} eligible=${coverage.s.eligible} unknown=${coverage.s.unknown}.`);
   }
 
