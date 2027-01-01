@@ -23,7 +23,7 @@ Outcome mapping:
 - verified mismatch, adapter rejection, or definitive postcondition failure → R = 0
 - unknown, timeout, missing planned effect, `patch_file`, `create_branch`, reads, and other tools without a resource verifier → unknown, excluded from the score, reported as coverage
 
-Session R is the fraction of measured actions whose hashes match. Partial coverage is reported beside the score.
+R's eligible population is derived from receipt actions with a durable `started` event (including their terminal lifecycle events), not from the effect table itself. Every dispatched action therefore remains in the denominator even if its effect row is missing. Missing rows and unverifiable rows count as unknown coverage; an effect row with no matching dispatched receipt, or duplicate rows for one action, invalidates R. Session R is the fraction of measured actions whose hashes match. Partial coverage is reported beside the score.
 
 ## S — eight-gate authorization trace
 
@@ -33,11 +33,11 @@ principal, owner, tenant, session, capability, policy, mandate, approval
 
 plus unscored supplementary gates: provenance, canonical, action_crs, plan_binding, permit, receipt.
 
-Outcomes are recorded from the executor decision path. They are not re-derived after the fact and are not client-asserted. Denials are traced so S is not inflated by missing lifecycle receipts. Scoring uses the #343 eight-gate contract: approval passes when it was not required or was satisfied. `not_reached` after a denial counts as not passed. Session S is passed gates over `8 ×` complete traces.
+Outcomes are recorded from the executor decision path. They are not re-derived after the fact and are not client-asserted. Denials are traced so S is not inflated by missing lifecycle receipts. Scoring uses the #343 eight-gate contract: approval passes when it was not required or was satisfied. `not_reached` after a denial counts as not passed. S's eligible population is derived from every receipt-backed governed decision: `admitted`, `denied`, and `deferred`. A missing trace remains unknown in the denominator, so denied decisions cannot disappear from S coverage. Orphan or duplicate traces invalidate S. Session S is passed gates over `8 ×` complete traces.
 
 ## Failure and isolation
 
-Evidence write failures never change authorization. A failed write records `action_rs_evidence_unavailable` for that owner/tenant/session. Measurement then reports R and S unavailable rather than a healthy-looking number. Tables are scoped, digest-checked, and blocked from UPDATE/DELETE by triggers. Evidence is never read by authorization code.
+Evidence write failures never change authorization. A failed write records `action_rs_evidence_unavailable` for that owner/tenant/session. Measurement then reports R and S unavailable rather than a healthy-looking number. Tables are scoped, digest-checked, and blocked from UPDATE/DELETE by triggers. A complete per-action gate trace is inserted in one database write transaction; a failure rolls back the entire trace. Reads reject unsupported gate-set versions, unknown gate names/outcomes, incorrect gate classes, duplicate gate names/sequences, and conflicting action metadata. The authorization collector's action ID is also the executor's durable action ID via server-owned async context, so receipt, effect, and gate evidence join on one identity. Evidence is never read by authorization code.
 
 ## Adaptations from the 2026-12-30 design note
 
