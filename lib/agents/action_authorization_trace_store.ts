@@ -101,14 +101,16 @@ export async function appendAuthorizationTrace(snapshot: GateTraceSnapshot): Pro
     throw new Error('action_authorization_trace_input_invalid');
   }
   const seen = new Set<string>();
+  const seenSequences = new Set<number>();
   for (const gate of snapshot.gates) {
     if (!GATE_NAMES.has(gate.gateName) || !GATE_OUTCOMES.has(gate.outcome)
       || gate.gateClass !== (CONTRACT_GATES.includes(gate.gateName as typeof CONTRACT_GATES[number]) ? 'contract' : 'supplementary')
-      || !Number.isSafeInteger(gate.seq) || gate.seq < 1
+      || !Number.isSafeInteger(gate.seq) || gate.seq < 1 || seenSequences.has(gate.seq)
       || seen.has(gate.gateName) || !nonEmpty(gate.source, 128) || !nonEmpty(gate.reasonCode, 128)) {
       throw new Error('action_authorization_trace_gate_invalid');
     }
     seen.add(gate.gateName);
+    seenSequences.add(gate.seq);
   }
   if (CONTRACT_GATES.some(name => !seen.has(name))) {
     throw new Error('action_authorization_trace_contract_gates_incomplete');
@@ -225,6 +227,9 @@ export async function listAuthorizationTraces(scope: ActionTraceScope): Promise<
       dispatched: gate.dispatched,
       gates: [],
     };
+    if (existing.decision !== gate.decision || existing.dispatched !== gate.dispatched) {
+      throw new Error('action_authorization_trace_action_metadata_conflict');
+    }
     existing.gates.push(gate);
     byAction.set(gate.actionId, existing);
   }
