@@ -483,8 +483,7 @@ export async function measureActionSession(
       effects,
       traces,
       dispatchedActionIds: [...new Set(receiptRead.events
-        .filter(event => event.eventType === 'started' || event.eventType === 'completed'
-          || event.eventType === 'failed' || event.eventType === 'unverified')
+        .filter(event => event.eventType === 'started')
         .map(event => event.actionId))],
       authorizationActionIds: [...new Set(receiptRead.events
         .filter(event => event.eventType === 'admitted' || event.eventType === 'denied'
