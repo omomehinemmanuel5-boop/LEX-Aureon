@@ -1350,6 +1350,79 @@ describe('automatic action-plan manifest production', () => {
     expect(measurement.measurement?.pillars.find(pillar => pillar.pillar === 'C')?.status).not.toBe('measured');
   });
 
+  it('fails closed when coverage and lifecycle receipt writes fail, including after a fresh instance starts', async () => {
+    vi.stubEnv('LEX_ACTION_MEASUREMENT_SHADOW', '1');
+    const ownerId = 'owner-cold-start-outage';
+    const tenantId = ownerId;
+    const sessionId = 'cold-start-outage-session';
+    const stored = await ensureInternalBatchManifest({
+      ownerId, tenantId, sessionId,
+      planId: 'batch:cold-start-outage:1',
+      createdAt: '2027-01-01T00:00:00.000Z',
+      calls: [{ toolName: 'read_file', args: { path: 'README.md' } }],
+    });
+    const original = clients.current;
+    const handler = vi.fn(async () => 'must not execute');
+    clients.current = {
+      execute: async (statement: { sql: string; args?: unknown[] } | string) => {
+        const sql = typeof statement === 'string' ? statement : statement.sql;
+        if (sql.includes('INSERT INTO action_plan_manifest_coverage_loss')
+          || sql.includes('INSERT INTO action_plan_manifest_coverage_incomplete')
+          || sql.includes('INSERT INTO action_coverage_unavailable_evidence')) {
+          throw new Error('simulated durable evidence write outage');
+        }
+        return original.execute(statement as never);
+      },
+      transaction: async (mode?: 'read' | 'write') => {
+        const tx = await original.transaction(mode);
+        return {
+          execute: async (statement: { sql: string; args?: unknown[] }) => {
+            if (statement.sql.includes('INSERT INTO action_receipt_events')) {
+              throw new Error('simulated lifecycle receipt write outage');
+            }
+            return tx.execute(statement as never);
+          },
+          commit: () => tx.commit(),
+          rollback: () => tx.rollback(),
+        };
+      },
+      batch: original.batch.bind(original),
+      close: original.close.bind(original),
+    } as unknown as Client;
+    try {
+      await withInternalBatchBinding({
+        planId: stored.manifest.planId,
+        manifestHash: stored.manifestHash,
+        planActionId: 'batch:0',
+      }, () => executeGovernedToolStructured(
+        'read_file', { path: 'docs/not-in-manifest.md' }, handler,
+        sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+      ));
+    } catch {
+      // The executor may surface the failed evidence write as a thrown denial.
+    } finally {
+      clients.current = original;
+    }
+
+    expect(handler).not.toHaveBeenCalled();
+
+    // Simulate a new serverless instance: use a new DB client and reload the
+    // producer/measurement modules so the old instance's in-memory queue is gone.
+    const freshClient = createClient({ url: `file:${join(directory, 'producer.db')}` });
+    try {
+      clients.current = freshClient;
+      await vi.resetModules();
+      const { measureActionSession: measureAfterRestart } = await import('../lib/crs/action_runtime_measurement');
+      const measurement = await measureAfterRestart({ ownerId, tenantId, sessionId });
+      expect(measurement.status).toBe('unavailable');
+      expect(measurement.measurement).toBeNull();
+      expect(measurement.sourceEventCount).toBe(0);
+    } finally {
+      clients.current = client;
+      await freshClient.close();
+    }
+  });
+
   it('suspends and locks when the unresolved-reservation check itself fails', async () => {
     await client.execute({
       sql: "UPDATE agent_plans SET status = 'COMPLETED' WHERE owner_id = 'operator' AND status IN ('ACTIVATING','ACTIVE','SUSPENDED')",
