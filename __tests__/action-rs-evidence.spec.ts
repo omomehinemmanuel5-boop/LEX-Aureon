@@ -108,9 +108,48 @@ describe('action R/S evidence mapping', () => {
       ],
       traces: [],
       dispatchedActionIds: ['a1', 'a2'],
+      authorizationActionIds: [],
       evidenceUnavailable: false,
     });
     expect(aggregated.effectIntentReciprocity?.value).toBe(1);
     expect(aggregated.coverage.r).toEqual({ measured: 1, eligible: 2, unknown: 1 });
+  });
+
+  it('counts a dispatched action with no effect row as unknown instead of dropping it', () => {
+    const aggregated = aggregateActionRsEvidence({
+      effects: [{
+        evidenceId: 'e1', ownerId: 'o', tenantId: 't', sessionId: 's', actionId: 'a1',
+        plannedSource: 'approved_durable_plan', plannedEffectHash: hashA, executedEffectHash: hashA,
+        verifierId: 'github-plan-postcondition', verifierVersion: 'v1', verificationStatus: 'verified',
+        terminalEvent: 'completed', descriptorVersion: 'lex-action-effect-intent-v1',
+        rowDigest: hashA, createdAt: '2026-12-31T00:00:00.000Z',
+      }],
+      traces: [],
+      dispatchedActionIds: ['a1', 'a2'],
+      authorizationActionIds: ['a1', 'a2', 'denied-a3'],
+      evidenceUnavailable: false,
+    });
+    expect(aggregated.coverage.r).toEqual({ measured: 1, eligible: 2, unknown: 1 });
+    expect(aggregated.coverage.s).toEqual({ measured: 0, eligible: 3, unknown: 3 });
+    expect(aggregated.effectIntentReciprocity?.value).toBe(1);
+    expect(aggregated.authorizationIntegrity).toBeNull();
+  });
+
+  it('invalidates evidence rows that are not in the receipt-derived population', () => {
+    const aggregated = aggregateActionRsEvidence({
+      effects: [{
+        evidenceId: 'e1', ownerId: 'o', tenantId: 't', sessionId: 's', actionId: 'orphan',
+        plannedSource: 'approved_durable_plan', plannedEffectHash: hashA, executedEffectHash: hashA,
+        verifierId: 'github-plan-postcondition', verifierVersion: 'v1', verificationStatus: 'verified',
+        terminalEvent: 'completed', descriptorVersion: 'lex-action-effect-intent-v1',
+        rowDigest: hashA, createdAt: '2026-12-31T00:00:00.000Z',
+      }],
+      traces: [],
+      dispatchedActionIds: ['expected'],
+      authorizationActionIds: [],
+      evidenceUnavailable: false,
+    });
+    expect(aggregated.rInvalid).toBe(true);
+    expect(aggregated.effectIntentReciprocity).toBeNull();
   });
 });
