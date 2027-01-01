@@ -1930,8 +1930,21 @@ describe('automatic action-plan manifest production', () => {
       ownerId, tenantId, sessionId,
       planId: 'batch:cold-start-outage:1',
       createdAt: '2027-01-01T00:00:00.000Z',
-      calls: [{ toolName: 'read_file', args: { path: 'README.md' } }],
+      calls: [
+        { toolName: 'read_file', args: { path: 'README.md' } },
+        { toolName: 'read_file', args: { path: 'docs/expected.md' } },
+      ],
     });
+    // Seed real durable history before the outage. The cold-start assertion
+    // must cover an existing session, not only an empty receipt stream.
+    await withInternalBatchBinding({
+      planId: stored.manifest.planId,
+      manifestHash: stored.manifestHash,
+      planActionId: 'batch:0',
+    }, () => executeGovernedToolStructured(
+      'read_file', { path: 'README.md' }, async () => 'prior durable read',
+      sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
+    ));
     const original = clients.current;
     const handler = vi.fn(async () => 'must not execute');
     clients.current = {
@@ -1964,7 +1977,7 @@ describe('automatic action-plan manifest production', () => {
       await withInternalBatchBinding({
         planId: stored.manifest.planId,
         manifestHash: stored.manifestHash,
-        planActionId: 'batch:0',
+        planActionId: 'batch:1',
       }, () => executeGovernedToolStructured(
         'read_file', { path: 'docs/not-in-manifest.md' }, handler,
         sessionId, undefined, 'internal-agent', undefined, 'internal', ownerId, tenantId,
@@ -1986,8 +1999,13 @@ describe('automatic action-plan manifest production', () => {
       const { measureActionSession: measureAfterRestart } = await import('../lib/crs/action_runtime_measurement');
       const measurement = await measureAfterRestart({ ownerId, tenantId, sessionId });
       expect(measurement.status).toBe('unavailable');
-      expect(measurement.measurement).toBeNull();
-      expect(measurement.sourceEventCount).toBe(0);
+      expect(measurement.sourceEventCount).toBeGreaterThan(0);
+      const continuity = measurement.measurement?.pillars.find(pillar => pillar.pillar === 'C');
+      expect(continuity?.status).toBe('measured');
+      // The durable manifest still records the second planned action as
+      // unexecuted; a cold start must not turn the surviving first receipt
+      // into a falsely complete trajectory.
+      expect(continuity?.value).toBeLessThan(1);
     } finally {
       clients.current = client;
       await freshClient.close();
