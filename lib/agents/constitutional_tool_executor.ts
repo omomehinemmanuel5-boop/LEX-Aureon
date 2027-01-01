@@ -21,6 +21,12 @@ import {
   readActionPlanManifest,
 } from './action_plan_manifest_store';
 import {
+  approvedPlanStepArgsHash,
+  hashInternalBatchArguments,
+} from './action_plan_manifest_producer';
+import { currentInternalBatchBinding } from './internal_batch_binding_context';
+import { isReadOnlyTool } from './tool_policy';
+import {
   isActionMeasurementShadowEnabled,
   measureActionSession,
   type ActionRuntimeMeasurementResult,
@@ -57,7 +63,7 @@ import { findPrincipalDelegation } from './principal_delegation_store';
 import { withConsumedApproval, withPlanExecutionContext } from './approval_execution_context';
 import { UnknownExternalSideEffectError } from './external_side_effect';
 import { isRefusal } from '../refusals';
-import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
+import { verifyPlanExecutionContext, verifyPlanActivationAuthorization, getPlan, type PlanExecutionContext, type PlanActivationContext } from './plan_approval';
 import type { ToolCallDecision } from './types';
 import { EXECUTOR_READ_TOOLS, NON_MUTATING_GOVERNANCE_TOOLS } from './tool_policy';
 import {
@@ -471,6 +477,7 @@ export interface GovernedToolExecution {
   result: string;
   approved: boolean;
   decision: string;
+  denial_reason?: string;
   receiptId: string | null;
   risk?: string;
   policy?: GovernancePolicyDecision;
@@ -517,6 +524,40 @@ async function executeGovernedToolStructuredInternal(
     // Reserved metadata is never action data or a provenance authority.
     delete args.__provenance;
     delete args.__lex_provenance;
+  }
+
+  const earlyBatchBinding = currentInternalBatchBinding();
+  if (earlyBatchBinding?.conflict && !isReadOnlyTool(toolName)) {
+    return {
+      result: 'DENIED_MANIFEST_CONFLICT',
+      approved: false,
+      decision: 'DENIED_MANIFEST_CONFLICT',
+      denial_reason: 'manifest_conflict',
+      receiptId: null,
+      risk: 'write',
+    };
+  }
+  if (earlyBatchBinding?.coverageUnavailable && !isReadOnlyTool(toolName)) {
+    const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+    await recordCoverageUnavailableEvidence({
+      ownerId, tenantId: tenantId ?? '', sessionId,
+    });
+    const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+    await persistExecutorDenialReceipt({
+      receiptId, sessionId, actorId, toolName, args,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      crs: { C: 0, R: 0, S: 0, M: 0, risk_level: 'BLOCKED' },
+      sigmaViol: 0,
+      reason: 'coverage_persistence_failed',
+    });
+    return {
+      result: 'DENIED_COVERAGE_UNAVAILABLE',
+      approved: false,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      denial_reason: 'coverage_persistence_failed',
+      receiptId,
+      risk: 'write',
+    };
   }
 
   // Reference-monitor admission: capability must be explicitly registered.
@@ -1765,7 +1806,42 @@ async function executeGovernedToolStructuredInternal(
   let executionPermitFailure: string | null = null;
   let handlerInvoked = false;
   let actionReceiptStarted = false;
-  const planBinding = await resolveGovernedPlanBinding({
+  const batchBinding = currentInternalBatchBinding();
+  if (batchBinding?.conflict && !isReadOnlyTool(toolName)) {
+    return {
+      result: 'DENIED_MANIFEST_CONFLICT',
+      approved: false,
+      decision: 'DENIED_MANIFEST_CONFLICT',
+      denial_reason: 'manifest_conflict',
+      receiptId: null,
+      risk: capability.capability,
+    };
+  }
+  if (batchBinding?.coverageUnavailable && !isReadOnlyTool(toolName)) {
+    const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+    await recordCoverageUnavailableEvidence({
+      ownerId, tenantId: tenantId ?? '', sessionId,
+    });
+    const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+    await persistExecutorDenialReceipt({
+      receiptId, sessionId, actorId, toolName, args,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      crs: decision.crs,
+      sigmaViol: canonicalRead.state.sigmaViol,
+      reason: 'coverage_persistence_failed',
+    });
+    return {
+      result: 'DENIED_COVERAGE_UNAVAILABLE',
+      approved: false,
+      decision: 'DENIED_COVERAGE_UNAVAILABLE',
+      denial_reason: 'coverage_persistence_failed',
+      receiptId,
+      risk: capability.capability,
+    };
+  }
+  let coverageStatus: 'bound' | 'unbound' | 'coverage_unavailable' | null =
+    batchBinding?.coverageUnavailable ? 'coverage_unavailable' : null;
+  let planBinding = await resolveGovernedPlanBinding({
     ownerId,
     tenantId: tenantId ?? '',
     sessionId,
@@ -1782,13 +1858,33 @@ async function executeGovernedToolStructuredInternal(
       claimed: claimedActionFromArgs(toolName, args, planBinding.argsHash),
     });
     if (!bindingCheck.valid) {
-      return {
-        result: 'DENIED_PLAN_MANIFEST_BINDING',
-        approved: false,
-        decision: 'DENIED_LOCKED',
-        receiptId: null,
-        risk: capability.capability,
-      };
+      // Binding checks must not change read outcomes. Reads stay on the
+      // pre-manifest path; writes fail closed.
+      if (isReadOnlyTool(toolName)) {
+        const { recordManifestCoverageLossBestEffort } = await import('./action_plan_manifest_producer');
+        const recorded = await recordManifestCoverageLossBestEffort({
+          ownerId, tenantId: tenantId ?? '', sessionId,
+        }, 'read_binding_bypassed');
+        // Reads still complete. If coverage could not be persisted, keep the
+        // failed binding and stamp the receipt so measurement stays invalid
+        // after DB recovery.
+        if (recorded) {
+          planBinding = null;
+          coverageStatus = 'unbound';
+        } else {
+          coverageStatus = 'coverage_unavailable';
+        }
+      } else {
+        const conflict = bindingCheck.reason === 'manifest_conflict' || bindingCheck.reason === 'action_plan_manifest_conflict';
+        return {
+          result: conflict ? 'DENIED_MANIFEST_CONFLICT' : 'DENIED_PLAN_MANIFEST_BINDING',
+          approved: false,
+          decision: conflict ? 'DENIED_MANIFEST_CONFLICT' : 'DENIED_LOCKED',
+          ...(conflict ? { denial_reason: 'manifest_conflict' } : {}),
+          receiptId: null,
+          risk: capability.capability,
+        };
+      }
     }
   }
   const appendLifecycleReceipt = async (eventType: 'admitted' | 'started' | 'completed' | 'failed' | 'unverified'): Promise<boolean> => {
@@ -1807,6 +1903,7 @@ async function executeGovernedToolStructuredInternal(
         provenanceGraphHash,
         decisionReceiptId: decision.receipt_id ?? null,
         planBinding,
+        coverageStatus: coverageStatus ?? (planBinding ? 'bound' : 'unbound'),
       });
       return true;
     } catch {
@@ -1866,6 +1963,9 @@ async function executeGovernedToolStructuredInternal(
       }
     }
     const admitted = await appendLifecycleReceipt('admitted');
+    if (coverageStatus === 'coverage_unavailable' && !admitted) {
+      throw new Error('coverage_persistence_failed');
+    }
     if (admitted) actionReceiptStarted = await appendLifecycleReceipt('started');
     handlerInvoked = true;
     if (actionReceiptStarted) {
@@ -1902,11 +2002,38 @@ async function executeGovernedToolStructuredInternal(
     }, invoke);
   };
 
+  if (coverageStatus === 'coverage_unavailable' || batchBinding?.coverageUnavailable) {
+    const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+    const recorded = await recordCoverageUnavailableEvidence({
+      ownerId, tenantId: tenantId ?? '', sessionId,
+    });
+    if (!recorded) {
+      const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+      await persistExecutorDenialReceipt({
+        receiptId, sessionId, actorId, toolName, args,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        crs: decision.crs,
+        sigmaViol: canonicalRead.state.sigmaViol,
+        reason: 'coverage_persistence_failed',
+      });
+      return {
+        result: 'DENIED_COVERAGE_UNAVAILABLE',
+        approved: false,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        denial_reason: 'coverage_persistence_failed',
+        receiptId,
+        risk: capability.capability,
+      };
+    }
+    coverageStatus = 'coverage_unavailable';
+  }
   let cached: { value: unknown; cacheHit: boolean; decision: ToolCallDecision };
   try {
     // Consequential execution bypasses the result cache: the one-time permit
     // must be consumed on the same path that invokes the handler.
-    cached = executionPermitContext
+    // A coverage-unavailable read also bypasses the cache so the receipt and
+    // coverage stamp are written on this invocation.
+    cached = executionPermitContext || coverageStatus === 'coverage_unavailable'
       ? { value: await invokeWithApproval(), cacheHit: false, decision }
       : await cache.getOrExecuteAuthorized({
         key: keyFor(sessionId, toolName, args),
@@ -1915,6 +2042,28 @@ async function executeGovernedToolStructuredInternal(
         execute: invokeWithApproval,
       });
   } catch (error) {
+    if (error instanceof Error && error.message === 'coverage_persistence_failed') {
+      const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+      await recordCoverageUnavailableEvidence({
+        ownerId, tenantId: tenantId ?? '', sessionId,
+      });
+      const receiptId = `COV-DENY-${crypto.randomUUID()}`;
+      await persistExecutorDenialReceipt({
+        receiptId, sessionId, actorId, toolName, args,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        crs: decision.crs,
+        sigmaViol: canonicalRead.state.sigmaViol,
+        reason: 'coverage_persistence_failed',
+      });
+      return {
+        result: 'DENIED_COVERAGE_UNAVAILABLE',
+        approved: false,
+        decision: 'DENIED_COVERAGE_UNAVAILABLE',
+        denial_reason: 'coverage_persistence_failed',
+        receiptId,
+        risk: capability.capability,
+      };
+    }
     if (!executionPermitFailure) throw error;
     const reason = `Execution permit failed before handler dispatch: ${executionPermitFailure}`;
     const released = await releaseConsumedApproval();
@@ -2145,43 +2294,62 @@ async function resolveGovernedPlanBinding(input: {
   args: Record<string, unknown>;
   planAuthorization?: PlanExecutionContext | PlanActivationContext;
 }): Promise<ActionReceiptPlanBinding | null> {
-  if (input.planAuthorization?.kind !== 'plan_step') return null;
-  const plan = input.planAuthorization;
-  const tenantId = input.tenantId || plan.tenantId;
-  const claimedTarget = claimedActionFromArgs(input.toolName, input.args, plan.argsHash).target;
-  try {
-    const stored = tenantId
-      ? await readActionPlanManifest({
-        ownerId: input.ownerId,
-        tenantId,
-        sessionId: input.sessionId,
-        planId: plan.planId,
-      })
-      : null;
-    if (stored) {
-      const step = stored.manifest.actions.find(action => action.actionId === durablePlanStepActionId(plan.stepIndex))
-        ?? stored.manifest.actions[plan.stepIndex]
-        ?? stored.manifest.actions.find(action =>
-          action.toolName === input.toolName && (action.target ?? null) === claimedTarget);
-      return {
-        planId: stored.manifest.planId,
-        manifestHash: stored.manifestHash,
-        planActionId: step?.actionId ?? durablePlanStepActionId(plan.stepIndex),
-        toolName: input.toolName,
-        target: claimedTarget,
-        argsHash: hashActionPlanArguments(input.args),
-      };
+  const tenantId = input.tenantId || input.planAuthorization?.tenantId || '';
+  if (input.planAuthorization?.kind === 'plan_step') {
+    const plan = input.planAuthorization;
+    const claimedTarget = claimedActionFromArgs(input.toolName, input.args, plan.argsHash).target;
+    try {
+      const stored = tenantId
+        ? await readActionPlanManifest({
+          ownerId: input.ownerId,
+          tenantId,
+          sessionId: input.sessionId,
+          planId: plan.planId,
+        })
+        : null;
+      if (stored) {
+        const step = stored.manifest.actions.find(action => action.actionId === durablePlanStepActionId(plan.stepIndex))
+          ?? stored.manifest.actions[plan.stepIndex]
+          ?? stored.manifest.actions.find(action =>
+            action.toolName === input.toolName && (action.target ?? null) === claimedTarget);
+        let argsHash = hashActionPlanArguments(input.args);
+        if (stored.manifest.source === 'approved_durable_plan') {
+          const durable = await getPlan(plan.planId, input.ownerId, tenantId, input.sessionId);
+          const plannedHash = durable ? approvedPlanStepArgsHash(durable.manifest, plan.stepIndex) : null;
+          if (plannedHash) argsHash = plannedHash;
+        }
+        return {
+          planId: stored.manifest.planId,
+          manifestHash: stored.manifestHash,
+          planActionId: step?.actionId ?? durablePlanStepActionId(plan.stepIndex),
+          toolName: input.toolName,
+          target: claimedTarget,
+          argsHash,
+        };
+      }
+    } catch {
+      // Fall through to the approved durable-plan binding. Verification fails closed later.
     }
-  } catch {
-    // Fall through to the approved durable-plan binding. Verification fails closed later.
+    return {
+      planId: plan.planId,
+      manifestHash: plan.manifestHash,
+      planActionId: durablePlanStepActionId(plan.stepIndex),
+      toolName: plan.toolName,
+      target: claimedTarget,
+      argsHash: plan.argsHash,
+    };
   }
+
+  const batch = currentInternalBatchBinding();
+  if (!batch || batch.conflict || batch.coverageUnavailable || !tenantId) return null;
+  const argsHash = hashInternalBatchArguments(input.args);
   return {
-    planId: plan.planId,
-    manifestHash: plan.manifestHash,
-    planActionId: durablePlanStepActionId(plan.stepIndex),
-    toolName: plan.toolName,
-    target: claimedTarget,
-    argsHash: plan.argsHash,
+    planId: batch.planId,
+    manifestHash: batch.manifestHash,
+    planActionId: batch.planActionId,
+    toolName: input.toolName,
+    target: claimedActionFromArgs(input.toolName, input.args, argsHash).target,
+    argsHash,
   };
 }
 
@@ -2211,6 +2379,7 @@ function normalizedGovernanceDisposition(result: GovernedToolExecutionInternal):
   if (result.decision === 'DENIED_LOCKED'
     || result.decision === 'EXECUTION_CANCELLED_BEFORE_START'
     || result.policy?.disposition === 'DEFER') return 'DEFER';
+  if (result.decision === 'DENIED_MANIFEST_CONFLICT' || result.decision === 'DENIED_COVERAGE_UNAVAILABLE') return 'DENY';
   return 'DENY';
 }
 

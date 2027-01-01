@@ -5,6 +5,7 @@ type StoredEvent = {
   session_id: string; action_id: string; event_sequence: number;
   event_type: string; action_hash: string; parent_action_ids: string;
   provenance_graph_hash: string; decision_receipt_id: string | null;
+  coverage_status?: unknown;
 };
 
 const mocks = vi.hoisted(() => ({ client: null as unknown }));
@@ -90,6 +91,7 @@ function makeClient() {
               action_hash: String(action_hash), parent_action_ids: String(parent_action_ids),
               provenance_graph_hash: String(provenance_graph_hash),
               decision_receipt_id: decision_receipt_id == null ? null : String(decision_receipt_id),
+              coverage_status: args[18] ?? null,
             });
             return { rowsAffected: 1, rows: [] };
           }

@@ -2,7 +2,7 @@
 
 ## Scope
 
-This store is the single immutable action-plan manifest primitive. It consolidates draft PR #347 with the later `fix/crs-action-manifest-integration` store: scoped SHA-256 commitments, sparse-array rejection, and the original tests/docs. Receipts produced under a plan now record the manifest hash and planned action/step id. The internal agent loop still does not create manifests from a pending tool-call batch.
+This store is the single immutable action-plan manifest primitive. It consolidates draft PR #347 with the later `fix/crs-action-manifest-integration` store: scoped SHA-256 commitments, sparse-array rejection, and the original tests/docs. Receipts produced under a plan now record the manifest hash and planned action/step id. Approved durable plans and the internal agent loop now create manifests automatically through `lib/agents/action_plan_manifest_producer.ts`.
 
 ## Stored evidence
 
@@ -35,6 +35,10 @@ Each governed action receipt produced under a plan records `plan_id`, `manifest_
 
 The opt-in sidecar (`LEX_ACTION_MEASUREMENT_SHADOW=1`) may score action C from a complete bound manifest under the #343 contract. R and S stay unavailable without effect-intent and eight-gate evidence. Numeric scores are never written into canonical CRS or `z_traj`.
 
+## Automatic producers
+
+Approved durable plans write and verify a CRS manifest before `activatePlan` marks the plan ACTIVE. The internal agent loop writes a batch manifest from the complete pending tool-call batch before the first sibling dispatch. Exact retries are idempotent. A conflicting existing manifest fails closed: the plan does not become ACTIVE, plan-step writes are denied with `manifest_conflict`, and batch writes are denied with `DENIED_MANIFEST_CONFLICT`. Conflict detection uses those structured codes, never tool-result text. Approved reads in a conflicted batch still complete. A busy manifest store denies the plan-step write with `manifest_store_unavailable`. Producer failures are logged. SQLITE_BUSY is retried and never treated as success. These writes happen even when `LEX_ACTION_MEASUREMENT_SHADOW` is off, because receipt binding is independent of shadow scoring. Manifest presence never grants write authority. Binding checks do not change read outcomes.
+
 ## Next implementation gate
 
-The internal agent loop must create the manifest from the complete server-observed pending tool-call batch **before the first sibling dispatch**. Until that producer exists, sessions without a stored manifest continue to leave action C unavailable.
+Action R and S still need independently verified effect-intent bindings and a named eight-gate authorization trace. Sessions without a stored manifest continue to leave action C unavailable.

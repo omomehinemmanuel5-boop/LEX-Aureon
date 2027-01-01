@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import crypto from 'crypto';
 import { getClient } from '../db';
 import { initializeActionPlanManifestSchema } from '../action_plan_manifest_schema';
@@ -51,6 +52,38 @@ interface SqlClient extends SqlExecutor {
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const schemaPromises = new WeakMap<object, Promise<void>>();
+const writeChains = new WeakMap<object, Promise<void>>();
+const writeLockHolders = new AsyncLocalStorage<object>();
+const MANIFEST_WRITE_LOCK_TIMEOUT_MS = 5_000;
+
+async function withClientWriteLock<T>(client: object, fn: () => Promise<T>): Promise<T> {
+  if (writeLockHolders.getStore() === client) {
+    throw new Error('manifest_store_unavailable');
+  }
+  const previous = writeChains.get(client) ?? Promise.resolve();
+  let release: () => void = () => undefined;
+  const current = new Promise<void>(resolve => { release = resolve; });
+  writeChains.set(client, previous.then(() => current, () => current));
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      previous.catch(() => undefined),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('manifest_store_unavailable')), MANIFEST_WRITE_LOCK_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (error) {
+    release();
+    throw error;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+  try {
+    return await writeLockHolders.run(client, fn);
+  } finally {
+    release();
+  }
+}
 
 function nonEmpty(value: unknown, max = 256): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= max;
@@ -233,8 +266,18 @@ export async function createActionPlanManifest(
   await ensureSchema(client);
   const json = canonicalActionPlanJson(input.manifest);
   const manifestHash = scopedManifestHash(input);
-  const tx = await client.transaction('write');
+  return withClientWriteLock(client, () => createActionPlanManifestLocked(client, input, json, manifestHash));
+}
+
+async function createActionPlanManifestLocked(
+  client: SqlClient,
+  input: CreateActionPlanManifestInput,
+  json: string,
+  manifestHash: string,
+): Promise<StoredActionPlanManifest> {
+  let tx: SqlTransaction | undefined;
   try {
+    tx = await client.transaction('write');
     await tx.execute({
       sql: `INSERT OR IGNORE INTO action_plan_manifests
         (owner_id, tenant_id, session_id, plan_id, source, manifest_hash, manifest_json, created_at)
@@ -261,7 +304,7 @@ export async function createActionPlanManifest(
     await tx.commit();
     return stored;
   } catch (error) {
-    await tx.rollback().catch(() => undefined);
+    await tx?.rollback().catch(() => undefined);
     throw error;
   }
 }

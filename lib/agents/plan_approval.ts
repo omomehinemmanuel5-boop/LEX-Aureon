@@ -576,6 +576,29 @@ export async function activatePlan(input: {
   trajectoryState.updatedAt = now;
   trajectoryState.expiresAt = now + EXECUTION_TTL_MS;
 
+  // Persist and verify the CRS manifest before the plan becomes ACTIVE.
+  // Manifest creation never grants write authority. A conflict fails closed.
+  try {
+    const { ensureApprovedDurablePlanManifest } = await import('./action_plan_manifest_producer');
+    await ensureApprovedDurablePlanManifest(plan);
+  } catch (error) {
+    const { logManifestProducerFailure, classifyManifestProducerReason } = await import('./action_plan_manifest_producer');
+    const reason = classifyManifestProducerReason(error);
+    logManifestProducerFailure({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.planId,
+    }, reason, error);
+    const { recordManifestCoverageLossBestEffort } = await import('./action_plan_manifest_producer');
+    await recordManifestCoverageLossBestEffort({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+    }, reason, error);
+    if (error instanceof Error && error.message === 'action_plan_manifest_conflict') {
+      throw new Error('manifest_conflict');
+    }
+    const { planStepManifestFailureReason } = await import('./action_plan_manifest_producer');
+    const failure = planStepManifestFailureReason(error);
+    throw new Error(failure ?? 'manifest_store_unavailable');
+  }
+
   const tx = await getClient().transaction('write');
   try {
     const currentPlan = await tx.execute({
@@ -812,6 +835,27 @@ export async function reservePlanStep(input: {
     || plan.sessionId !== input.sessionId || plan.trajectoryPlanId !== state.plan.planId
     || state.locked || !state.inFlight) throw new Error('Active plan identity or trajectory claim does not match.');
   if (plan.expiresAt === null || Date.now() >= plan.expiresAt) throw new Error('Plan has expired.');
+  try {
+    const { ensureApprovedDurablePlanManifest } = await import('./action_plan_manifest_producer');
+    await ensureApprovedDurablePlanManifest(plan);
+  } catch (error) {
+    const { planStepManifestFailureReason, logManifestProducerFailure } = await import('./action_plan_manifest_producer');
+    const reason = planStepManifestFailureReason(error);
+    if (reason) {
+      logManifestProducerFailure({
+        ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.planId,
+      }, reason, error);
+      if (reason !== 'manifest_conflict') {
+        const { recordCoverageUnavailableEvidence } = await import('./action_plan_manifest_producer');
+        const recorded = await recordCoverageUnavailableEvidence({
+          ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId,
+        }, reason);
+        if (!recorded) throw new Error('coverage_persistence_failed');
+      }
+      throw new Error(reason);
+    }
+    throw new Error('manifest_store_unavailable');
+  }
   const index = state.currentStep;
   await assertPlanBranchHead(plan, index);
   const stepTool = planStepToolAt(plan.manifest, index);

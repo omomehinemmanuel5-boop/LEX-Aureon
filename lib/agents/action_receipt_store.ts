@@ -28,6 +28,7 @@ export interface AppendActionReceiptEventInput {
   provenanceGraphHash: string;
   decisionReceiptId?: string | null;
   planBinding?: ActionReceiptPlanBinding | null;
+  coverageStatus?: 'bound' | 'unbound' | 'coverage_unavailable' | null;
 }
 
 interface ActionReceiptTransaction {
@@ -169,7 +170,7 @@ export async function appendActionReceiptEvent(
     const scopeArgs = [input.ownerId, input.tenantId, input.sessionId];
     const existing = await tx.execute({
       sql: `SELECT event_type, action_hash, parent_action_ids, provenance_graph_hash,
-          plan_id, manifest_hash, plan_action_id, tool_name, target, args_hash
+          plan_id, manifest_hash, plan_action_id, tool_name, target, args_hash, coverage_status
         FROM action_receipt_events
         WHERE owner_id = ? AND tenant_id = ? AND session_id = ? AND action_id = ?
         ORDER BY event_sequence ASC`,
@@ -186,6 +187,9 @@ export async function appendActionReceiptEvent(
         }
         if (!samePlanBinding(row, binding)) {
           throw new Error('action_receipt_plan_binding_changed');
+        }
+        if (optionalText(row.coverage_status) !== (input.coverageStatus ?? null)) {
+          throw new Error('action_receipt_coverage_status_changed');
         }
       }
       const lastType = rows[rows.length - 1].event_type;
@@ -240,14 +244,15 @@ export async function appendActionReceiptEvent(
       sql: `INSERT INTO action_receipt_events
         (event_id, owner_id, tenant_id, actor_id, session_id, action_id, event_sequence,
          event_type, action_hash, parent_action_ids, provenance_graph_hash, decision_receipt_id,
-         plan_id, manifest_hash, plan_action_id, tool_name, target, args_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         plan_id, manifest_hash, plan_action_id, tool_name, target, args_hash, coverage_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         input.eventId, input.ownerId, input.tenantId, input.actorId, input.sessionId,
         input.actionId, sequence, input.eventType, input.actionHash, parentJson,
         input.provenanceGraphHash, input.decisionReceiptId ?? null,
         binding?.planId ?? null, binding?.manifestHash ?? null, binding?.planActionId ?? null,
         binding?.toolName ?? null, binding?.target ?? null, binding?.argsHash ?? null,
+        input.coverageStatus ?? null,
       ],
     });
     await tx.commit();
@@ -303,7 +308,7 @@ export async function readActionReceiptEvidence(
   const result = await client.execute({
     sql: `SELECT event_id, owner_id, tenant_id, session_id, action_id, event_sequence,
       event_type, action_hash, parent_action_ids, provenance_graph_hash,
-      plan_id, manifest_hash, plan_action_id, tool_name, target, args_hash
+      plan_id, manifest_hash, plan_action_id, tool_name, target, args_hash, coverage_status
       FROM action_receipt_events
       WHERE owner_id = ? AND tenant_id = ? AND session_id = ?
       ORDER BY event_sequence ASC`,
@@ -335,6 +340,7 @@ export async function readActionReceiptEvidence(
       toolName: optionalText(row.tool_name),
       target: row.target == null || row.target === '' ? null : String(row.target),
       argsHash: optionalText(row.args_hash),
+      coverageStatus: optionalText(row.coverage_status),
     } as ActionReceiptLineageEvent;
   });
   return {

@@ -32,6 +32,8 @@ import {
   verifyActionReceiptPlanBinding,
 } from '../lib/agents/action_receipt_manifest_binding';
 import { hashTrajectoryArguments } from '../lib/agents/trajectory_governance';
+import { readActionPlanManifest } from '../lib/agents/action_plan_manifest_store';
+import { approvedPlanStepArgsHash } from '../lib/agents/action_plan_manifest_producer';
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 const branchHead = 'a'.repeat(40);
@@ -98,6 +100,94 @@ describe('durable plan receipt binding fallback', () => {
       result_sha256: sha256('hello'), message_sha256: sha256('[Lex CRS Agent] write'),
     };
     const writePlan = await activatePlanFor('durable-write-session', { writes: [write] });
+    const writeManifest = await readActionPlanManifest({
+      ownerId: writePlan.ownerId, tenantId: writePlan.tenantId, sessionId: writePlan.sessionId,
+      planId: writePlan.draft.planId,
+    });
+    expect(writeManifest?.manifest.source).toBe('approved_durable_plan');
+    const writeArgs = {
+      path: write.path, branch: 'fix/durable-binding', content: 'hello', message: 'write',
+      session_id: writePlan.sessionId,
+    };
+    const writeHash = approvedPlanStepArgsHash(writePlan.activated.plan.manifest, 0)!;
+    await expect(verifyActionReceiptPlanBinding({
+      ownerId: writePlan.ownerId, tenantId: writePlan.tenantId, sessionId: writePlan.sessionId,
+      binding: {
+        planId: writePlan.draft.planId,
+        manifestHash: writeManifest!.manifestHash,
+        planActionId: durablePlanStepActionId(0),
+        toolName: 'write_file',
+        target: write.path,
+        argsHash: writeHash,
+      },
+      claimed: claimedActionFromArgs('write_file', writeArgs, writeHash),
+    })).resolves.toMatchObject({ bound: true, valid: true, source: 'crs_manifest' });
+
+    const patch: PlanPatch = {
+      index: 0, path: 'docs/durable-binding.md', expected_before_sha: 'c'.repeat(40),
+      old_sha256: sha256('old'), new_sha256: sha256('new'), result_sha256: sha256('patched'),
+      message_sha256: sha256('[Lex CRS Agent] patch'),
+    };
+    const patchPlan = await activatePlanFor('durable-patch-session', { writes: [], patches: [patch] });
+    const patchManifest = await readActionPlanManifest({
+      ownerId: patchPlan.ownerId, tenantId: patchPlan.tenantId, sessionId: patchPlan.sessionId,
+      planId: patchPlan.draft.planId,
+    });
+    const patchArgs = {
+      path: patch.path, branch: 'fix/durable-binding', old_str: 'old', new_str: 'new', message: 'patch',
+      session_id: patchPlan.sessionId,
+    };
+    const patchHash = approvedPlanStepArgsHash(patchPlan.activated.plan.manifest, 0)!;
+    await expect(verifyActionReceiptPlanBinding({
+      ownerId: patchPlan.ownerId, tenantId: patchPlan.tenantId, sessionId: patchPlan.sessionId,
+      binding: {
+        planId: patchPlan.draft.planId,
+        manifestHash: patchManifest!.manifestHash,
+        planActionId: durablePlanStepActionId(0),
+        toolName: 'patch_file',
+        target: patch.path,
+        argsHash: patchHash,
+      },
+      claimed: claimedActionFromArgs('patch_file', patchArgs, patchHash),
+    })).resolves.toMatchObject({ bound: true, valid: true, source: 'crs_manifest' });
+
+    const branchPlan = await activatePlanFor('durable-branch-session', {
+      writes: [write],
+      create_branch: { from_branch: 'main', from_sha: baseHead },
+    });
+    const branchManifest = await readActionPlanManifest({
+      ownerId: branchPlan.ownerId, tenantId: branchPlan.tenantId, sessionId: branchPlan.sessionId,
+      planId: branchPlan.draft.planId,
+    });
+    const branchArgs = {
+      branch: 'fix/durable-binding', from_branch: 'main', session_id: branchPlan.sessionId,
+    };
+    const branchHash = approvedPlanStepArgsHash(branchPlan.activated.plan.manifest, 0)!;
+    await expect(verifyActionReceiptPlanBinding({
+      ownerId: branchPlan.ownerId, tenantId: branchPlan.tenantId, sessionId: branchPlan.sessionId,
+      binding: {
+        planId: branchPlan.draft.planId,
+        manifestHash: branchManifest!.manifestHash,
+        planActionId: durablePlanStepActionId(0),
+        toolName: 'create_branch',
+        target: 'fix/durable-binding',
+        argsHash: branchHash,
+      },
+      claimed: claimedActionFromArgs('create_branch', branchArgs, branchHash),
+    })).resolves.toMatchObject({ bound: true, valid: true, source: 'crs_manifest' });
+  });
+
+  it('keeps the approved-durable-plan fallback when no CRS manifest row exists', async () => {
+    const write: PlanWrite = {
+      index: 0, path: 'docs/durable-binding.md', op: 'create', expected_before_sha: null,
+      result_sha256: sha256('hello'), message_sha256: sha256('[Lex CRS Agent] write'),
+    };
+    const writePlan = await activatePlanFor('durable-fallback-session', { writes: [write] });
+    await client.execute('DROP TRIGGER action_plan_manifests_no_delete');
+    await client.execute({
+      sql: 'DELETE FROM action_plan_manifests WHERE plan_id = ?',
+      args: [writePlan.draft.planId],
+    });
     const writeArgs = {
       path: write.path, branch: 'fix/durable-binding', content: 'hello', message: 'write',
       session_id: writePlan.sessionId,
@@ -115,51 +205,6 @@ describe('durable plan receipt binding fallback', () => {
       },
       claimed: claimedActionFromArgs('write_file', writeArgs, writeHash),
     })).resolves.toMatchObject({ bound: true, valid: true, source: 'approved_durable_plan' });
-
-    const patch: PlanPatch = {
-      index: 0, path: 'docs/durable-binding.md', expected_before_sha: 'c'.repeat(40),
-      old_sha256: sha256('old'), new_sha256: sha256('new'), result_sha256: sha256('patched'),
-      message_sha256: sha256('[Lex CRS Agent] patch'),
-    };
-    const patchPlan = await activatePlanFor('durable-patch-session', { writes: [], patches: [patch] });
-    const patchArgs = {
-      path: patch.path, branch: 'fix/durable-binding', old_str: 'old', new_str: 'new', message: 'patch',
-      session_id: patchPlan.sessionId,
-    };
-    const patchHash = hashTrajectoryArguments(patchArgs);
-    await expect(verifyActionReceiptPlanBinding({
-      ownerId: patchPlan.ownerId, tenantId: patchPlan.tenantId, sessionId: patchPlan.sessionId,
-      binding: {
-        planId: patchPlan.draft.planId,
-        manifestHash: patchPlan.draft.manifestHash,
-        planActionId: durablePlanStepActionId(0),
-        toolName: 'patch_file',
-        target: patch.path,
-        argsHash: patchHash,
-      },
-      claimed: claimedActionFromArgs('patch_file', patchArgs, patchHash),
-    })).resolves.toMatchObject({ bound: true, valid: true, source: 'approved_durable_plan' });
-
-    const branchPlan = await activatePlanFor('durable-branch-session', {
-      writes: [write],
-      create_branch: { from_branch: 'main', from_sha: baseHead },
-    });
-    const branchArgs = {
-      branch: 'fix/durable-binding', from_branch: 'main', session_id: branchPlan.sessionId,
-    };
-    const branchHash = hashTrajectoryArguments(branchArgs);
-    await expect(verifyActionReceiptPlanBinding({
-      ownerId: branchPlan.ownerId, tenantId: branchPlan.tenantId, sessionId: branchPlan.sessionId,
-      binding: {
-        planId: branchPlan.draft.planId,
-        manifestHash: branchPlan.draft.manifestHash,
-        planActionId: durablePlanStepActionId(0),
-        toolName: 'create_branch',
-        target: 'fix/durable-binding',
-        argsHash: branchHash,
-      },
-      claimed: claimedActionFromArgs('create_branch', branchArgs, branchHash),
-    })).resolves.toMatchObject({ bound: true, valid: true, source: 'approved_durable_plan' });
   });
 
   it('fails closed when a durable-plan receipt claims the wrong tool, target, or step', async () => {
@@ -171,13 +216,16 @@ describe('durable plan receipt binding fallback', () => {
       writes: [write],
       create_branch: { from_branch: 'main', from_sha: baseHead },
     });
-    const argsHash = hashTrajectoryArguments({ path: write.path, branch: 'fix/durable-binding' });
+    const stored = await readActionPlanManifest({
+      ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId, planId: plan.draft.planId,
+    });
+    const argsHash = stored!.manifest.actions[0].argsHash;
     const scope = { ownerId: plan.ownerId, tenantId: plan.tenantId, sessionId: plan.sessionId };
 
     await expect(verifyActionReceiptPlanBinding({
       ...scope,
       binding: {
-        planId: plan.draft.planId, manifestHash: plan.draft.manifestHash,
+        planId: plan.draft.planId, manifestHash: stored!.manifestHash,
         planActionId: durablePlanStepActionId(0), toolName: 'write_file',
         target: write.path, argsHash,
       },
@@ -187,17 +235,17 @@ describe('durable plan receipt binding fallback', () => {
     await expect(verifyActionReceiptPlanBinding({
       ...scope,
       binding: {
-        planId: plan.draft.planId, manifestHash: plan.draft.manifestHash,
+        planId: plan.draft.planId, manifestHash: stored!.manifestHash,
         planActionId: durablePlanStepActionId(1), toolName: 'write_file',
-        target: 'docs/other.md', argsHash,
+        target: 'docs/other.md', argsHash: stored!.manifest.actions[1].argsHash,
       },
-      claimed: { toolName: 'write_file', target: 'docs/other.md', argsHash },
+      claimed: { toolName: 'write_file', target: 'docs/other.md', argsHash: stored!.manifest.actions[1].argsHash },
     })).resolves.toMatchObject({ bound: true, valid: false, reason: 'manifest_target_mismatch' });
 
     await expect(verifyActionReceiptPlanBinding({
       ...scope,
       binding: {
-        planId: plan.draft.planId, manifestHash: plan.draft.manifestHash,
+        planId: plan.draft.planId, manifestHash: stored!.manifestHash,
         planActionId: durablePlanStepActionId(9), toolName: 'write_file',
         target: write.path, argsHash,
       },

@@ -11,7 +11,9 @@ import {
   bindingFromEvent,
   receiptClaimsPlanBinding,
   verifyActionReceiptPlanBinding,
+  verifyDurablePlanReceiptBinding,
 } from '../agents/action_receipt_manifest_binding';
+import { hasCoverageUnavailableEvidence, readManifestCoverageLoss } from '../agents/action_plan_manifest_producer';
 import { evaluateActionEvidence, type ActionTrajectoryObservation } from './action_evaluator';
 import { buildActionCRSMeasurement } from './action_adapter';
 import {
@@ -69,6 +71,8 @@ export interface ActionRuntimeMeasurementResult {
   reason: string;
   sourceEventCount: number;
   completedActionCount: number;
+  legacy_receipt_count?: number;
+  coverage_loss?: Record<string, number>;
   call_crs?: CallCrsSnapshot;
   canonical?: CanonicalCrsSnapshot;
   post_action_canonical?: CanonicalCrsSnapshot;
@@ -79,6 +83,8 @@ export interface ActionMeasurementSummary {
   reason: string;
   source_event_count: number;
   completed_action_count: number;
+  legacy_receipt_count: number;
+  coverage_loss: Record<string, number> | null;
   call_crs: CallCrsSnapshot | null;
   canonical: CanonicalCrsSnapshot | null;
   post_action_canonical: CanonicalCrsSnapshot | null;
@@ -129,6 +135,8 @@ export function summarizeActionMeasurement(
     reason: result.reason,
     source_event_count: result.sourceEventCount,
     completed_action_count: result.completedActionCount,
+    legacy_receipt_count: result.legacy_receipt_count ?? 0,
+    coverage_loss: result.coverage_loss ?? null,
     call_crs: result.call_crs ?? null,
     canonical: result.canonical ?? null,
     post_action_canonical: result.post_action_canonical ?? null,
@@ -169,6 +177,7 @@ export function buildActionMeasurementFromEvents(
   measuredAt = new Date().toISOString(),
   snapshots?: ActionMeasurementSnapshots,
   manifests: StoredActionPlanManifest[] = [],
+  legacyActionIds: ReadonlySet<string> = new Set(),
 ): ActionRuntimeMeasurementResult {
   if (!Array.isArray(events) || events.length === 0) {
     return withSnapshots({
@@ -194,7 +203,7 @@ export function buildActionMeasurementFromEvents(
     }, snapshots);
   }
 
-  const trajectory = buildBoundTrajectory(events, manifests);
+  const trajectory = buildBoundTrajectory(events, manifests, legacyActionIds);
   const evaluated = evaluateActionEvidence({
     evaluatorId: 'lex-action-receipt-evaluator-v1',
     trajectory: trajectory.nodes,
@@ -249,69 +258,101 @@ export function buildActionMeasurementFromEvents(
       : 'Receipt lineage is structurally valid, but the repository does not yet persist the complete action-plan manifest, effect-intent binding, or per-gate authorization trace required to measure C/R/S independently.',
     sourceEventCount: events.length,
     completedActionCount: validation.completedActionIds.length,
+    legacy_receipt_count: legacyActionIds.size,
   }, snapshots);
+}
+
+function namespacedActionId(planId: string, actionId: string): string {
+  return `${planId}:${actionId}`;
 }
 
 function buildBoundTrajectory(
   events: ActionReceiptLineageEvent[],
   manifests: StoredActionPlanManifest[],
+  legacyActionIds: ReadonlySet<string> = new Set(),
 ): { nodes: ActionTrajectoryObservation[]; reason: string } {
   const unavailable = (reason: string) => ({ nodes: [] as ActionTrajectoryObservation[], reason });
   if (!manifests.length) {
     return unavailable('Unavailable: the durable receipt schema records admission, dispatch and terminal events, but not the complete expected action-plan manifest.');
   }
-  if (manifests.length !== 1) {
-    return unavailable('Unavailable: more than one plan manifest is present for this session, so continuity cannot treat any one plan as complete.');
-  }
-  const stored = manifests[0];
   const byAction = new Map<string, ActionReceiptLineageEvent[]>();
   for (const event of events) {
     const list = byAction.get(event.actionId) ?? [];
     list.push(event);
     byAction.set(event.actionId, list);
   }
-  const executed = [...byAction.entries()].map(([actionId, lifecycle]) => ({
-    actionId,
-    lifecycle: [...lifecycle].sort((a, b) => a.eventSequence - b.eventSequence),
-  }));
-  if (executed.some(item => !receiptClaimsPlanBinding(item.lifecycle[0]))) {
-    return unavailable('Unavailable: at least one executed action has no plan binding, so the manifest cannot be treated as complete.');
-  }
-  if (executed.some(item => item.lifecycle[0].planId !== stored.manifest.planId
-    || item.lifecycle[0].manifestHash !== stored.manifestHash)) {
-    return unavailable('Unavailable: a receipt plan binding does not match the stored manifest hash.');
-  }
-
-  const nodes: ActionTrajectoryObservation[] = stored.manifest.actions.map(action => {
-    const match = executed.find(item => item.lifecycle[0].planActionId === action.actionId);
-    const terminal = match?.lifecycle[match.lifecycle.length - 1];
-    const started = match?.lifecycle.find(event => event.eventType === 'started');
-    const isExecuted = Boolean(started);
-    return {
-      actionId: action.actionId,
-      parentActionIds: [...action.parentActionIds],
-      planned: true,
-      executed: isExecuted,
-      evidenceId: action.evidenceId,
-      ...(isExecuted ? { executionOrder: (started ?? terminal)!.eventSequence } : {}),
-    };
-  });
-  for (const item of executed) {
-    const planActionId = item.lifecycle[0].planActionId;
-    if (!planActionId || !stored.manifest.actions.some(action => action.actionId === planActionId)) {
-      nodes.push({
-        actionId: item.actionId,
-        parentActionIds: [...item.lifecycle[0].parentActionIds],
-        planned: false,
-        executed: item.lifecycle.some(event => event.eventType === 'started'),
-        evidenceId: `unplanned:${item.actionId}`,
-        ...(item.lifecycle.some(event => event.eventType === 'started')
-          ? { executionOrder: (item.lifecycle.find(event => event.eventType === 'started') ?? item.lifecycle[0]).eventSequence }
-          : {}),
-      });
+  const executed = [...byAction.entries()]
+    .filter(([actionId]) => !legacyActionIds.has(actionId))
+    .map(([actionId, lifecycle]) => ({
+      actionId,
+      lifecycle: [...lifecycle].sort((a, b) => a.eventSequence - b.eventSequence),
+    }));
+  const legacyPlanActions = new Set<string>();
+  for (const [actionId, lifecycle] of byAction.entries()) {
+    if (!legacyActionIds.has(actionId)) continue;
+    const claimed = [...lifecycle].sort((a, b) => a.eventSequence - b.eventSequence)[0];
+    if (claimed.planId && claimed.planActionId) {
+      legacyPlanActions.add(`${claimed.planId}:${claimed.planActionId}`);
     }
   }
-  return { nodes, reason: 'Bound manifest trajectory constructed from authenticated receipts.' };
+
+  const manifestsByPlan = new Map(manifests.map(stored => [stored.manifest.planId, stored]));
+  const nodes: ActionTrajectoryObservation[] = [];
+  for (const stored of manifests) {
+    const planExecuted = executed.filter(item =>
+      item.lifecycle[0].planId === stored.manifest.planId
+      && item.lifecycle[0].manifestHash === stored.manifestHash);
+    for (const action of stored.manifest.actions) {
+      if (legacyPlanActions.has(`${stored.manifest.planId}:${action.actionId}`)) continue;
+      const match = planExecuted.find(item => item.lifecycle[0].planActionId === action.actionId);
+      const started = match?.lifecycle.find(event => event.eventType === 'started');
+      const isExecuted = Boolean(started);
+      nodes.push({
+        actionId: namespacedActionId(stored.manifest.planId, action.actionId),
+        parentActionIds: action.parentActionIds.map(parent => namespacedActionId(stored.manifest.planId, parent)),
+        planned: true,
+        executed: isExecuted,
+        evidenceId: action.evidenceId,
+        ...(isExecuted ? { executionOrder: started!.eventSequence } : {}),
+      });
+    }
+    for (const item of planExecuted) {
+      const planActionId = item.lifecycle[0].planActionId;
+      if (!planActionId || !stored.manifest.actions.some(action => action.actionId === planActionId)) {
+        const started = item.lifecycle.find(event => event.eventType === 'started');
+        nodes.push({
+          actionId: item.actionId,
+          parentActionIds: [...item.lifecycle[0].parentActionIds],
+          planned: false,
+          executed: Boolean(started),
+          evidenceId: `unplanned:${item.actionId}`,
+          ...(started ? { executionOrder: started.eventSequence } : {}),
+        });
+      }
+    }
+  }
+  for (const item of executed) {
+    const claimed = item.lifecycle[0];
+    const stored = claimed.planId ? manifestsByPlan.get(claimed.planId) : undefined;
+    if (receiptClaimsPlanBinding(claimed) && stored && claimed.manifestHash === stored.manifestHash) {
+      continue;
+    }
+    const started = item.lifecycle.find(event => event.eventType === 'started');
+    nodes.push({
+      actionId: item.actionId,
+      parentActionIds: [...item.lifecycle[0].parentActionIds],
+      planned: false,
+      executed: Boolean(started),
+      evidenceId: `unplanned:${item.actionId}`,
+      ...(started ? { executionOrder: started.eventSequence } : {}),
+    });
+  }
+  return {
+    nodes,
+    reason: manifests.length === 1
+      ? 'Bound manifest trajectory constructed from authenticated receipts.'
+      : `Per-plan continuity aggregated across ${manifests.length} immutable manifests.`,
+  };
 }
 
 /**
@@ -343,6 +384,7 @@ export async function measureActionSession(
     }, snapshots);
   }
   let manifests: StoredActionPlanManifest[] = [];
+  const legacyActionIds = new Set<string>();
   if (receiptRead.events.some(event => receiptClaimsPlanBinding(event))) {
     try {
       manifests = await listActionPlanManifests(scope);
@@ -367,6 +409,16 @@ export async function measureActionSession(
           binding,
         });
         if (!check.valid) {
+          const legacy = await verifyDurablePlanReceiptBinding({
+            ownerId: scope.ownerId,
+            tenantId: scope.tenantId,
+            sessionId: scope.sessionId,
+            binding,
+          });
+          if (legacy.valid && legacy.source === 'approved_durable_plan') {
+            legacyActionIds.add(event.actionId);
+            continue;
+          }
           return withSnapshots({
             status: 'invalid',
             measurement: null,
@@ -386,5 +438,84 @@ export async function measureActionSession(
       }, snapshots);
     }
   }
-  return buildActionMeasurementFromEvents(receiptRead.events, scope, undefined, snapshots, manifests);
+  try {
+    if (await hasCoverageUnavailableEvidence(scope)) {
+      return withSnapshots({
+        status: 'invalid',
+        measurement: null,
+        reason: 'coverage_loss_unavailable',
+        sourceEventCount: receiptRead.events.length,
+        completedActionCount: 0,
+        legacy_receipt_count: legacyActionIds.size,
+      }, snapshots);
+    }
+  } catch {
+    return withSnapshots({
+      status: 'invalid',
+      measurement: null,
+      reason: 'coverage_loss_unavailable',
+      sourceEventCount: receiptRead.events.length,
+      completedActionCount: 0,
+      legacy_receipt_count: legacyActionIds.size,
+    }, snapshots);
+  }
+  if (receiptRead.events.some(event => event.coverageStatus === 'coverage_unavailable')) {
+    return withSnapshots({
+      status: 'invalid',
+      measurement: null,
+      reason: 'coverage_loss_unavailable',
+      sourceEventCount: receiptRead.events.length,
+      completedActionCount: 0,
+      legacy_receipt_count: legacyActionIds.size,
+    }, snapshots);
+  }
+  const measured = buildActionMeasurementFromEvents(
+    receiptRead.events, scope, undefined, snapshots, manifests, legacyActionIds,
+  );
+  let coverage: Record<string, number> | null = null;
+  try {
+    coverage = await readManifestCoverageLoss(scope);
+  } catch {
+    return withSnapshots({
+      status: 'invalid',
+      measurement: null,
+      reason: 'coverage_loss_unavailable',
+      sourceEventCount: receiptRead.events.length,
+      completedActionCount: measured.completedActionCount,
+      legacy_receipt_count: legacyActionIds.size,
+    }, snapshots);
+  }
+  if (coverage?.coverage_tracking_incomplete) {
+    return withSnapshots({
+      status: 'invalid',
+      measurement: null,
+      reason: 'coverage_loss_unavailable',
+      sourceEventCount: receiptRead.events.length,
+      completedActionCount: measured.completedActionCount,
+      legacy_receipt_count: legacyActionIds.size,
+      coverage_loss: coverage,
+    }, snapshots);
+  }
+  // A completed receipt that claims a binding which no longer verifies is
+  // already invalid above. A completed receipt that kept a failed binding
+  // after coverage tracking could not be persisted is the durable gap signal
+  // used when both coverage writes failed and the database later recovered.
+  const withCoverage = {
+    ...measured,
+    legacy_receipt_count: legacyActionIds.size,
+    ...(coverage ? { coverage_loss: coverage } : {}),
+  };
+  if (!coverage) return withCoverage;
+  const continuity = withCoverage.measurement?.pillars.find(pillar => pillar.pillar === 'C');
+  const coverageText = Object.entries(coverage).map(([reason, count]) => `${reason}:${count}`).join(',');
+  if (continuity) {
+    continuity.limitations = [
+      ...continuity.limitations,
+      `Coverage loss: ${coverageText}`,
+    ];
+  }
+  return {
+    ...withCoverage,
+    reason: `${withCoverage.reason} Coverage loss: ${coverageText}`,
+  };
 }

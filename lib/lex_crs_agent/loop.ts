@@ -24,6 +24,15 @@ import { summarizeActionMeasurement, type ActionMeasurementSummary } from '../cr
 import { bindGovernanceToolSession } from '../agents/governance_tool_session';
 import { runZTrajMigrations } from '../db';
 import { createApprovalRequest, getApprovalRequestStatus } from '../approval_requests';
+import {
+  ensureInternalBatchManifest,
+  internalBatchPlanId,
+  logManifestProducerFailure,
+  recordManifestCoverageLossBestEffort,
+  classifyManifestProducerReason,
+} from '../agents/action_plan_manifest_producer';
+import { withInternalBatchBinding } from '../agents/internal_batch_binding_context';
+import type { StoredActionPlanManifest } from '../agents/action_plan_manifest_store';
 
 export interface AgentStep {
   type: 'thought' | 'tool_call' | 'tool_result' | 'answer';
@@ -40,8 +49,18 @@ export interface GovernanceRecord {
   receipt_id: string | null;
   /** Normalized authorization outcome; optional for backward-compatible checkpoints. */
   disposition?: GovernanceDisposition;
+  /** Structured denial code from the executor. Never inferred from tool output text. */
+  denial_reason?: string;
   /** Compact descriptive measurement; raw source evidence remains in receipt storage. */
   action_measurement?: ActionMeasurementSummary;
+}
+
+function isManifestConflictDenial(record: GovernanceRecord | undefined): boolean {
+  return record?.decision === 'DENIED_MANIFEST_CONFLICT' || record?.denial_reason === 'manifest_conflict';
+}
+
+function isCoveragePersistenceDenial(record: GovernanceRecord | undefined): boolean {
+  return record?.decision === 'DENIED_COVERAGE_UNAVAILABLE' || record?.denial_reason === 'coverage_persistence_failed';
 }
 
 function governanceDisposition(record: GovernanceRecord | undefined): GovernanceDisposition | null {
@@ -209,6 +228,7 @@ export function buildLoopTools(
           records.push({
             tool: name, approved: execution.approved, decision: execution.decision,
             receipt_id: execution.receiptId, disposition: execution.disposition,
+            ...(execution.denial_reason ? { denial_reason: execution.denial_reason } : {}),
             ...(execution.actionMeasurement ? { action_measurement: summarizeActionMeasurement(execution.actionMeasurement) } : {}),
           });
           return execution.result;
@@ -234,6 +254,7 @@ export function buildLoopTools(
       records.push({
         tool: 'patch_file', approved: execution.approved, decision: execution.decision,
         receipt_id: execution.receiptId, disposition: execution.disposition,
+        ...(execution.denial_reason ? { denial_reason: execution.denial_reason } : {}),
         ...(execution.actionMeasurement ? { action_measurement: summarizeActionMeasurement(execution.actionMeasurement) } : {}),
       });
       return execution.result;
@@ -464,6 +485,56 @@ async function runAgentLoopBody(
     return stop('Stopped safely: the pending interactive tool batch lacks authenticated sibling-isolated provenance. Reconcile the prior action receipts before resuming.', 'reconciliation_required');
   }
 
+  const pendingBatch: { current: StoredActionPlanManifest | null; conflict: boolean; coverageUnavailable: boolean } = {
+    current: null, conflict: false, coverageUnavailable: false,
+  };
+  const persistPendingBatchManifest = async (): Promise<void> => {
+    pendingBatch.current = null;
+    pendingBatch.conflict = false;
+    pendingBatch.coverageUnavailable = false;
+    if (!state.pendingToolCalls.length || !context.tenantId) return;
+    const scope = {
+      ownerId: context.ownerId,
+      tenantId: context.tenantId,
+      sessionId: context.sessionId,
+      planId: internalBatchPlanId(context.runId, state.turns),
+    };
+    // Reconstructing a batch after a sibling has run would contaminate the plan-time view.
+    if (state.pendingToolIndex > 0) {
+      try {
+        const { readActionPlanManifest } = await import('../agents/action_plan_manifest_store');
+        pendingBatch.current = await readActionPlanManifest(scope);
+      } catch (error) {
+        logManifestProducerFailure(scope, 'batch_manifest_read_failed', error);
+        const recorded = await recordManifestCoverageLossBestEffort(scope, classifyManifestProducerReason(error) === 'manifest_producer_failed'
+          ? 'batch_manifest_read_failed'
+          : classifyManifestProducerReason(error), error);
+        pendingBatch.current = null;
+        if (!recorded) pendingBatch.coverageUnavailable = true;
+      }
+      return;
+    }
+    try {
+      pendingBatch.current = await ensureInternalBatchManifest({
+        ...scope,
+        createdAt: new Date().toISOString(),
+        calls: state.pendingToolCalls.map(call => {
+          let args: Record<string, unknown> = {};
+          try { args = JSON.parse(call.function.arguments) as Record<string, unknown>; } catch { /* executor governs malformed args */ }
+          return { toolName: call.function.name, args };
+        }),
+      });
+    } catch (error) {
+      const reason = classifyManifestProducerReason(error);
+      logManifestProducerFailure(scope, reason, error);
+      const recorded = await recordManifestCoverageLossBestEffort(scope, reason, error);
+      pendingBatch.current = null;
+      pendingBatch.conflict = reason === 'manifest_conflict';
+      pendingBatch.coverageUnavailable = !recorded;
+    }
+  };
+  await persistPendingBatchManifest();
+
     if (state.provenance.graph.length > budget.maxProvenanceNodes) {
     return stop('Stopped: checkpoint provenance graph already exceeds its profile-derived safety bound.', 'max_tool_calls');
   }
@@ -504,6 +575,7 @@ async function runAgentLoopBody(
       if (!preparePendingBatchProvenance()) {
         return stop('Stopped safely: the proposed tool batch exceeds the provenance safety bound.', 'max_tool_calls');
       }
+      await persistPendingBatchManifest();
       await persist();
     }
 
@@ -674,7 +746,20 @@ async function runAgentLoopBody(
                   args = { ...args, approval_request_id: state.pendingApproval.requestId };
                 }
               }
-              result = await withActionProvenance(state.provenance, () => toolFn(args));
+              result = await withInternalBatchBinding(
+                pendingBatch.conflict || pendingBatch.coverageUnavailable ? {
+                  planId: internalBatchPlanId(context.runId, state.turns),
+                  manifestHash: '',
+                  planActionId: `batch:${state.pendingToolIndex}`,
+                  conflict: pendingBatch.conflict,
+                  coverageUnavailable: pendingBatch.coverageUnavailable,
+                } : pendingBatch.current ? {
+                  planId: pendingBatch.current.manifest.planId,
+                  manifestHash: pendingBatch.current.manifestHash,
+                  planActionId: `batch:${state.pendingToolIndex}`,
+                } : null,
+                () => withActionProvenance(state.provenance, () => toolFn(args)),
+              );
               const resultHash = hashGovernedAction('tool-result', { result });
               const boundedActionResult = clipForContext(result, TOOL_RESULT_BUDGET);
               actionResultTruncated = boundedActionResult.truncated;
@@ -698,6 +783,18 @@ async function runAgentLoopBody(
                 toolName, argsHash, !approved,
               );
               result = boundedActionResult.text;
+              if (isManifestConflictDenial(latest)) {
+                return stop(
+                  `Action ${toolName} was denied because of manifest_conflict. The pending batch manifest does not match the server-observed actions. This checkpoint does not grant authority.`,
+                  'reconciliation_required',
+                );
+              }
+              if (isCoveragePersistenceDenial(latest)) {
+                return stop(
+                  `Action ${toolName} was denied because of coverage_persistence_failed. Coverage evidence could not be persisted. This checkpoint does not grant authority.`,
+                  'reconciliation_required',
+                );
+              }
               if (!approved && disposition !== 'DENY') {
                 state.provenance = appendToolOutputProvenance(
                   state.provenance,
@@ -757,7 +854,20 @@ async function runAgentLoopBody(
                 args = { ...args, approval_request_id: state.pendingApproval.requestId };
               }
             }
-            result = await withActionProvenance(state.provenance, () => toolFn(args));
+            result = await withInternalBatchBinding(
+              pendingBatch.conflict || pendingBatch.coverageUnavailable ? {
+                planId: internalBatchPlanId(context.runId, state.turns),
+                manifestHash: '',
+                planActionId: `batch:${state.pendingToolIndex}`,
+                conflict: pendingBatch.conflict,
+                coverageUnavailable: pendingBatch.coverageUnavailable,
+              } : pendingBatch.current ? {
+                planId: pendingBatch.current.manifest.planId,
+                manifestHash: pendingBatch.current.manifestHash,
+                planActionId: `batch:${state.pendingToolIndex}`,
+              } : null,
+              () => withActionProvenance(state.provenance, () => toolFn(args)),
+            );
             const currentGovernance = governance.length > governanceCountBefore
               ? governance[governance.length - 1]
               : undefined;
@@ -782,6 +892,18 @@ async function runAgentLoopBody(
               return stop(
                 `Action ${toolName} requires owner approval and was not dispatched. The run is paused with resumable state. Complete the existing approval flow before retrying; this response does not grant authority.`,
                 'approval_pending',
+              );
+            }
+            if (isManifestConflictDenial(currentGovernance)) {
+              return stop(
+                `Action ${toolName} was denied because of manifest_conflict. The pending batch manifest does not match the server-observed actions. This response does not grant authority.`,
+                'reconciliation_required',
+              );
+            }
+            if (isCoveragePersistenceDenial(currentGovernance)) {
+              return stop(
+                `Action ${toolName} was denied because of coverage_persistence_failed. Coverage evidence could not be persisted. This response does not grant authority.`,
+                'reconciliation_required',
               );
             }
             if (disposition === 'DEFER') {
