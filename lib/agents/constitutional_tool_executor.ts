@@ -2523,7 +2523,12 @@ export async function executeGovernedToolStructured(
         actionHash,
         receiptStatus: 'not_dispatched',
       };
-      const provenance = propagateActionTaint(lineage ? [...lineage.graph] : [actionRoot]);
+      const actionProvenance = lineage ? [...lineage.graph] : [];
+      const currentAction = lineage?.graph.find(node => node.sourceId === lineage.currentActionId);
+      if (!currentAction || currentAction.actionHash !== actionHash || currentAction.origin !== 'user_channel') {
+        actionProvenance.push(actionRoot);
+      }
+      const provenance = propagateActionTaint(actionProvenance.length ? actionProvenance : [actionRoot]);
       const graphIndex = new Map(provenance.map((node, index) => [node.sourceId, index]));
       const provenanceGraphHash = crypto.createHash('sha256')
         .update(JSON.stringify(provenance.map(node => ({
