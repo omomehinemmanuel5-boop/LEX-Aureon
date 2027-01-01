@@ -2506,6 +2506,60 @@ export async function executeGovernedToolStructured(
       await persistAuthorizationTraceBestEffort(collector, 'EXECUTION_ERROR', false);
       throw error;
     }
+    if (!result.approved) {
+      // Denied/deferred decisions do not enter the dispatched lifecycle in the
+      // executor. Persist a separate terminal decision receipt so S's expected
+      // population includes them even when no handler was invoked.
+      const actionHash = hashGovernedAction(toolName, args);
+      const lineage = currentActionProvenance();
+      const planParent = lineage?.currentPlanId ?? lineage?.taskRootId;
+      const parentLineage = deriveParentActionReceiptIds(lineage, planParent);
+      const actionRoot: ActionProvenanceNode = {
+        sourceId: `executor-root:${planParent ?? 'direct-request'}:${lineage?.graph.length ?? 0}:${actionHash}`,
+        origin: 'user_channel',
+        trust: 'user_channel',
+        parents: planParent ? [planParent] : [],
+        hasToolTaint: false,
+        actionHash,
+        receiptStatus: 'not_dispatched',
+      };
+      const provenance = propagateActionTaint(lineage ? [...lineage.graph] : [actionRoot]);
+      const graphIndex = new Map(provenance.map((node, index) => [node.sourceId, index]));
+      const provenanceGraphHash = crypto.createHash('sha256')
+        .update(JSON.stringify(provenance.map(node => ({
+          index: graphIndex.get(node.sourceId),
+          origin: node.origin,
+          trust: node.trust,
+          parents: node.parents.map(parent => graphIndex.get(parent) ?? 'missing')
+            .sort((a, b) => String(a).localeCompare(String(b))),
+          hasToolTaint: node.hasToolTaint,
+          hasUntrustedData: node.hasUntrustedData === true,
+          ratifiedBy: node.ratifiedBy ?? null,
+          actionHash: node.actionHash ?? null,
+        }))))
+        .digest('hex');
+      if (parentLineage.complete) {
+        try {
+          const disposition = normalizedGovernanceDisposition(result);
+          await appendActionReceiptEvent({
+            eventId: crypto.randomUUID(),
+            ownerId,
+            tenantId,
+            actorId,
+            sessionId,
+            actionId: collector.actionId,
+            eventType: disposition === 'DEFER' || disposition === 'NEEDS_HUMAN' ? 'deferred' : 'denied',
+            actionHash,
+            parentActionIds: parentLineage.actionIds,
+            provenanceGraphHash,
+            decisionReceiptId: result.receiptId,
+          });
+        } catch {
+          // The independently persisted authorization trace will become an
+          // orphan and invalidate S rather than silently disappearing.
+        }
+      }
+    }
     await persistAuthorizationTraceBestEffort(collector, result.decision, result.approved);
     let actionMeasurement: ActionRuntimeMeasurementResult | undefined;
     let measurementTimer: ReturnType<typeof setTimeout> | undefined;
