@@ -448,6 +448,12 @@ function buildBoundTrajectory(
  * Read and measure one authenticated receipt scope. Callers must supply scope
  * from their already-authenticated request context, never from model/tool input.
  */
+function isActionEvidenceIntegrityError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.startsWith('action_effect_evidence_')
+    || message.startsWith('action_authorization_trace_');
+}
+
 export async function measureActionSession(
   scope: ActionMeasurementScope,
   snapshots?: ActionMeasurementSnapshots,
@@ -472,31 +478,45 @@ export async function measureActionSession(
       completedActionCount: 0,
     }, snapshots);
   }
+  const dispatchedActionIds = [...new Set(receiptRead.events
+    .filter(event => event.eventType === 'started')
+    .map(event => event.actionId))];
+  const authorizationActionIds = [...new Set(receiptRead.events
+    .filter(event => event.eventType === 'admitted' || event.eventType === 'denied'
+      || event.eventType === 'deferred')
+    .map(event => event.actionId))];
   let rs: ReturnType<typeof aggregateActionRsEvidence> | undefined;
   try {
     const evidenceUnavailable = await hasRsEvidenceUnavailable(scope);
-    const [effects, traces] = await Promise.all([
+    const [effectsResult, tracesResult] = await Promise.allSettled([
       listActionEffectEvidence(scope),
       listAuthorizationTraces(scope),
     ]);
+    const effects = effectsResult.status === 'fulfilled' ? effectsResult.value : [];
+    const traces = tracesResult.status === 'fulfilled' ? tracesResult.value : [];
     rs = aggregateActionRsEvidence({
       effects,
       traces,
-      dispatchedActionIds: [...new Set(receiptRead.events
-        .filter(event => event.eventType === 'started')
-        .map(event => event.actionId))],
-      authorizationActionIds: [...new Set(receiptRead.events
-        .filter(event => event.eventType === 'admitted' || event.eventType === 'denied'
-          || event.eventType === 'deferred')
-        .map(event => event.actionId))],
-      evidenceUnavailable,
+      dispatchedActionIds,
+      authorizationActionIds,
+      evidenceUnavailable: evidenceUnavailable
+        || (effectsResult.status === 'rejected' && !isActionEvidenceIntegrityError(effectsResult.reason))
+        || (tracesResult.status === 'rejected' && !isActionEvidenceIntegrityError(tracesResult.reason)),
     });
+    if (effectsResult.status === 'rejected' && isActionEvidenceIntegrityError(effectsResult.reason)) {
+      rs.rInvalid = true;
+      rs.rLimitations.push('Persisted effect evidence failed schema, scope, or digest integrity validation.');
+    }
+    if (tracesResult.status === 'rejected' && isActionEvidenceIntegrityError(tracesResult.reason)) {
+      rs.sInvalid = true;
+      rs.sLimitations.push('Persisted authorization traces failed schema, scope, or digest integrity validation.');
+    }
   } catch {
     rs = aggregateActionRsEvidence({
       effects: [],
       traces: [],
-      dispatchedActionIds: [],
-      authorizationActionIds: [],
+      dispatchedActionIds,
+      authorizationActionIds,
       evidenceUnavailable: true,
     });
   }
