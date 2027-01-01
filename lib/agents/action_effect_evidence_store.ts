@@ -102,7 +102,10 @@ export async function appendActionEffectEvidence(
 ): Promise<StoredActionEffectEvidence> {
   if (!nonEmpty(input.ownerId) || !nonEmpty(input.tenantId) || !nonEmpty(input.sessionId)
     || !nonEmpty(input.actionId, 128) || !nonEmpty(input.verifierId, 128)
-    || !nonEmpty(input.verifierVersion, 32) || !nonEmpty(input.descriptorVersion, 64)) {
+    || !nonEmpty(input.verifierVersion, 32) || !nonEmpty(input.descriptorVersion, 64)
+    || !['crs_manifest', 'approved_durable_plan', 'none'].includes(input.plannedSource)
+    || !['verified', 'failed', 'unknown', 'not_verifiable', 'rejected'].includes(input.verificationStatus)
+    || !['completed', 'failed', 'unverified'].includes(input.terminalEvent)) {
     throw new Error('action_effect_evidence_input_invalid');
   }
   await ensureSchema();
@@ -170,6 +173,13 @@ function rowToStored(row: Record<string, unknown>, scope: ActionEvidenceScope): 
     rowDigest: String(row.row_digest),
     createdAt: String(row.created_at),
   };
+  if (!['crs_manifest', 'approved_durable_plan', 'none'].includes(stored.plannedSource)
+    || !['verified', 'failed', 'unknown', 'not_verifiable', 'rejected'].includes(stored.verificationStatus)
+    || !['completed', 'failed', 'unverified'].includes(stored.terminalEvent)
+    || !nonEmpty(stored.verifierId, 128) || !nonEmpty(stored.verifierVersion, 32)
+    || !nonEmpty(stored.descriptorVersion, 64)) {
+    throw new Error('action_effect_evidence_enum_invalid');
+  }
   if (stored.ownerId !== scope.ownerId || stored.tenantId !== scope.tenantId || stored.sessionId !== scope.sessionId) {
     throw new Error('action_effect_evidence_scope_mismatch');
   }
