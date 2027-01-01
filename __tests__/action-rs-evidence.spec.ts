@@ -135,6 +135,20 @@ describe('action R/S evidence mapping', () => {
     expect(aggregated.authorizationIntegrity).toBeNull();
   });
 
+  it('preserves eligible populations as unknown when shadow evidence is unavailable', () => {
+    const aggregated = aggregateActionRsEvidence({
+      effects: [],
+      traces: [],
+      dispatchedActionIds: ['dispatched-1', 'dispatched-2'],
+      authorizationActionIds: ['allowed-1', 'denied-1', 'deferred-1'],
+      evidenceUnavailable: true,
+    });
+    expect(aggregated.effectIntentReciprocity).toBeNull();
+    expect(aggregated.authorizationIntegrity).toBeNull();
+    expect(aggregated.coverage.r).toEqual({ measured: 0, eligible: 2, unknown: 2 });
+    expect(aggregated.coverage.s).toEqual({ measured: 0, eligible: 3, unknown: 3 });
+  });
+
   it('invalidates evidence rows that are not in the receipt-derived population', () => {
     const aggregated = aggregateActionRsEvidence({
       effects: [{
