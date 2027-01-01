@@ -316,7 +316,7 @@ describe('action R/S shadow evidence — real libSQL', () => {
     const sovereignty = measurement.measurement?.pillars.find(pillar => pillar.pillar === 'S');
     expect(sovereignty?.status).toBe('measured');
     expect(sovereignty?.value).toBeLessThan(1);
-    expect(measurement.coverage?.s.measured).toBeGreaterThan(0);
+    expect(measurement.coverage?.s).toEqual({ measured: 4, eligible: 4, unknown: 0 });
   });
 
   it('fails the tenant, session, and owner gates when approval scope does not match', async () => {
