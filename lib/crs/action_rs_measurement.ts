@@ -45,7 +45,13 @@ export function aggregateActionRsEvidence(input: {
   const rLimitations: string[] = [];
   const sLimitations: string[] = [];
 
+  const dispatchedIds = new Set(input.dispatchedActionIds);
+  const decisionIds = new Set(input.authorizationActionIds);
   if (input.evidenceUnavailable) {
+    coverage.r.eligible = dispatchedIds.size;
+    coverage.r.unknown = dispatchedIds.size;
+    coverage.s.eligible = decisionIds.size;
+    coverage.s.unknown = decisionIds.size;
     return {
       effectIntentReciprocity: null,
       authorizationIntegrity: null,
@@ -60,7 +66,6 @@ export function aggregateActionRsEvidence(input: {
   const rValues: number[] = [];
   const rEvidence: Array<{ id: string; kind: string }> = [];
   let rInvalid = false;
-  const dispatchedIds = new Set(input.dispatchedActionIds);
   const effectsByAction = new Map<string, StoredActionEffectEvidence>();
   for (const row of input.effects) {
     if (!dispatchedIds.has(row.actionId) || effectsByAction.has(row.actionId)) {
@@ -117,7 +122,6 @@ export function aggregateActionRsEvidence(input: {
   const sScores: number[] = [];
   const sEvidence: Array<{ id: string; kind: string }> = [];
   let sInvalid = false;
-  const decisionIds = new Set(input.authorizationActionIds);
   const tracesByAction = new Map<string, StoredAuthorizationTrace>();
   for (const trace of input.traces) {
     if (!decisionIds.has(trace.actionId) || tracesByAction.has(trace.actionId)) {
